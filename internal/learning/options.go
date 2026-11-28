@@ -4,7 +4,6 @@ import (
 	"context"
 	"math/rand/v2"
 	"slices"
-	"strconv"
 
 	"github.com/altnovatrail/module-kit/observation"
 	"github.com/altnovatrail/module-kit/verdict"
@@ -19,8 +18,7 @@ import (
 )
 
 // fewestOptions and mostOptions bound the answer options: fewer than two are
-// no choice, and the key with four wrong values, or a number's five, are all
-// that is shown.
+// no choice, and the key with four wrong values are all that is shown.
 const (
 	fewestOptions = 2
 	mostOptions   = 5
@@ -35,9 +33,9 @@ const optionsStream = 0x6f7074696f6e73
 // the task has exactly one answer slot and it is not bound sheet. A slot bound
 // choice, or a check choice with options, has its options; any other check
 // its key and its trap values not equal to it, the first four distinct ones in
-// the module's order, and a check number with fewer than five in all also the
-// whole numbers next to the key until there are five. Each value is as the
-// module writes it; fewer than two are none.
+// the module's order: the module writes every wrong value shown, and the
+// program adds none. Each value is as the module writes it; fewer than two are
+// none.
 func answerOptions(task formatv0.Task, seed uint64) []string {
 	slot, _, ok := oneSlot(task)
 	if !ok || slot.Binding == string(formatv0.AnswerSlotBindingSheet) {
@@ -90,21 +88,6 @@ func keyAndWrong(slot verdict.AnswerSlot) []string {
 	}
 	for _, t := range slot.Check.TrapValues {
 		add(t.Value)
-	}
-	if slot.Check.Kind != formatv0.CheckKindNumber {
-		return out
-	}
-	n, err := strconv.ParseInt(key, 10, 64)
-	if err != nil {
-		// A key that is no whole number has no whole numbers next to it.
-		return out
-	}
-	for d := int64(1); len(out) < mostOptions && d <= mostOptions*2; d++ {
-		for _, v := range []int64{n + d, n - d} {
-			if v >= 0 || n < 0 {
-				add(strconv.FormatInt(v, 10))
-			}
-		}
 	}
 	return out
 }

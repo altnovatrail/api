@@ -10,8 +10,8 @@ import (
 )
 
 // An attempt gives the options of its answer at its beginning and every time it
-// is read again, in the same order: the key, the trap values and the whole
-// numbers next to the key of a number, the options of a slot bound choice, and
+// is read again, in the same order: the key and the trap values the module
+// writes, none added, the options of a slot bound choice, and
 // none for a task with a rubric.
 func TestAnAttemptGivesTheOptionsOfItsAnswer(t *testing.T) {
 	t.Parallel()
@@ -19,7 +19,7 @@ func TestAnAttemptGivesTheOptionsOfItsAnswer(t *testing.T) {
 	w := newEssayWorld(t, &essays{})
 	l := w.learner(t)
 	for task, want := range map[string][]string{
-		"apples": {"7", "3", "34", "8", "6"},
+		"apples": {"7", "3", "34"},
 		"pick":   {"three and four", "five"},
 	} {
 		start := w.begin(t, l, l.adult, task)

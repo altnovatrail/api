@@ -30,8 +30,8 @@ func number(key string, trapValues ...string) formatv0.AnswerSlot {
 		Check: formatv0.Check{Kind: formatv0.CheckKindNumber, Key: ptr(key), TrapValues: traps(trapValues...)}}
 }
 
-// The answer options are the key, the trap values and, for a number, the whole
-// numbers next to the key, each as the module writes it, in any order.
+// The answer options are the key and the trap values, each as the module
+// writes it, in any order: no value the module does not write.
 func TestAnswerOptionsOfACheck(t *testing.T) {
 	t.Parallel()
 
@@ -41,13 +41,10 @@ func TestAnswerOptionsOfACheck(t *testing.T) {
 		task formatv0.Task
 		want []string
 	}{
-		{"a number with no trap values", slotTask(number("7")), []string{"7", "8", "6", "9", "5"}},
-		{"a number with trap values", slotTask(number("7", "3", "34")), []string{"7", "3", "34", "8", "6"}},
-		{"trap values next to the key are not given twice", slotTask(number("7", "8", "6")), []string{"7", "8", "6", "9", "5"}},
+		{"a number with four trap values", slotTask(number("7", "3", "34", "8", "6")), []string{"7", "3", "34", "8", "6"}},
+		{"a number with fewer, none added", slotTask(number("7", "3", "34")), []string{"7", "3", "34"}},
 		{"the first four trap values", slotTask(number("7", "1", "2", "3", "4", "5")), []string{"7", "1", "2", "3", "4"}},
-		{"a trap value equal to the key", slotTask(number("7", "7", "3")), []string{"7", "3", "8", "6", "9"}},
-		{"none below 0", slotTask(number("1")), []string{"1", "2", "0", "3", "4"}},
-		{"a negative key", slotTask(number("-1")), []string{"-1", "0", "-2", "1", "-3"}},
+		{"a trap value equal to the key", slotTask(number("7", "7", "3")), []string{"7", "3"}},
 		{"a number that is no whole number", slotTask(number("2.5", "3.5")), []string{"2.5", "3.5"}},
 		{"a fraction", slotTask(formatv0.AnswerSlot{Binding: formatv0.AnswerSlotBindingAnywhere,
 			Check: formatv0.Check{Kind: formatv0.CheckKindFraction, Key: ptr("1/2"), TrapValues: traps("1/3", "2/4")}}),
@@ -76,6 +73,7 @@ func TestNoAnswerOptions(t *testing.T) {
 		{"two answer slots", slotTask(number("7"), number("8"))},
 		{"two items", formatv0.Task{Items: []formatv0.Item{{AnswerSlots: []formatv0.AnswerSlot{number("7")}},
 			{AnswerSlots: []formatv0.AnswerSlot{number("8")}}}}},
+		{"a number with no trap values", slotTask(number("7"))},
 		{"a slot bound sheet", slotTask(formatv0.AnswerSlot{Binding: formatv0.AnswerSlotBindingSheet,
 			Check: formatv0.Check{Kind: formatv0.CheckKindNumber, Key: ptr("7")}})},
 		{"a time with no trap values", slotTask(formatv0.AnswerSlot{Binding: formatv0.AnswerSlotBindingAnywhere,
