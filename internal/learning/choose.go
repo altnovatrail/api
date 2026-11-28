@@ -242,7 +242,7 @@ func (s *Service) candidates(pkg *modulepackage.Package, graph learnermodel.Grap
 // check, and, while the AI is closed to a new task, only one a tap checks. The
 // pool, the lessons and the open runs the engine gets all go by it.
 func (s *Service) begins(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory, ownKey string, aiOpen bool) bool {
-	return suits(pkg, task, category) && s.admitted(task, category, ownKey) && (aiOpen || byTap(task))
+	return packages.Suits(pkg, task, category) && s.admitted(task, category, ownKey) && (aiOpen || byTap(task))
 }
 
 // forAI says whether a task that does not begin is left out only for AI that is
@@ -250,9 +250,9 @@ func (s *Service) begins(pkg *modulepackage.Package, task formatv0.Task, categor
 // an essay tutor reads.
 func forAI(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory) bool {
 	if rubric(task) {
-		return suits(pkg, task, category) && essayRead(task)
+		return packages.Suits(pkg, task, category) && essayRead(task)
 	}
-	return suits(pkg, task, category) && sheetRead(task)
+	return packages.Suits(pkg, task, category) && sheetRead(task)
 }
 
 // nextTask is the task of the first task segment of the lesson that has not

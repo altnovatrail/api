@@ -700,7 +700,7 @@ func TestADatabaseThatFailsIsUnavailable(t *testing.T) {
 		{"BEGIN", [4]bool{true, false, true, false}},
 		{"INSERT INTO connected_modules", [4]bool{true, false, false, false}},
 		{"DELETE FROM connected_modules", [4]bool{false, false, true, false}},
-		{"ORDER BY connected_at", [4]bool{true, true, true, true}},
+		{"ORDER BY c.connected_at", [4]bool{true, true, true, true}},
 	} {
 		t.Run(tc.failOn, func(t *testing.T) {
 			t.Parallel()
@@ -743,7 +743,7 @@ func TestATaskSkillOnADatabaseThatFailsIsUnavailable(t *testing.T) {
 
 	for failOn, module := range map[string]string{
 		"UPDATE connected_modules": "example/with-media-and-notice",
-		"ORDER BY connected_at":    "example/with-solver",
+		"ORDER BY c.connected_at":  "example/with-solver",
 	} {
 		t.Run(failOn, func(t *testing.T) {
 			t.Parallel()

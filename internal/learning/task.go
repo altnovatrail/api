@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"slices"
 
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/module-kit/openview"
@@ -75,16 +74,6 @@ func openTask(pkg *modulepackage.Package, task formatv0.Task) (*v1.OpenView, err
 		return nil, err
 	}
 	return &v1.OpenView{Json: data, ModuleFormatVersion: string(pkg.View.Manifest.ModuleFormatVersion)}, nil
-}
-
-// suits says whether the task suits a learner of category: by its own age
-// categories, or by the module's audience when it names none.
-func suits(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory) bool {
-	categories := task.AgeCategories
-	if len(categories) == 0 {
-		categories = pkg.View.Manifest.Audience.AgeCategories
-	}
-	return slices.Contains(categories, category)
 }
 
 // rubric says whether the task has an item with a rubric, which has no verdict.

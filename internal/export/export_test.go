@@ -222,7 +222,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	// which leaves nothing to export.
 	var page []string
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
-		page, err = store.BeginPaperAttempts(ctx, tx, profile, "page-1", 3, time.Now())
+		page, err = store.BeginPaperAttempts(ctx, tx, profile, "page-1", make([]store.SheetTask, 3), "", time.Now())
 		if err != nil {
 			return err
 		}
@@ -250,6 +250,20 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 			return err
 		}
 		return store.CloseAttempt(ctx, tx, profile, page[2], "left", time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Two tasks of a module on the sheet, begun on the same page so that the
+	// attempts above stay open: the first solved, the second open; both are kept
+	// with their module and task.
+	var sheet []string
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
+		sheet, err = store.BeginPaperAttempts(ctx, tx, profile, "page-1",
+			[]store.SheetTask{{Module: "example/board", Task: "one"}, {Module: "example/board", Task: "two"}}, "", time.Now())
+		if err != nil {
+			return err
+		}
+		return store.CloseAttempt(ctx, tx, profile, sheet[0], "correct", time.Now())
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -291,9 +305,16 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		`"criterion_marks":["met","not_met"],"feedback_source":"model"}`, `"end":"unreadable"}]`,
 		`{"seq":2,"correction_id":"` + correction + `","package_digest":"` + string(choices.Digest) + `"`, `"level_set_by_adult":true`,
 		`{"attempt_id":"` + page[0] + `"`, `"wrong_answers":1,"rungs":[{"rung":1,"source":"model","words":"Count again."`, `"verdict":"so_far_correct"`,
-		`{"attempt_id":"` + page[1] + `","begun_at":"`} {
+		`{"attempt_id":"` + page[1] + `","begun_at":"`,
+		`"sheet_attempts":[{`, `{"attempt_id":"` + sheet[0] + `","module_id":"example/board","task":"example/board/task/one","begun_at":"`, `{"attempt_id":"` + sheet[1] + `","module_id":"example/board","task":"example/board/task/two","begun_at":"`} {
 		if !strings.Contains(text, has) {
 			t.Errorf("the profile's file holds no %s:\n%s", has, text)
+		}
+	}
+	for _, a := range got["sheet_attempts"].([]any) {
+		a := a.(map[string]any)
+		if solved := a["attempt_id"] == sheet[0]; (a["close_reason"] == "correct") != solved || (a["closed_at"] != nil) != solved {
+			t.Errorf("the attempt of the sheet %v, want only the first closed correct", a)
 		}
 	}
 	if strings.Contains(text, `"seed"`) {

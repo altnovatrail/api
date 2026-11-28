@@ -548,3 +548,63 @@ func TestAModuleOnTheSheetBeginsAsAPage(t *testing.T) {
 		PageId: "module.example.other", ModuleId: "example/other"})
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
 }
+
+func TestTheSheetKeepsWhichTasksAreSolved(t *testing.T) {
+	t.Parallel()
+
+	w, _ := newStubWorld(t)
+	w.set.Sheet(module)
+	l := w.learner(t)
+	solved := func() []bool {
+		t.Helper()
+		connected, err := w.modules.ListConnectedModules(l.ctx, &v1.ListConnectedModulesRequest{ProfileId: l.adult})
+		if err != nil || len(connected.GetModules()) != 1 {
+			t.Fatalf("ListConnectedModules = %v, %v", connected, err)
+		}
+		return connected.GetModules()[0].GetSheetSolved()
+	}
+	page := "module.example.choices"
+	res, err := w.paper.BeginPaperAttempts(l.ctx, &v1.BeginPaperAttemptsRequest{ProfileId: l.adult, IdempotencyKey: uuid.NewString(),
+		PageId: page, ModuleId: module})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(res.GetAttemptIds())
+	if got := solved(); n < 2 || len(got) != n || slices.Contains(got, true) {
+		t.Fatalf("sheet_solved before a task is solved = %v, want %d of false", got, n)
+	}
+	if v := slotOf(t, w.submitPaper(t, l, res.GetAttemptIds()[0], rightWork)); v.GetVerdict() != "correct" {
+		t.Fatalf("the Check of the first task = %v, want correct", v)
+	}
+	want := make([]bool, n)
+	want[0] = true
+	if got := solved(); !slices.Equal(got, want) {
+		t.Errorf("sheet_solved once the first task is solved = %v, want %v", got, want)
+	}
+
+	// The second task begun anew counts for the second task.
+	again, err := w.paper.BeginPaperAttempts(l.ctx, &v1.BeginPaperAttemptsRequest{ProfileId: l.adult, IdempotencyKey: uuid.NewString(),
+		PageId: page, Tasks: 1, Renews: res.GetAttemptIds()[1]})
+	if err != nil || len(again.GetAttemptIds()) != 1 {
+		t.Fatalf("the second task begun anew = %v, %v", again, err)
+	}
+	if v := slotOf(t, w.submitPaper(t, l, again.GetAttemptIds()[0], rightWork)); v.GetVerdict() != "correct" {
+		t.Fatalf("the Check of the second task begun anew = %v, want correct", v)
+	}
+	want[1] = true
+	if got := solved(); !slices.Equal(got, want) {
+		t.Errorf("sheet_solved once the second task is solved anew = %v, want %v", got, want)
+	}
+
+	for name, req := range map[string]*v1.BeginPaperAttemptsRequest{
+		"two tasks begun anew":      {Tasks: 2, Renews: res.GetAttemptIds()[2%n]},
+		"a module begun anew":       {ModuleId: module, Renews: res.GetAttemptIds()[0]},
+		"no attempt of the profile": {Tasks: 1, Renews: uuid.NewString()},
+		"not an attempt ID":         {Tasks: 1, Renews: "nothing"},
+	} {
+		req.ProfileId, req.IdempotencyKey, req.PageId = l.adult, uuid.NewString(), page
+		if _, err := w.paper.BeginPaperAttempts(l.ctx, req); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "renews") {
+			t.Errorf("%s: %v, want renews refused", name, err)
+		}
+	}
+}

@@ -7,12 +7,14 @@ import (
 	"strings"
 
 	"connectrpc.com/connect/v2"
+	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
 	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
 )
@@ -224,10 +226,25 @@ func (c *Catalog) connected(rows []store.ConnectedModule, category formatv0.AgeC
 			if hasSkill(pkg.View.SkillGraph, formatv0.ModuleID(row.ModuleID), row.TaskSkill) {
 				m.TaskSkill = row.TaskSkill
 			}
+			if m.OnSheet {
+				m.SheetSolved = sheetSolved(pkg, category, row.SheetSolved)
+			}
 		}
 		modules = append(modules, m)
 	}
 	return modules
+}
+
+// sheetSolved is, for each task the page of pkg, a module on the sheet, holds
+// for a learner of category, in its order, whether it is among solved, the
+// local IDs of the tasks the learner has solved.
+func sheetSolved(pkg *modulepackage.Package, category formatv0.AgeCategory, solved []string) []bool {
+	tasks := packages.SheetTasks(pkg, category)
+	out := make([]bool, len(tasks))
+	for i, id := range tasks {
+		out[i] = slices.Contains(solved, string(id))
+	}
+	return out
 }
 
 // refused answers what a request on a profile met after the checks: the profile

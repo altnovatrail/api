@@ -1,6 +1,7 @@
 package packages_test
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -41,5 +42,35 @@ func TestTheDigestsOfTheModulesOnTheSheet(t *testing.T) {
 	want := slices.Sorted(slices.Values([]string{string(first.Digest), string(second.Digest)}))
 	if got := set.SheetDigests(); !slices.Equal(got, want) {
 		t.Errorf("SheetDigests = %v, want %v", got, want)
+	}
+}
+
+// The page of a module on the sheet holds its tasks for the learner by their
+// IDs: a template and a task of another age category are left out.
+func TestTheTasksOfAPageOnTheSheet(t *testing.T) {
+	t.Parallel()
+
+	pkg := packagestest.Own(t, "choices")
+	adult := packages.SheetTasks(pkg, "adult")
+	var want []string
+	for _, id := range slices.Sorted(maps.Keys(pkg.View.Tasks)) {
+		if len(pkg.View.Instances[id]) == 0 && packages.Suits(pkg, pkg.View.Tasks[id], "adult") {
+			want = append(want, string(id))
+		}
+	}
+	got := make([]string, len(adult))
+	for i, id := range adult {
+		got[i] = string(id)
+	}
+	if len(want) == 0 || len(want) > packages.MaxSheetTasks || !slices.Equal(got, want) {
+		t.Errorf("SheetTasks = %v, want %v", got, want)
+	}
+	if len(pkg.View.Instances) == 0 {
+		t.Error("the package has no template, which the page leaves out")
+	}
+	for id, task := range pkg.View.Tasks {
+		if len(task.AgeCategories) == 0 && !packages.Suits(pkg, task, pkg.View.Manifest.Audience.AgeCategories[0]) {
+			t.Errorf("task %s with no categories of its own does not suit the module's audience", id)
+		}
 	}
 }

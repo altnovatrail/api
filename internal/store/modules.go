@@ -14,12 +14,15 @@ import (
 const foreignKeyViolation = "23503"
 
 // ConnectedModule is a module connected to a profile: its ID and when it was
-// connected, with no version, and its task skill, empty while the tutor
-// chooses.
+// connected, with no version, its task skill, empty while the tutor chooses,
+// and, of a module solved on the sheet, the local IDs of the tasks the learner
+// has solved, an attempt of each closed correct, on any version, in the order
+// of their bytes.
 type ConnectedModule struct {
 	ModuleID    string
 	ConnectedAt time.Time
 	TaskSkill   string
+	SheetSolved []string
 }
 
 // Learner is what a learning request reads of its profile, in one query: the
@@ -81,8 +84,10 @@ func DisconnectModule(ctx context.Context, db Querier, profileID, moduleID strin
 // ConnectedModules is the modules connected to the profile, in the order they
 // were connected, and by ID among those connected at one time.
 func ConnectedModules(ctx context.Context, db Lister, profileID string) ([]ConnectedModule, error) {
-	rows, err := db.Query(ctx, `SELECT module_id, connected_at, coalesce(task_skill, '') FROM connected_modules
-		WHERE profile_id = $1 ORDER BY connected_at, module_id COLLATE "C"`, profileID)
+	rows, err := db.Query(ctx, `SELECT c.module_id, c.connected_at, coalesce(c.task_skill, ''),
+			ARRAY(SELECT DISTINCT a.sheet_task COLLATE "C" FROM attempts a WHERE a.profile_id = c.profile_id
+				AND a.sheet_module = c.module_id AND a.close_reason = 'correct' ORDER BY 1)
+		FROM connected_modules c WHERE c.profile_id = $1 ORDER BY c.connected_at, c.module_id COLLATE "C"`, profileID)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the connected modules: %w", err)
 	}
