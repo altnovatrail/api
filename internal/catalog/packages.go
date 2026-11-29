@@ -26,13 +26,13 @@ type PackageService struct {
 func (c *Catalog) Packages() *PackageService { return &PackageService{c: c} }
 
 // GetManifest gives the open view of the package's manifest, with how many
-// tasks the package holds, in all and by skill.
+// tasks the package holds, in all and by skill, and how many lessons.
 func (s *PackageService) GetManifest(ctx context.Context, req *v1.GetManifestRequest) (*v1.GetManifestResponse, error) {
 	v, err := s.c.given(ctx, req.GetPackageDigest())
 	if err != nil {
 		return nil, err
 	}
-	return &v1.GetManifestResponse{Manifest: v.manifest, TaskCount: v.taskCount, SkillTaskCounts: v.skillTaskCounts}, nil
+	return &v1.GetManifestResponse{Manifest: v.manifest, TaskCount: v.taskCount, SkillTaskCounts: v.skillTaskCounts, LessonCount: v.lessonCount}, nil
 }
 
 // GetSkillGraph gives the open view of the package's skill graph, with the tier

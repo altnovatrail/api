@@ -404,7 +404,8 @@ func itemSkills(path string, data []byte) []byte {
 }
 
 // The manifest comes with how many tasks the package holds, a template once,
-// and how many train each skill, by the primary skills of the items; the
+// and how many train each skill, by the primary skills of the items, and with
+// how many lessons, one for grown-ups too, whatever the viewer; the
 // examples come in the manifest's order, each by its open view, with its band,
 // its difficulty and the primary skills of its items, without a token. A
 // module whose manifest names none gets none.
@@ -420,6 +421,9 @@ func TestTheExamplesAndTheCountsOfTasksComeWithoutAToken(t *testing.T) {
 	}
 	if manifest.GetTaskCount() != 8 {
 		t.Errorf("task_count = %d, want 8", manifest.GetTaskCount())
+	}
+	if manifest.GetLessonCount() != 3 {
+		t.Errorf("lesson_count = %d, want 3", manifest.GetLessonCount())
 	}
 	want := map[string]int32{"comparing": 3, "adding": 5, "telling": 1}
 	if got := manifest.GetSkillTaskCounts(); fmt.Sprint(got) != fmt.Sprint(want) {
@@ -466,11 +470,12 @@ func TestTheExamplesAndTheCountsOfTasksComeWithoutAToken(t *testing.T) {
 		t.Errorf("GetExamples of a module that names none = %v, %v", none, err)
 	}
 	counted, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: string(w.solver.Digest)})
-	if err != nil || len(w.solver.View.Tasks) == 0 || counted.GetTaskCount() != int32(len(w.solver.View.Tasks)) {
-		t.Errorf("task_count of a module with no examples = %v, %v, want %d", counted, err, len(w.solver.View.Tasks))
+	if err != nil || len(w.solver.View.Tasks) == 0 || counted.GetTaskCount() != int32(len(w.solver.View.Tasks)) ||
+		counted.GetLessonCount() != 0 {
+		t.Errorf("the counts of a module with no examples and no lessons = %v, %v, want %d tasks", counted, err, len(w.solver.View.Tasks))
 	}
 	empty, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: string(w.older.Digest)})
-	if err != nil || empty.GetTaskCount() != 0 || empty.GetSkillTaskCounts() != nil {
+	if err != nil || empty.GetTaskCount() != 0 || empty.GetSkillTaskCounts() != nil || empty.GetLessonCount() != 0 {
 		t.Errorf("the counts of a module with no tasks = %v, %v", empty, err)
 	}
 }

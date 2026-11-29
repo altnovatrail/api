@@ -37,13 +37,13 @@ type Catalog struct {
 
 // views is what PackageService gives of a package: the open view of each part
 // it has, nil for a part it has not, the tiers of its skills, its example
-// tasks and how many tasks it holds, in all and by skill. The solving steps of
-// a package are no view of it: no screen leads them.
+// tasks, how many tasks it holds, in all and by skill, and how many lessons.
+// The solving steps of a package are no view of it: no screen leads them.
 type views struct {
 	manifest, skillGraph, techniques *v1.OpenView
 	tiers                            map[string]int32
 	examples                         []*v1.Example
-	taskCount                        int32
+	taskCount, lessonCount           int32
 	skillTaskCounts                  map[string]int32
 }
 
@@ -78,6 +78,7 @@ func viewsOf(view formatv0.CanonicalView) (views, error) {
 		return views{}, err
 	}
 	v.taskCount = int32(len(view.Tasks))
+	v.lessonCount = int32(len(view.Lessons))
 	if counts := module.SkillTaskCounts(view.Tasks); len(counts) > 0 {
 		v.skillTaskCounts = map[string]int32{}
 		for skill, count := range counts {
