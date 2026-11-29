@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/altnovatrail/module-kit/module"
 	"github.com/altnovatrail/module-kit/openview"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/types/formatv0"
@@ -35,11 +36,15 @@ type Catalog struct {
 }
 
 // views is what PackageService gives of a package: the open view of each part
-// it has, nil for a part it has not, and the tiers of its skills. The solving
-// steps of a package are no view of it: no screen leads them.
+// it has, nil for a part it has not, the tiers of its skills, its example
+// tasks and how many tasks it holds, in all and by skill. The solving steps of
+// a package are no view of it: no screen leads them.
 type views struct {
 	manifest, skillGraph, techniques *v1.OpenView
 	tiers                            map[string]int32
+	examples                         []*v1.Example
+	taskCount                        int32
+	skillTaskCounts                  map[string]int32
 }
 
 // New is the catalog of set, with the open views of each of its packages built
@@ -69,6 +74,16 @@ func viewsOf(view formatv0.CanonicalView) (views, error) {
 	if v.techniques, err = openOf(view.Techniques, openview.Techniques, version); err != nil {
 		return views{}, err
 	}
+	if v.examples, err = examplesOf(view, version); err != nil {
+		return views{}, err
+	}
+	v.taskCount = int32(len(view.Tasks))
+	if counts := module.SkillTaskCounts(view.Tasks); len(counts) > 0 {
+		v.skillTaskCounts = map[string]int32{}
+		for skill, count := range counts {
+			v.skillTaskCounts[string(skill)] = int32(count)
+		}
+	}
 	if len(view.SkillTiers) > 0 {
 		v.tiers = map[string]int32{}
 		for skill, tier := range view.SkillTiers {
@@ -76,6 +91,36 @@ func viewsOf(view formatv0.CanonicalView) (views, error) {
 		}
 	}
 	return v, nil
+}
+
+// examplesOf is each task the manifest names in examples, in its order, by
+// its open view, with what the format opens of an example alone: its band, its
+// difficulty and its primary skills. An example the module lacks, one that is
+// a template, which would need a seed, and one with age categories of its own,
+// which every viewer would get, break the package: module-kit admits none.
+func examplesOf(view formatv0.CanonicalView, version string) ([]*v1.Example, error) {
+	var examples []*v1.Example
+	for _, id := range view.Manifest.Examples {
+		task, ok := view.Tasks[id]
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("the example %s is no task of the module", id)
+		case task.Template != nil:
+			return nil, fmt.Errorf("the example %s is a template", id)
+		case len(task.AgeCategories) > 0:
+			return nil, fmt.Errorf("the example %s has age categories of its own", id)
+		}
+		open, err := openOf(&task, openview.Task, version)
+		if err != nil {
+			return nil, err
+		}
+		var skills []string
+		for _, skill := range module.PrimarySkills(task) {
+			skills = append(skills, string(skill))
+		}
+		examples = append(examples, &v1.Example{Task: open, BandId: string(task.Band), Difficulty: int32(task.Difficulty), SkillIds: skills})
+	}
+	return examples, nil
 }
 
 // openOf is the open view of part as the contract carries it, the JSON of the

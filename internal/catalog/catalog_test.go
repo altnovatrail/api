@@ -273,8 +273,9 @@ func (w *world) get(t *testing.T, path string, header ...string) (*http.Response
 	return res, body.Bytes()
 }
 
-// The three open views go without a token, by the digest alone; a part the module
-// does not have is an answer without its view.
+// The open views of the manifest, the skill graph and the technique catalog go
+// without a token, by the digest alone; a part the module does not have is an
+// answer without its view. The examples are tested by a test of their own.
 func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 	t.Parallel()
 
@@ -327,7 +328,7 @@ func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 }
 
 // A version the image no longer gives, a digest it does not know and one that
-// is no digest are refused, by each of the three.
+// is no digest are refused, by each of the four.
 func TestTheOpenViewsAreRefusedForWhatTheImageDoesNotGive(t *testing.T) {
 	t.Parallel()
 
@@ -344,6 +345,10 @@ func TestTheOpenViewsAreRefusedForWhatTheImageDoesNotGive(t *testing.T) {
 		},
 		"techniques": func(d string) error {
 			_, err := w.packages.GetTechniques(ctx, &v1.GetTechniquesRequest{PackageDigest: d})
+			return err
+		},
+		"examples": func(d string) error {
+			_, err := w.packages.GetExamples(ctx, &v1.GetExamplesRequest{PackageDigest: d})
 			return err
 		},
 	}
@@ -376,11 +381,97 @@ func TestAnOpenViewIsCachedForADayAndARefusalIsNot(t *testing.T) {
 	if res.Header.Get("Access-Control-Allow-Origin") != appOrigin {
 		t.Errorf("GET of a manifest answers CORS to %q", res.Header.Get("Access-Control-Allow-Origin"))
 	}
+	res, body = w.get(t, connectGet("GetExamples", `{"package_digest":"`+string(w.older.Digest)+`"}`))
+	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "public, max-age=86400" {
+		t.Errorf("GET of the examples = %d, Cache-Control %q: %s", res.StatusCode, res.Header.Get("Cache-Control"), body)
+	}
 	for _, digest := range []string{string(w.newer.Digest), unknown, "x"} {
 		res, body := w.get(t, connectGet("GetManifest", `{"package_digest":"`+digest+`"}`))
 		if res.StatusCode == http.StatusOK || res.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("GET of the manifest of %s = %d, Cache-Control %q: %s", digest, res.StatusCode, res.Header.Get("Cache-Control"), body)
 		}
+	}
+}
+
+// itemSkills is an edit for OwnEdited: the second item of the task pairs
+// names skills of its own, adding before comparing, the task's.
+func itemSkills(path string, data []byte) []byte {
+	if path != "tasks/pairs.yaml" {
+		return data
+	}
+	const check = "        check: {kind: choice, key: \"30\"}\n"
+	return bytes.Replace(data, []byte(check), []byte(check+"    skills: {primary: [adding, comparing]}\n"), 1)
+}
+
+// The manifest comes with how many tasks the package holds, a template once,
+// and how many train each skill, by the primary skills of the items; the
+// examples come in the manifest's order, each by its open view, with its band,
+// its difficulty and the primary skills of its items, without a token. A
+// module whose manifest names none gets none.
+func TestTheExamplesAndTheCountsOfTasksComeWithoutAToken(t *testing.T) {
+	t.Parallel()
+
+	choices := packagestest.OwnEdited(t, "choices", "1.0.0", itemSkills)
+	w := newWorldWith(t, []packagestest.Entry{{Pkg: choices, Release: "v0.2.0"}})
+	ctx := t.Context()
+	manifest, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: string(choices.Digest)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.GetTaskCount() != 8 {
+		t.Errorf("task_count = %d, want 8", manifest.GetTaskCount())
+	}
+	want := map[string]int32{"comparing": 3, "adding": 5, "telling": 1}
+	if got := manifest.GetSkillTaskCounts(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("skill_task_counts = %v, want %v", got, want)
+	}
+	for _, field := range []string{`"tagline"`, `"description"`, `"examples"`} {
+		if !strings.Contains(string(manifest.GetManifest().GetJson()), field) {
+			t.Errorf("the open view of the manifest lacks %s: %s", field, manifest.GetManifest().GetJson())
+		}
+	}
+
+	res, err := w.packages.GetExamples(ctx, &v1.GetExamplesRequest{PackageDigest: string(choices.Digest)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantExamples := []struct {
+		id     string
+		skills string
+	}{{"pairs", "[comparing adding]"}, {"apples", "[adding]"}}
+	if len(res.GetExamples()) != len(wantExamples) {
+		t.Fatalf("GetExamples = %v, want %d", res, len(wantExamples))
+	}
+	for i, example := range res.GetExamples() {
+		var open map[string]any
+		if err := json.Unmarshal(example.GetTask().GetJson(), &open); err != nil {
+			t.Fatal(err)
+		}
+		if open["id"] != wantExamples[i].id || example.GetTask().GetModuleFormatVersion() != "0.5" {
+			t.Errorf("example %d = %s, %s, want %s", i, example.GetTask().GetJson(), example.GetTask().GetModuleFormatVersion(), wantExamples[i].id)
+		}
+		if example.GetBandId() != "grades-1-2" || example.GetDifficulty() != 1 || fmt.Sprint(example.GetSkillIds()) != wantExamples[i].skills {
+			t.Errorf("example %s: band %q, difficulty %d, skills %v, want grades-1-2, 1, %s", wantExamples[i].id,
+				example.GetBandId(), example.GetDifficulty(), example.GetSkillIds(), wantExamples[i].skills)
+		}
+		for _, closed := range []string{"key", "solution", "trap_values", "skills", "band", "difficulty"} {
+			if _, ok := open[closed]; ok || strings.Contains(string(example.GetTask().GetJson()), `"`+closed+`"`) {
+				t.Errorf("the open view of example %s holds %q", wantExamples[i].id, closed)
+			}
+		}
+	}
+
+	none, err := w.packages.GetExamples(ctx, &v1.GetExamplesRequest{PackageDigest: string(w.solver.Digest)})
+	if err != nil || len(none.GetExamples()) != 0 {
+		t.Errorf("GetExamples of a module that names none = %v, %v", none, err)
+	}
+	counted, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: string(w.solver.Digest)})
+	if err != nil || len(w.solver.View.Tasks) == 0 || counted.GetTaskCount() != int32(len(w.solver.View.Tasks)) {
+		t.Errorf("task_count of a module with no examples = %v, %v, want %d", counted, err, len(w.solver.View.Tasks))
+	}
+	empty, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: string(w.older.Digest)})
+	if err != nil || empty.GetTaskCount() != 0 || empty.GetSkillTaskCounts() != nil {
+		t.Errorf("the counts of a module with no tasks = %v, %v", empty, err)
 	}
 }
 
