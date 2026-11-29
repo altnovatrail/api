@@ -36,9 +36,6 @@ type Set struct {
 	// listed is each module of the deployment's list, or nil for no list: the
 	// whole index.
 	listed map[formatv0.ModuleID]bool
-	// sheet is each module solved on the sheet of a task from paper, when a
-	// test names them: nil is the platform's own, onSheet.
-	sheet map[formatv0.ModuleID]bool
 }
 
 // File is the path in the folder of the file of a device part of digest.
@@ -102,4 +99,24 @@ func laidTexts(dir string, digest formatv0.Digest) (fstest.MapFS, error) {
 		files[name] = &fstest.MapFile{Data: data, Mode: 0o444}
 	}
 	return files, nil
+}
+
+// ReadLocal reads the folder dir that LayFrom laid, by the pin the folder holds
+// itself, PinFile, as Read reads one by the pin of modules.json: for a run in
+// development alone, whose release no binary pins.
+func ReadLocal(dir string) (*Set, error) {
+	cfg, err := LocalPin(dir)
+	if err != nil {
+		return nil, err
+	}
+	return Read(dir, cfg)
+}
+
+// LocalPin is the pin of the folder dir that LayFrom laid, PinFile.
+func LocalPin(dir string) (Config, error) {
+	data, err := os.ReadFile(filepath.Join(dir, PinFile))
+	if err != nil {
+		return Config{}, fmt.Errorf("packages: read the pin of the folder: %w", err)
+	}
+	return ParseConfig(data)
 }

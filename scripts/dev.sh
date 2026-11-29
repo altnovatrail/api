@@ -333,10 +333,22 @@ migrated() {
 
 # packaged lays the packages of the pinned release into $work/packages, afresh for this run, as the
 # image's build lays them: a folder of the dev file stays as the author laid it, and the server
-# of the run starts on these whatever release that folder holds.
+# of the run starts on these whatever release that folder holds. With API_DEV_MODULES_DIR, the
+# absolute path of a local build of the release files of modules — what release-files leaves in
+# dist/ —, it lays those instead, by the digest of their own index, and the run's commands read
+# the folder by the pin it holds, API_PACKAGES_LOCAL: the stand of a task across repositories,
+# whose clone of modules has no release.
 packaged() {
     echo "$who: packages"
-    "$binary" packages "$work/packages" > "$work/packages.log" || die "packages failed: $(cat "$work/packages.log")"
+    local from=()
+    if [[ -n ${API_DEV_MODULES_DIR:-} ]]; then
+        [[ $API_DEV_MODULES_DIR == /* ]] || die "API_DEV_MODULES_DIR names no absolute path: $API_DEV_MODULES_DIR"
+        from=(--from "$API_DEV_MODULES_DIR")
+        export API_PACKAGES_LOCAL=1
+    else
+        unset API_PACKAGES_LOCAL
+    fi
+    "$binary" packages "${from[@]}" "$work/packages" > "$work/packages.log" || die "packages failed: $(cat "$work/packages.log")"
     clean "$work/packages.log"
 }
 
@@ -877,9 +889,10 @@ app_mode() {
 
 # app keeps api up for the local build of app, whose container cannot run this script:
 # the server on the stub of tutor on port 8080, or on the models by app_mode, on
-# the packages of the pinned release and the facts of a child, the account dev-app with its owner's profile and a synthetic
-# child of 9 by a parent's consent confirmed, whose profile ID it prints, and a custom token of that
-# account laid anew every half hour in the folder of the volume both devcontainers mount, until the
+# the packages of the pinned release, or of API_DEV_MODULES_DIR (packaged), and the facts of a
+# child, the account dev-app with its owner's profile and a synthetic child of 9 by a parent's
+# consent confirmed, whose profile ID it prints, and a custom token of that account laid anew
+# every half hour in the folder of the volume both devcontainers mount, until the
 # server stops. The token is never printed.
 app() {
     local port

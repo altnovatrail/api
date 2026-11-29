@@ -1,7 +1,11 @@
-module_format_version: "0.4"
+module_format_version: "0.5"
 id: example/choices
 version: "1.0.0"
 title: Choosing
+tagline: Small tasks of comparing, adding and telling
+description:
+  - Tasks where the learner picks the greater of two numbers, adds, or tells a short story.
+  - Each task trains one skill of the graph.
 subject: mathematics
 audience:
   age_categories: [under_13, adult]
@@ -16,3 +20,4 @@ authors:
   - name: The NovaTrail authors
 license: Apache-2.0
 rung_templates: [Which step of your work gave you this answer?, Read the task again slowly. Is there anything it says that your work does not use yet?]
+examples: [pairs, apples]

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -58,7 +59,9 @@ const unknown = "sha256:00000000000000000000000000000000000000000000000000000000
 //   - example/smallest, for adults: 0.1.0, current, and 0.2.0, withdrawn;
 //   - example/with-media-and-notice, for children under 13 and adults;
 //   - example/with-solver, for children under 13, with a skill graph;
-//   - example/older, of a format api does not read.
+//   - example/older, of a format api does not read;
+//
+// and the courses of courses.
 type world struct {
 	pool                        *pgxpool.Pool
 	rights                      *authz.Rights
@@ -98,22 +101,44 @@ var (
 	older, newer, media, solver *modulepackage.Package
 )
 
+// courses is the courses of the world's index: one of each module's grade,
+// one of a module that is not there and one of a module of a format api does
+// not read, at two versions, the newer current; one of the adults' module
+// alone; and one of a format api does not read.
+var courses = func() []packagestest.Course {
+	yes := true
+	grades := []formatv0.CourseGrade{{Grade: 1, Module: "example/smallest"}, {Grade: 2, Module: "example/with-solver"},
+		{Grade: 3, Module: "example/with-media-and-notice"}, {Grade: 4, Module: "example/older"}, {Grade: 5, Module: "example/none"}}
+	return []packagestest.Course{
+		{ID: "example/course", Version: "1.0.0", Release: "v0.1.0", Title: "Old", Grades: grades[:1]},
+		{ID: "example/course", Version: "1.1.0", Release: "v0.2.0", Title: "Course", Evolving: &yes, Grades: grades},
+		{ID: "example/adults", Version: "0.1.0", Release: "v0.1.0", Title: "Adults", Grades: grades[:1]},
+		{ID: "example/later", Version: "1.0.0", Format: "0.4", Release: "v0.1.0", Title: "Later", Grades: grades},
+	}
+}()
+
 // newWorld is the world; wrap, when given, is what ModuleService sees of its
 // database, which the checks see as it is.
 func newWorld(t *testing.T, wrap ...func(*pgxpool.Pool) catalog.DB) *world {
+	t.Helper()
+	return newWorldWith(t, nil, wrap...)
+}
+
+// newWorldWith is the world whose index holds the entries extra too.
+func newWorldWith(t *testing.T, extra []packagestest.Entry, wrap ...func(*pgxpool.Pool) catalog.DB) *world {
 	t.Helper()
 
 	builtOnce.Do(func() {
 		older, newer = packagestest.Built(t, "smallest"), packagestest.Built(t, "smallest", "0.2.0")
 		media, solver = packagestest.Built(t, "with-media-and-notice"), packagestest.Built(t, "with-solver")
 	})
-	set := packagestest.Set(t,
-		packagestest.Entry{Pkg: older, Release: "v0.1.0"},
-		packagestest.Entry{Pkg: newer, Release: "v0.2.0", Withdrawn: "unsuitable_content"},
-		packagestest.Entry{Pkg: media, Release: "v0.2.0"},
-		packagestest.Entry{Pkg: solver, Release: "v0.2.0"},
-		packagestest.Entry{ID: "example/older", Version: "0.1.0", Format: "0.3", Digest: outOfWindow, Release: "v0.1.0"},
-	)
+	set := packagestest.SetWith(t, courses, append([]packagestest.Entry{
+		{Pkg: older, Release: "v0.1.0"},
+		{Pkg: newer, Release: "v0.2.0", Withdrawn: "unsuitable_content"},
+		{Pkg: media, Release: "v0.2.0"},
+		{Pkg: solver, Release: "v0.2.0"},
+		{ID: "example/older", Version: "0.1.0", Format: "0.3", Digest: outOfWindow, Release: "v0.1.0"},
+	}, extra...)...)
 	cat, err := catalog.New(set)
 	if err != nil {
 		t.Fatal(err)
@@ -248,8 +273,9 @@ func (w *world) get(t *testing.T, path string, header ...string) (*http.Response
 	return res, body.Bytes()
 }
 
-// The three open views go without a token, by the digest alone; a part the module
-// does not have is an answer without its view.
+// The open views of the manifest, the skill graph and the technique catalog go
+// without a token, by the digest alone; a part the module does not have is an
+// answer without its view. The examples are tested by a test of their own.
 func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 	t.Parallel()
 
@@ -263,7 +289,7 @@ func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 	if err := json.Unmarshal(manifest.GetManifest().GetJson(), &open); err != nil {
 		t.Fatal(err)
 	}
-	if open["id"] != "example/smallest" || open["version"] != "0.1.0" || manifest.GetManifest().GetModuleFormatVersion() != "0.4" {
+	if open["id"] != "example/smallest" || open["version"] != "0.1.0" || manifest.GetManifest().GetModuleFormatVersion() != "0.5" {
 		t.Errorf("the open view of the manifest = %s, %s", manifest.GetManifest().GetJson(), manifest.GetManifest().GetModuleFormatVersion())
 	}
 
@@ -302,7 +328,7 @@ func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 }
 
 // A version the image no longer gives, a digest it does not know and one that
-// is no digest are refused, by each of the three.
+// is no digest are refused, by each of the four.
 func TestTheOpenViewsAreRefusedForWhatTheImageDoesNotGive(t *testing.T) {
 	t.Parallel()
 
@@ -319,6 +345,10 @@ func TestTheOpenViewsAreRefusedForWhatTheImageDoesNotGive(t *testing.T) {
 		},
 		"techniques": func(d string) error {
 			_, err := w.packages.GetTechniques(ctx, &v1.GetTechniquesRequest{PackageDigest: d})
+			return err
+		},
+		"examples": func(d string) error {
+			_, err := w.packages.GetExamples(ctx, &v1.GetExamplesRequest{PackageDigest: d})
 			return err
 		},
 	}
@@ -351,11 +381,102 @@ func TestAnOpenViewIsCachedForADayAndARefusalIsNot(t *testing.T) {
 	if res.Header.Get("Access-Control-Allow-Origin") != appOrigin {
 		t.Errorf("GET of a manifest answers CORS to %q", res.Header.Get("Access-Control-Allow-Origin"))
 	}
+	res, body = w.get(t, connectGet("GetExamples", `{"package_digest":"`+string(w.older.Digest)+`"}`))
+	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "public, max-age=86400" {
+		t.Errorf("GET of the examples = %d, Cache-Control %q: %s", res.StatusCode, res.Header.Get("Cache-Control"), body)
+	}
 	for _, digest := range []string{string(w.newer.Digest), unknown, "x"} {
 		res, body := w.get(t, connectGet("GetManifest", `{"package_digest":"`+digest+`"}`))
 		if res.StatusCode == http.StatusOK || res.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("GET of the manifest of %s = %d, Cache-Control %q: %s", digest, res.StatusCode, res.Header.Get("Cache-Control"), body)
 		}
+	}
+}
+
+// itemSkills is an edit for OwnEdited: the second item of the task pairs
+// names skills of its own, adding before comparing, the task's.
+func itemSkills(path string, data []byte) []byte {
+	if path != "tasks/pairs.yaml" {
+		return data
+	}
+	const check = "        check: {kind: choice, key: \"30\"}\n"
+	return bytes.Replace(data, []byte(check), []byte(check+"    skills: {primary: [adding, comparing]}\n"), 1)
+}
+
+// The manifest comes with how many tasks the package holds, a template once,
+// and how many train each skill, by the primary skills of the items, and with
+// how many lessons, one for grown-ups too, whatever the viewer; the
+// examples come in the manifest's order, each by its open view, with its band,
+// its difficulty and the primary skills of its items, without a token. A
+// module whose manifest names none gets none.
+func TestTheExamplesAndTheCountsOfTasksComeWithoutAToken(t *testing.T) {
+	t.Parallel()
+
+	choices := packagestest.OwnEdited(t, "choices", "1.0.0", itemSkills)
+	w := newWorldWith(t, []packagestest.Entry{{Pkg: choices, Release: "v0.2.0"}})
+	ctx := t.Context()
+	manifest, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: string(choices.Digest)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.GetTaskCount() != 8 {
+		t.Errorf("task_count = %d, want 8", manifest.GetTaskCount())
+	}
+	if manifest.GetLessonCount() != 3 {
+		t.Errorf("lesson_count = %d, want 3", manifest.GetLessonCount())
+	}
+	want := map[string]int32{"comparing": 3, "adding": 5, "telling": 1}
+	if got := manifest.GetSkillTaskCounts(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("skill_task_counts = %v, want %v", got, want)
+	}
+	for _, field := range []string{`"tagline"`, `"description"`, `"examples"`} {
+		if !strings.Contains(string(manifest.GetManifest().GetJson()), field) {
+			t.Errorf("the open view of the manifest lacks %s: %s", field, manifest.GetManifest().GetJson())
+		}
+	}
+
+	res, err := w.packages.GetExamples(ctx, &v1.GetExamplesRequest{PackageDigest: string(choices.Digest)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantExamples := []struct {
+		id     string
+		skills string
+	}{{"pairs", "[comparing adding]"}, {"apples", "[adding]"}}
+	if len(res.GetExamples()) != len(wantExamples) {
+		t.Fatalf("GetExamples = %v, want %d", res, len(wantExamples))
+	}
+	for i, example := range res.GetExamples() {
+		var open map[string]any
+		if err := json.Unmarshal(example.GetTask().GetJson(), &open); err != nil {
+			t.Fatal(err)
+		}
+		if open["id"] != wantExamples[i].id || example.GetTask().GetModuleFormatVersion() != "0.5" {
+			t.Errorf("example %d = %s, %s, want %s", i, example.GetTask().GetJson(), example.GetTask().GetModuleFormatVersion(), wantExamples[i].id)
+		}
+		if example.GetBandId() != "grades-1-2" || example.GetDifficulty() != 1 || fmt.Sprint(example.GetSkillIds()) != wantExamples[i].skills {
+			t.Errorf("example %s: band %q, difficulty %d, skills %v, want grades-1-2, 1, %s", wantExamples[i].id,
+				example.GetBandId(), example.GetDifficulty(), example.GetSkillIds(), wantExamples[i].skills)
+		}
+		for _, closed := range []string{"key", "solution", "trap_values", "skills", "band", "difficulty"} {
+			if _, ok := open[closed]; ok || strings.Contains(string(example.GetTask().GetJson()), `"`+closed+`"`) {
+				t.Errorf("the open view of example %s holds %q", wantExamples[i].id, closed)
+			}
+		}
+	}
+
+	none, err := w.packages.GetExamples(ctx, &v1.GetExamplesRequest{PackageDigest: string(w.solver.Digest)})
+	if err != nil || len(none.GetExamples()) != 0 {
+		t.Errorf("GetExamples of a module that names none = %v, %v", none, err)
+	}
+	counted, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: string(w.solver.Digest)})
+	if err != nil || len(w.solver.View.Tasks) == 0 || counted.GetTaskCount() != int32(len(w.solver.View.Tasks)) ||
+		counted.GetLessonCount() != 0 {
+		t.Errorf("the counts of a module with no examples and no lessons = %v, %v, want %d tasks", counted, err, len(w.solver.View.Tasks))
+	}
+	empty, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: string(w.older.Digest)})
+	if err != nil || empty.GetTaskCount() != 0 || empty.GetSkillTaskCounts() != nil || empty.GetLessonCount() != 0 {
+		t.Errorf("the counts of a module with no tasks = %v, %v", empty, err)
 	}
 }
 
@@ -567,9 +688,87 @@ func TestATaskSkillIsSetOnAConnectedModule(t *testing.T) {
 	}
 	_, err = set(l.adult, "example/with-solver", skill)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION)
-	w.set.Sheet("example/with-solver")
-	_, err = set(l.child, "example/with-solver", skill)
+}
+
+// A module whose current version names the selection fixed is solved on the
+// sheet: connected, it says so, and a task skill of it is malformed. Its older
+// version, adaptive, makes no difference.
+func TestAFixedSetIsOnTheSheet(t *testing.T) {
+	t.Parallel()
+
+	board := packagestest.As("example/board", "[under_13, adult]")
+	w := newWorldWith(t, []packagestest.Entry{
+		{Pkg: packagestest.OwnEdited(t, "choices", "0.9.0", board), Release: "v0.1.0"},
+		{Pkg: packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Then(board, packagestest.Fixed)), Release: "v0.2.0"},
+	})
+	l := w.learner(t, "uid-owner")
+	connected, err := w.modules.ConnectModule(l.ctx, &v1.ConnectModuleRequest{ProfileId: l.child, ModuleId: "example/board"})
+	if err != nil || len(connected.GetModules()) != 1 || !connected.GetModules()[0].GetOnSheet() {
+		t.Fatalf("ConnectModule = %v, %v; want the board on the sheet", connected, err)
+	}
+	_, err = w.modules.SetTaskSkill(l.ctx, &v1.SetTaskSkillRequest{ProfileId: l.child, ModuleId: "example/board", Skill: "example/board/skill/adding"})
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	listed, err := w.modules.ConnectModule(l.ctx, &v1.ConnectModuleRequest{ProfileId: l.child, ModuleId: "example/with-solver"})
+	if err != nil || len(listed.GetModules()) != 2 || listed.GetModules()[1].GetOnSheet() {
+		t.Errorf("ConnectModule = %v, %v; want an adaptive module off the sheet", listed, err)
+	}
+}
+
+// The courses are each course of the index by its current version, in the order
+// of their IDs, with those of its grades whose module the catalog gives the
+// learner, from the lowest: a module of another age category, of no current
+// version, or not in the index is no grade, and a course left with none, or
+// of a format api does not read, is none. The deployment's list narrows them as
+// it narrows the catalog, and a profile whose consent is not confirmed gets
+// none.
+func TestTheCoursesAreTheirCurrentVersionsWithTheLearnersGrades(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	l := w.learner(t, "uid-owner")
+	of := func(profileID string) string {
+		t.Helper()
+		res, err := w.modules.ListCourses(l.ctx, &v1.ListCoursesRequest{ProfileId: profileID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, c := range res.GetCourses() {
+			line := c.GetCourseId() + " " + c.GetVersion() + " " + c.GetTitle()
+			for _, g := range c.GetGrades() {
+				line += fmt.Sprintf(" %d=%s", g.GetGrade(), g.GetModuleId())
+			}
+			out = append(out, line)
+		}
+		return strings.Join(out, "; ")
+	}
+	if got, want := of(l.adult), "example/adults 0.1.0 Adults 1=example/smallest; "+
+		"example/course 1.1.0 Course 1=example/smallest 3=example/with-media-and-notice"; got != want {
+		t.Errorf("the courses of an adult = %s, want %s", got, want)
+	}
+	if got, want := of(l.child), "example/course 1.1.0 Course 2=example/with-solver 3=example/with-media-and-notice"; got != want {
+		t.Errorf("the courses of a child = %s, want %s", got, want)
+	}
+	res, err := w.modules.ListCourses(l.ctx, &v1.ListCoursesRequest{ProfileId: l.child})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := res.GetCourses()[0]; !c.GetEvolving() || c.GetSubject() != "mathematics" || c.GetLanguage() != "en" || c.GetDescription() != "A course of Course." {
+		t.Errorf("the course = %v, want its fields of the index", c)
+	}
+
+	if err := w.set.List([]formatv0.ModuleID{"example/with-media-and-notice"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := of(l.adult), "example/course 1.1.0 Course 3=example/with-media-and-notice"; got != want {
+		t.Errorf("the courses of an adult by the deployment's list = %s, want %s", got, want)
+	}
+
+	if _, err := w.pool.Exec(t.Context(), `DELETE FROM consents WHERE profile_id = $1`, l.child); err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.modules.ListCourses(l.ctx, &v1.ListCoursesRequest{ProfileId: l.child})
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
 }
 
 // The deployment's list narrows the catalog: a module it leaves out is given to
@@ -700,7 +899,7 @@ func TestADatabaseThatFailsIsUnavailable(t *testing.T) {
 		{"BEGIN", [4]bool{true, false, true, false}},
 		{"INSERT INTO connected_modules", [4]bool{true, false, false, false}},
 		{"DELETE FROM connected_modules", [4]bool{false, false, true, false}},
-		{"ORDER BY connected_at", [4]bool{true, true, true, true}},
+		{"ORDER BY c.connected_at", [4]bool{true, true, true, true}},
 	} {
 		t.Run(tc.failOn, func(t *testing.T) {
 			t.Parallel()
@@ -743,7 +942,7 @@ func TestATaskSkillOnADatabaseThatFailsIsUnavailable(t *testing.T) {
 
 	for failOn, module := range map[string]string{
 		"UPDATE connected_modules": "example/with-media-and-notice",
-		"ORDER BY connected_at":    "example/with-solver",
+		"ORDER BY c.connected_at":  "example/with-solver",
 	} {
 		t.Run(failOn, func(t *testing.T) {
 			t.Parallel()

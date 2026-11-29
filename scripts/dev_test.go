@@ -542,3 +542,34 @@ func TestTheRunForAppGoesOnTheStubOrOnTheModels(t *testing.T) {
 		t.Errorf("the models: %q (%v)", stdout, err)
 	}
 }
+
+// packaged lays the pinned release, and with API_DEV_MODULES_DIR the local
+// folder of release files it names, by --from, exporting API_PACKAGES_LOCAL to
+// the run's commands, which a run without it never inherits; a folder that is
+// no absolute path stops it.
+func TestThePackagesAreThePinnedReleaseOrALocalOne(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "api")
+	if err := os.WriteFile(fake, []byte("#!/usr/bin/env bash\nprintf '{\"args\":\"%s\"}\\n' \"$*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := `binary=` + fake + ` work=` + dir + ` && packaged > /dev/null && jq -r .args "$work/packages.log" &&
+		bash -c 'printf %s "${API_PACKAGES_LOCAL-unset}"'`
+	for name, tc := range map[string]struct {
+		env  []string
+		want string
+	}{
+		"pinned": {[]string{"API_PACKAGES_LOCAL=1"}, "packages " + dir + "/packages\nunset"},
+		"local":  {[]string{"API_DEV_MODULES_DIR=/stand/modules"}, "packages --from /stand/modules " + dir + "/packages\n1"},
+	} {
+		stdout, stderr, err := bash(t, tc.env, script)
+		if err != nil || stdout != tc.want {
+			t.Errorf("%s: packaged = %q, %q, %v; want %q", name, stdout, stderr, err, tc.want)
+		}
+	}
+	if _, stderr, err := bash(t, []string{"API_DEV_MODULES_DIR=stand/modules"}, script); err == nil || !strings.Contains(stderr, "absolute") {
+		t.Errorf("packaged of a relative folder = %q, %v; want it stopped", stderr, err)
+	}
+}

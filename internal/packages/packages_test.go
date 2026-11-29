@@ -384,8 +384,8 @@ func TestAWithdrawalOfAVersionThatIsNotCurrentOrNotInTheWindow(t *testing.T) {
 	const earlier, newer = "sha256:0000000000000000000000000000000000000000000000000000000000000001", "sha256:0000000000000000000000000000000000000000000000000000000000000002"
 	entries := func(withdrawn string) []packagestest.Entry {
 		return []packagestest.Entry{
-			{ID: "example/smallest", Version: "0.1.0", Format: "0.4", Digest: earlier, Release: "v0.1.0", Withdrawn: withdrawn},
-			{ID: "example/smallest", Version: "0.2.0", Format: "0.4", Digest: newer, Release: "v0.2.0"},
+			{ID: "example/smallest", Version: "0.1.0", Format: "0.5", Digest: earlier, Release: "v0.1.0", Withdrawn: withdrawn},
+			{ID: "example/smallest", Version: "0.2.0", Format: "0.5", Digest: newer, Release: "v0.2.0"},
 			{ID: "example/older", Version: "0.1.0", Format: "0.3", Digest: outOfWindow, Release: "v0.1.0", Withdrawn: withdrawn},
 		}
 	}
@@ -440,7 +440,7 @@ func TestTheSetGivesTheStatusTheCurrentVersionAndTheFiles(t *testing.T) {
 		packagestest.Entry{Pkg: media, Release: "v0.2.0"},
 		packagestest.Entry{ID: "example/older", Version: "0.1.0", Format: "0.3", Digest: outOfWindow, Release: "v0.1.0"},
 		// A digest two entries name is given when either gives it.
-		packagestest.Entry{ID: "example/twice", Version: "0.1.0", Format: "0.4", Digest: older.Digest, Release: "v0.1.0", Withdrawn: "wrong_key"},
+		packagestest.Entry{ID: "example/twice", Version: "0.1.0", Format: "0.5", Digest: older.Digest, Release: "v0.1.0", Withdrawn: "wrong_key"},
 	)
 	for digest, want := range map[formatv0.Digest]packages.Status{
 		older.Digest: packages.Given,
@@ -612,5 +612,118 @@ func TestReadIndexReadsThePinnedIndexAlone(t *testing.T) {
 	}
 	if _, err := packages.ReadIndex(t.TempDir(), w.cfg); err == nil {
 		t.Error("ReadIndex of a folder with no index gave no error")
+	}
+}
+
+// LayFrom lays the release whose files a local folder holds flat, by the digest
+// of its own index, whatever release each entry names, and writes the pin of
+// the folder laid: the newest release the index names, a course's too. Read by
+// that pin, ReadLocal gives the set, and by modules.json's, the folder is
+// another release's. An archive the folder lacks comes from the release its
+// entry names; with no release to fetch from, nothing is laid. A folder with no
+// index, or an index that names no release, is refused.
+func TestLayFromLaysALocalReleaseAndReadLocalReadsIt(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	course := packagestest.Course{ID: "example/course", Version: "1.0.0", Release: "v0.4.0", Title: "Course",
+		Grades: []formatv0.CourseGrade{{Grade: 1, Module: "example/smallest"}}}
+	index := packagestest.IndexWith(t, []packagestest.Course{course},
+		packagestest.Entry{Pkg: w.smallest, Release: "v0.2.0"},
+		packagestest.Entry{Pkg: w.media, Release: "v0.3.0"},
+		packagestest.Entry{ID: "example/older", Version: "0.1.0", Format: "0.3", Digest: outOfWindow, Release: "v0.1.0"},
+	)
+	from := t.TempDir()
+	files := map[string][]byte{
+		packages.IndexFile:                          index,
+		packagestest.ArchiveName(w.smallest.Digest): packagestest.Archive(t, w.smallest.Files),
+		packagestest.ArchiveName(w.media.Digest):    packagestest.Archive(t, w.media.Files),
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(from, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "packages")
+	cfg, laid, err := packages.LayFrom(t.Context(), packages.Source{Dir: from}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := packages.Config{Release: "v0.4.0", Index: packagestest.DigestOf(index)}
+	if cfg != want || laid.Packages != 2 {
+		t.Errorf("LayFrom = %+v, %+v; want %+v and 2 packages", cfg, laid, want)
+	}
+	pin, err := os.ReadFile(filepath.Join(dir, packages.PinFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := packages.ParseConfig(pin); err != nil || got != want {
+		t.Errorf("the pin of the folder = %s, %v; want %+v", pin, err, want)
+	}
+	set, err := packages.ReadLocal(dir)
+	if err != nil || set.Release != "v0.4.0" || len(set.Packages) != 2 || len(set.Courses()) != 1 {
+		t.Fatalf("ReadLocal = %v, %v; want the release, both packages and the course", set, err)
+	}
+	if _, err := packages.Read(dir, w.cfg); !errors.Is(err, packages.ErrIndex) {
+		t.Errorf("Read by another pin = %v, want ErrIndex", err)
+	}
+
+	if err := os.Remove(filepath.Join(from, packagestest.ArchiveName(w.media.Digest))); err != nil {
+		t.Fatal(err)
+	}
+	published := w.src
+	published.Dir = from
+	if _, laid, err := packages.LayFrom(t.Context(), published, filepath.Join(t.TempDir(), "packages")); err != nil || laid.Packages != 2 {
+		t.Errorf("LayFrom with an archive of an earlier release = %+v, %v; want it fetched from that release", laid, err)
+	}
+	if asked := w.rel.Asked(); len(asked) != 1 || asked[0] != "v0.3.0/"+packagestest.ArchiveName(w.media.Digest) {
+		t.Errorf("the releases were asked for %v, want the archive the folder lacks alone", asked)
+	}
+	short := filepath.Join(t.TempDir(), "packages")
+	if _, _, err := packages.LayFrom(t.Context(), packages.Source{Dir: from}, short); !errors.Is(err, packages.ErrFetch) {
+		t.Errorf("LayFrom with an archive missing = %v, want ErrFetch", err)
+	}
+	if _, err := os.Stat(short); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("LayFrom that failed left %s: %v", short, err)
+	}
+	if _, _, err := packages.LayFrom(t.Context(), packages.Source{Dir: t.TempDir()}, short); !errors.Is(err, packages.ErrFetch) {
+		t.Errorf("LayFrom of a folder with no index = %v, want ErrFetch", err)
+	}
+	empty := t.TempDir()
+	if err := os.WriteFile(filepath.Join(empty, packages.IndexFile), packagestest.Index(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := packages.LayFrom(t.Context(), packages.Source{Dir: empty}, short); !errors.Is(err, packages.ErrIndex) {
+		t.Errorf("LayFrom of an index that names no release = %v, want ErrIndex", err)
+	}
+	if _, err := packages.ReadLocal(t.TempDir()); err == nil {
+		t.Error("ReadLocal of a folder with no pin: no error")
+	}
+}
+
+// The courses of the set are each course of the index by its current version,
+// the newest in api's window, in the order of their IDs; a course whose every
+// version is of another format is left out, and the grades are the course's
+// own, whether the set offers their modules or not.
+func TestTheCoursesOfTheSetAreTheirCurrentVersions(t *testing.T) {
+	t.Parallel()
+
+	smallest := packagestest.Built(t, "smallest")
+	yes := true
+	grades := []formatv0.CourseGrade{{Grade: 1, Module: "example/smallest"}, {Grade: 2, Module: "example/elsewhere"}}
+	set := packagestest.SetWith(t, []packagestest.Course{
+		{ID: "example/b-course", Version: "1.0.0", Release: "v0.1.0", Title: "Old", Grades: grades[:1]},
+		{ID: "example/b-course", Version: "1.1.0", Release: "v0.2.0", Title: "New", Evolving: &yes, Grades: grades},
+		{ID: "example/b-course", Version: "2.0.0", Format: "0.4", Release: "v0.3.0", Title: "Another format", Grades: grades},
+		{ID: "example/a-course", Version: "0.1.0", Release: "v0.1.0", Title: "First", Grades: grades[:1]},
+		{ID: "example/gone", Version: "1.0.0", Format: "0.4", Release: "v0.1.0", Title: "Out of the window", Grades: grades[:1]},
+	}, packagestest.Entry{Pkg: smallest, Release: "v0.1.0"})
+	courses := set.Courses()
+	if len(courses) != 2 || courses[0].ID != "example/a-course" || courses[1].ID != "example/b-course" {
+		t.Fatalf("Courses = %+v, want a-course and b-course", courses)
+	}
+	b := courses[1]
+	if b.Version != "1.1.0" || b.Title != "New" || b.Evolving == nil || !*b.Evolving || !slices.Equal(b.Grades, grades) {
+		t.Errorf("the current version of b-course = %+v, want 1.1.0 with both grades", b)
 	}
 }

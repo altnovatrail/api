@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/altnovatrail/spec/types/formatv0"
 
 	"github.com/altnovatrail/api/internal/packages"
+	"github.com/altnovatrail/api/internal/packages/packagestest"
 )
 
 // testIndex is the index of the release the tests pin: one version of format
@@ -44,6 +46,21 @@ func laidPackages(t *testing.T) string {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, packages.IndexFile), []byte(testIndex), 0o444); err != nil {
 		t.Fatal(err)
+	}
+	return dir
+}
+
+// locallyLaid is a folder as api packages --from lays it, of a release v0.1.5
+// that no binary pins: the index and its own pin.
+func locallyLaid(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	index := strings.Replace(testIndex, "v0.1.4", "v0.1.5", 1)
+	pin := `{"release":"v0.1.5","index":"` + string(packagestest.DigestOf([]byte(index))) + `"}`
+	for name, data := range map[string]string{packages.IndexFile: index, packages.PinFile: pin} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o444); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return dir
 }
@@ -85,5 +102,41 @@ func TestPackagesLaysThePinnedRelease(t *testing.T) {
 	}
 	if code, _, _ := runCommand(t.Context(), []string{"API_LOG_LEVEL=loud"}, "packages", dir); code != exitFailure {
 		t.Errorf("packages with a wrong log level: exit code = %d, want %d", code, exitFailure)
+	}
+}
+
+// api packages --from lays the release whose files a local folder holds, by the
+// digest of its own index, and writes its pin in the folder laid, by which
+// serve reads it with API_PACKAGES_LOCAL and not by modules.json; a --from that
+// is no absolute path is a usage error, and a folder with no index a failure.
+func TestPackagesFromALocalFolder(t *testing.T) {
+	t.Parallel()
+
+	index := strings.Replace(testIndex, "v0.1.4", "v0.1.5", 1)
+	from := t.TempDir()
+	if err := os.WriteFile(filepath.Join(from, packages.IndexFile), []byte(index), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "packages")
+	var stdout, stderr syncBuffer
+	if code := run(t.Context(), []string{"packages", "--from", from, dir}, nil, &stdout, &stderr); code != exitOK {
+		t.Fatalf("packages --from: exit code = %d, stderr %q, stdout %q", code, stderr.String(), stdout.String())
+	}
+	if lines := stdout.lines(t); len(lines) != 1 || lines[0]["message"] != "packages_laid" || lines[0]["modules_release"] != "v0.1.5" {
+		t.Errorf("the log = %v, want what was laid of v0.1.5", lines)
+	}
+	set, err := readPackages(dir, true)
+	if err != nil || set.Release != "v0.1.5" {
+		t.Errorf("readPackages of the local folder = %v, %v; want v0.1.5", set, err)
+	}
+	if _, err := readPackages(dir, false); !errors.Is(err, packages.ErrIndex) {
+		t.Errorf("readPackages of the local folder by modules.json = %v, want ErrIndex", err)
+	}
+
+	if code, _, _ := runCommand(t.Context(), nil, "packages", "--from", "relative", filepath.Join(t.TempDir(), "p")); code != exitUsage {
+		t.Errorf("packages --from relative: exit code = %d, want %d", code, exitUsage)
+	}
+	if code, _, _ := runCommand(t.Context(), nil, "packages", "--from", t.TempDir(), filepath.Join(t.TempDir(), "p")); code != exitFailure {
+		t.Errorf("packages --from a folder with no index: exit code = %d, want %d", code, exitFailure)
 	}
 }

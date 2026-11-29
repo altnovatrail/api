@@ -33,6 +33,8 @@ type Sweep struct {
 	// PackagesDir is the absolute path of the folder of the packages, as serve
 	// reads it: the evidence the job writes is built of them.
 	PackagesDir string
+	// PackagesLocal reads the folder by the pin it holds: VarPackagesLocal.
+	PackagesLocal bool
 	// Agreements is where the scans of the forms of consent lie, which the job
 	// erases past their term.
 	Agreements Agreements
@@ -61,6 +63,9 @@ func SweepFrom(environ []string) (*Sweep, error) {
 	}
 	var err error
 	if cfg.PackagesDir, err = packagesDir(env); err != nil {
+		problems = append(problems, err)
+	}
+	if cfg.PackagesLocal, err = packagesLocal(env); err != nil {
 		problems = append(problems, err)
 	}
 	if cfg.Agreements, err = AgreementsFrom(environ); err != nil {

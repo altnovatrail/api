@@ -207,30 +207,57 @@ func BeginAttempt(ctx context.Context, tx pgx.Tx, profileID string, a NewAttempt
 	return id, nil
 }
 
-// BeginPaperAttempts closes "left", at at, in tx, the profile's open attempts
-// of tasks from paper of another page than pageID, and begins n attempts of
-// tasks from paper on it, one of each, their IDs in order. An attempt of paper
-// gives no evidence, so the close settles none. Its caller holds the account's
-// row FOR NO KEY UPDATE (HoldAccount), so that two beginnings of one profile go
-// one after the other and the second sees the first's attempts.
-func BeginPaperAttempts(ctx context.Context, tx pgx.Tx, profileID, pageID string, n int, at time.Time) ([]string, error) {
+// SheetTask is a task of a module solved on the sheet: the module's ID and the
+// task's local ID. Its zero value is a task from paper, of no module.
+type SheetTask struct {
+	Module, Task string
+}
+
+// BeginPaperAttempts begins the attempts of a page, one for each of tasks, its
+// task of a module on the sheet or none, and gives their IDs in that order. It
+// first closes "left" the profile's open attempts of tasks from paper on
+// another page than pageID. With renews, the attempt of the profile from paper
+// that the one attempt of tasks begins anew, the new attempt is of the task
+// the renewed one was of; an ID that is no such attempt is ErrNotFound. An
+// attempt of paper gives no evidence, so the close settles none. Its caller
+// holds the account's row FOR NO KEY UPDATE (HoldAccount), so that two
+// beginnings of one profile go one after the other and the second sees the
+// first's attempts.
+func BeginPaperAttempts(ctx context.Context, tx pgx.Tx, profileID, pageID string, tasks []SheetTask, renews string, at time.Time) ([]string, error) {
+	if renews != "" {
+		var was SheetTask
+		err := tx.QueryRow(ctx, `SELECT coalesce(sheet_module, ''), coalesce(sheet_task, '') FROM attempts
+			WHERE profile_id = $1 AND id::text = $2 AND kind = 'paper'`, profileID, renews).Scan(&was.Module, &was.Task)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return nil, ErrNotFound
+		case err != nil:
+			return nil, fmt.Errorf("store: read the attempt begun anew: %w", err)
+		}
+		tasks = []SheetTask{was}
+	}
 	if _, err := tx.Exec(ctx, `UPDATE attempts SET close_reason = 'left', closed_at = $2
 		WHERE profile_id = $1 AND closed_at IS NULL AND kind = 'paper' AND paper_page IS DISTINCT FROM $3`,
 		profileID, at, pageID); err != nil {
 		return nil, fmt.Errorf("store: close the attempts of the page before: %w", err)
 	}
+	modules, ids := make([]string, len(tasks)), make([]string, len(tasks))
+	for i, t := range tasks {
+		modules[i], ids[i] = t.Module, t.Task
+	}
 	// One statement, so that the order of the IDs is the order of the tasks.
-	rows, err := tx.Query(ctx, `INSERT INTO attempts (profile_id, kind, paper_page, started_at, last_action_at)
-		SELECT $1, 'paper', $4, $2, $2 FROM generate_series(1, $3) AS t(n) ORDER BY t.n RETURNING id`,
-		profileID, at, n, pageID)
+	rows, err := tx.Query(ctx, `INSERT INTO attempts (profile_id, kind, paper_page, started_at, last_action_at, sheet_module, sheet_task)
+		SELECT $1, 'paper', $4, $2, $2, nullif(t.module, ''), nullif(t.task, '')
+		FROM unnest($3::text[], $5::text[]) WITH ORDINALITY AS t(module, task, n) ORDER BY t.n RETURNING id`,
+		profileID, at, modules, pageID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("store: begin the attempts of the page: %w", err)
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	begun, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return nil, fmt.Errorf("store: begin the attempts of the page: %w", err)
 	}
-	return ids, nil
+	return begun, nil
 }
 
 // ChoiceBegun says whether the engine's choice has begun an attempt.

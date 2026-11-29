@@ -7,12 +7,14 @@ import (
 	"strings"
 
 	"connectrpc.com/connect/v2"
+	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
 	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
 )
@@ -60,6 +62,34 @@ func (s *ModuleService) ListCatalog(ctx context.Context, req *v1.ListCatalogRequ
 		}
 	}
 	return &v1.ListCatalogResponse{Modules: modules}, nil
+}
+
+// ListCourses gives the courses of the pinned index by their current versions,
+// each with those of its grades whose module ListCatalog gives the profile, from
+// the lowest, as the course orders them; a course left with no grade is not
+// given. A course's ID is lowercase ASCII, as a module's is, so the order of
+// its bytes is that of its UTF-16 code units.
+func (s *ModuleService) ListCourses(ctx context.Context, req *v1.ListCoursesRequest) (*v1.ListCoursesResponse, error) {
+	category, err := s.learner(ctx, req.GetProfileId())
+	if err != nil {
+		return nil, err
+	}
+	var courses []*v1.Course
+	for _, c := range s.c.set.Courses() {
+		var grades []*v1.CourseGrade
+		for _, g := range c.Grades {
+			if _, ok := s.c.set.OfferedFor(g.Module, category); ok {
+				grades = append(grades, &v1.CourseGrade{Grade: int32(g.Grade), ModuleId: string(g.Module)})
+			}
+		}
+		if len(grades) == 0 {
+			continue
+		}
+		courses = append(courses, &v1.Course{CourseId: string(c.ID), Version: string(c.Version), Title: string(c.Title),
+			Description: string(c.Description), Subject: string(c.Subject), Language: string(c.Languages.Explanation),
+			Evolving: c.Evolving != nil && *c.Evolving, Grades: grades})
+	}
+	return &v1.ListCoursesResponse{Courses: courses}, nil
 }
 
 // ConnectModule connects a module that the index names and whose current version
@@ -224,10 +254,25 @@ func (c *Catalog) connected(rows []store.ConnectedModule, category formatv0.AgeC
 			if hasSkill(pkg.View.SkillGraph, formatv0.ModuleID(row.ModuleID), row.TaskSkill) {
 				m.TaskSkill = row.TaskSkill
 			}
+			if m.OnSheet {
+				m.SheetSolved = sheetSolved(pkg, category, row.SheetSolved)
+			}
 		}
 		modules = append(modules, m)
 	}
 	return modules
+}
+
+// sheetSolved is, for each task the page of pkg, a module on the sheet, holds
+// for a learner of category, in its order, whether it is among solved, the
+// local IDs of the tasks the learner has solved.
+func sheetSolved(pkg *modulepackage.Package, category formatv0.AgeCategory, solved []string) []bool {
+	tasks := packages.SheetTasks(pkg, category)
+	out := make([]bool, len(tasks))
+	for i, id := range tasks {
+		out[i] = slices.Contains(solved, string(id))
+	}
+	return out
 }
 
 // refused answers what a request on a profile met after the checks: the profile

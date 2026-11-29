@@ -13,9 +13,9 @@ import (
 )
 
 // PackageService gives what a package gives by its digest: the open views of its
-// manifest, skill graph and technique catalog, which go without a token by
-// Connect GET and are cached for a day, and which digests the image still
-// gives. GetSolvingSteps, which no screen asks any more, answers unimplemented:
+// manifest, skill graph, technique catalog and example tasks, which go without
+// a token by Connect GET and are cached for a day, and which digests the image
+// still gives. GetSolvingSteps, which no screen asks any more, answers unimplemented:
 // the checks before the handler know it not.
 type PackageService struct {
 	apiv1connect.UnimplementedPackageServiceHandler
@@ -25,13 +25,14 @@ type PackageService struct {
 // Packages is the PackageService of the catalog.
 func (c *Catalog) Packages() *PackageService { return &PackageService{c: c} }
 
-// GetManifest gives the open view of the package's manifest.
+// GetManifest gives the open view of the package's manifest, with how many
+// tasks the package holds, in all and by skill, and how many lessons.
 func (s *PackageService) GetManifest(ctx context.Context, req *v1.GetManifestRequest) (*v1.GetManifestResponse, error) {
 	v, err := s.c.given(ctx, req.GetPackageDigest())
 	if err != nil {
 		return nil, err
 	}
-	return &v1.GetManifestResponse{Manifest: v.manifest}, nil
+	return &v1.GetManifestResponse{Manifest: v.manifest, TaskCount: v.taskCount, SkillTaskCounts: v.skillTaskCounts, LessonCount: v.lessonCount}, nil
 }
 
 // GetSkillGraph gives the open view of the package's skill graph, with the tier
@@ -51,6 +52,17 @@ func (s *PackageService) GetTechniques(ctx context.Context, req *v1.GetTechnique
 		return nil, err
 	}
 	return &v1.GetTechniquesResponse{Techniques: v.techniques}, nil
+}
+
+// GetExamples gives the example tasks the package's manifest names, in its
+// order: none when it names none. An example is no attempt, so the request
+// writes nothing and names no profile.
+func (s *PackageService) GetExamples(ctx context.Context, req *v1.GetExamplesRequest) (*v1.GetExamplesResponse, error) {
+	v, err := s.c.given(ctx, req.GetPackageDigest())
+	if err != nil {
+		return nil, err
+	}
+	return &v1.GetExamplesResponse{Examples: v.examples}, nil
 }
 
 // CheckPackages gives each digest of the request, in its order, with whether the

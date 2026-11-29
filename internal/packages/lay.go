@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -77,7 +78,19 @@ type Source struct {
 	Client *http.Client
 	// Base is DefaultBase, or a test's server.
 	Base string
+	// Dir, when set, is a local folder that holds the files of a release flat
+	// — the index and the archives, as the recipe release-files of modules
+	// leaves them in dist/ —, for a run in development alone. The index is
+	// read from it, and so is each archive it holds, whatever release its entry
+	// names; an archive it does not hold, of a version an earlier release
+	// published, is fetched from that release by Base, unless Base is empty.
+	Dir string
 }
+
+// PinFile is the file of a folder laid from a local folder, Source.Dir, that
+// holds its pin, of the form of modules.json: no binary pins a release built
+// in development, so serve reads the folder by it (ReadLocal).
+const PinFile = "modules.json"
 
 // Laid is what Lay laid: the packages and the files of their device parts,
 // each counted once.
@@ -104,7 +117,7 @@ func Lay(ctx context.Context, src Source, cfg Config, dir string) (Laid, error) 
 	if client == nil {
 		client = &http.Client{Timeout: fetchTimeout}
 	}
-	data, err := fetch(ctx, client, src.Base, cfg.Release, IndexFile, maxIndex)
+	data, err := src.fetch(ctx, client, cfg.Release, IndexFile, maxIndex)
 	if err != nil {
 		return Laid{}, err
 	}
@@ -127,8 +140,17 @@ func Lay(ctx context.Context, src Source, cfg Config, dir string) (Laid, error) 
 	if err := os.WriteFile(filepath.Join(work, IndexFile), data, 0o444); err != nil {
 		return Laid{}, fmt.Errorf("packages: write the index: %w", err)
 	}
+	if src.Dir != "" {
+		pin, err := json.Marshal(cfg)
+		if err != nil {
+			return Laid{}, fmt.Errorf("packages: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(work, PinFile), pin, 0o444); err != nil {
+			return Laid{}, fmt.Errorf("packages: write the pin: %w", err)
+		}
+	}
 	for _, entry := range inWindow(index) {
-		archive, err := fetch(ctx, client, src.Base, string(entry.Release), archiveName(entry.PackageDigest), maxArchive)
+		archive, err := src.fetch(ctx, client, string(entry.Release), archiveName(entry.PackageDigest), maxArchive)
 		if err != nil {
 			return Laid{}, err
 		}
@@ -213,9 +235,64 @@ func readable(entry formatv0.Entry) bool {
 	return module.ReadsFormat(string(entry.ModuleFormatVersion))
 }
 
-// fetch is the file name of the release, no more than limit bytes.
-func fetch(ctx context.Context, client *http.Client, base, release, name string, limit int64) ([]byte, error) {
-	url := strings.TrimSuffix(base, "/") + "/" + release + "/" + name
+// LayFrom lays the packages of the release whose files the local folder
+// src.Dir holds, as Lay lays a pinned one into dir, by the digest of the index
+// the folder holds rather than one that modules.json pins: for the stand of a
+// task across repositories, which builds the release files of a clone of
+// modules with no release. The pin of the folder laid is the release of that
+// index, the newest a version or a course of it names, and its digest, which
+// Lay writes in PinFile.
+func LayFrom(ctx context.Context, src Source, dir string) (Config, Laid, error) {
+	data, err := readLocal(src.Dir, IndexFile, maxIndex)
+	if err != nil {
+		return Config{}, Laid{}, err
+	}
+	index, err := moduleindex.Read(data)
+	if err != nil {
+		return Config{}, Laid{}, fmt.Errorf("%w: %w", ErrIndex, err)
+	}
+	release, ok := releaseOf(index)
+	if !ok {
+		return Config{}, Laid{}, fmt.Errorf("%w: it names no release", ErrIndex)
+	}
+	cfg := Config{Release: release, Index: digestOf(data)}
+	laid, err := Lay(ctx, src, cfg, dir)
+	return cfg, laid, err
+}
+
+// releaseOf is the newest release, by semver, that an entry of a version or of
+// a course of index names: the release that built it, unless it published
+// nothing new. ok is false when the index names none.
+func releaseOf(index formatv0.ModuleIndex) (release string, ok bool) {
+	consider := func(tag formatv0.Release) {
+		if releaseForm.MatchString(string(tag)) && (!ok || olderRelease(release, string(tag))) {
+			release, ok = string(tag), true
+		}
+	}
+	for _, versions := range index.Modules {
+		for _, entry := range versions {
+			consider(entry.Release)
+		}
+	}
+	for _, versions := range index.Courses {
+		for _, entry := range versions {
+			consider(entry.Release)
+		}
+	}
+	return release, ok
+}
+
+// fetch is the file name of the release, no more than limit bytes: from the
+// local folder when the source has one — the index always, an archive when the
+// folder holds it or the source has no Base —, and else by HTTP.
+func (src Source) fetch(ctx context.Context, client *http.Client, release, name string, limit int64) ([]byte, error) {
+	if src.Dir != "" {
+		data, err := readLocal(src.Dir, name, limit)
+		if !errors.Is(err, fs.ErrNotExist) || name == IndexFile || src.Base == "" {
+			return data, err
+		}
+	}
+	url := strings.TrimSuffix(src.Base, "/") + "/" + release + "/" + name
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrFetch, name, err)
@@ -234,6 +311,27 @@ func fetch(ctx context.Context, client *http.Client, base, release, name string,
 	}
 	if int64(len(data)) > limit {
 		return nil, fmt.Errorf("%w: %s %s is more than %d bytes", ErrFetch, release, name, limit)
+	}
+	return data, nil
+}
+
+// readLocal is the file name of the local folder dir, a regular file of no
+// more than limit bytes.
+func readLocal(dir, name string, limit int64) ([]byte, error) {
+	file, err := os.Open(filepath.Join(dir, name))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s in %s: %w", ErrFetch, name, dir, err)
+	}
+	defer func() { _ = file.Close() }()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s in %s is no regular file", ErrFetch, name, dir)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrFetch, name, err)
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%w: %s in %s is more than %d bytes", ErrFetch, name, dir, limit)
 	}
 	return data, nil
 }

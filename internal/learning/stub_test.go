@@ -33,6 +33,14 @@ func newStubWorld(t *testing.T) (*world, *admission.Gate) {
 	return worldOf(t, g, []learning.Option{learning.WithTutor(tutorstub.New(g))}), g
 }
 
+// newStubSheetWorld is newStubWorld on the module choices as a fixed set,
+// solved on the sheet (sheetWorldOf).
+func newStubSheetWorld(t *testing.T) *world {
+	t.Helper()
+	g := stubGate(t)
+	return sheetWorldOf(t, g, []learning.Option{learning.WithTutor(tutorstub.New(g))})
+}
+
 // stubGate is the gate of the dev mode, as just dev builds it: the facts for an
 // adult, the author's stage and the stub's adapter.
 func stubGate(t *testing.T) *admission.Gate {

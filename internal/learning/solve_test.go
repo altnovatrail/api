@@ -132,8 +132,8 @@ func TestSolveGivesTheTasksOfTheModuleAlone(t *testing.T) {
 	}
 }
 
-// Solve refuses a module and a skill both, a module solved on the sheet, one
-// not connected and one with no current version, and closes nothing; once its
+// Solve refuses a module and a skill both, one not connected and one with no
+// current version, and closes nothing; once its
 // module is gone, the end of a task of it gives nothing, with no outcome.
 func TestSolveRefusesAModuleItCannotChooseIn(t *testing.T) {
 	t.Parallel()
@@ -164,7 +164,4 @@ func TestSolveRefusesAModuleItCannotChooseIn(t *testing.T) {
 	}
 	_, err = w.solveIn(l, l.child, module)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION)
-	w.set.Sheet(module)
-	_, err = w.solveIn(l, l.child, module)
-	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 }

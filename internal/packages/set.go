@@ -138,3 +138,18 @@ func statusesOf(index formatv0.ModuleIndex) map[formatv0.Digest]Status {
 	}
 	return statuses
 }
+
+// Courses is the current version of each course of the index, in the order of
+// their IDs' bytes: its newest whose format version is in the window, by
+// module-kit; a course has no withdrawal. A course with no version in the
+// window is left out. Its grades are all the course names, each module's
+// whether or not the set offers it to anyone.
+func (s *Set) Courses() []formatv0.Course {
+	var out []formatv0.Course
+	for _, id := range slices.Sorted(maps.Keys(s.Index.Courses)) {
+		if version, ok := moduleindex.NewestCourse(s.Index, id); ok {
+			out = append(out, s.Index.Courses[id][version].Course)
+		}
+	}
+	return out
+}

@@ -58,17 +58,23 @@ func TestAPackageWhoseViewsDoNotBuildFailsTheCatalog(t *testing.T) {
 	t.Parallel()
 
 	valid := formatv0.Manifest{
-		ModuleFormatVersion: "0.4", ID: "example/x", Version: "0.1.0", Title: "X", Subject: "mathematics",
+		ModuleFormatVersion: "0.5", ID: "example/x", Version: "0.1.0", Title: "X", Subject: "mathematics",
 		Audience:  formatv0.Audience{AgeCategories: []formatv0.AgeCategory{formatv0.AgeCategoryAdult}},
 		Languages: formatv0.Languages{Explanation: "en"}, Authors: []formatv0.Author{{Name: "A"}}, License: "Apache-2.0",
 	}
 	if _, err := viewsOf(formatv0.CanonicalView{Manifest: valid}); err != nil {
 		t.Fatalf("the views of a valid manifest: %v", err)
 	}
+	withExample := valid
+	withExample.Examples = []formatv0.TaskID{"x"}
 	for name, view := range map[string]formatv0.CanonicalView{
-		"manifest":    {},
-		"skill graph": {Manifest: valid, SkillGraph: &formatv0.SkillGraph{}},
-		"techniques":  {Manifest: valid, Techniques: &formatv0.Techniques{}},
+		"manifest":           {},
+		"skill graph":        {Manifest: valid, SkillGraph: &formatv0.SkillGraph{}},
+		"techniques":         {Manifest: valid, Techniques: &formatv0.Techniques{}},
+		"example it lacks":   {Manifest: withExample},
+		"template example":   {Manifest: withExample, Tasks: map[formatv0.TaskID]formatv0.Task{"x": {Template: &formatv0.Template{}}}},
+		"example's task":     {Manifest: withExample, Tasks: map[formatv0.TaskID]formatv0.Task{"x": {}}},
+		"example for adults": {Manifest: withExample, Tasks: map[formatv0.TaskID]formatv0.Task{"x": {AgeCategories: []formatv0.AgeCategory{formatv0.AgeCategoryAdult}}}},
 	} {
 		set := &packages.Set{Packages: map[formatv0.Digest]*modulepackage.Package{"sha256:x": {View: view}}}
 		if _, err := New(set); err == nil {

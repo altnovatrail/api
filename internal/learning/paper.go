@@ -3,10 +3,10 @@ package learning
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/jpeg"
 	"image/png"
-	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/quota"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
@@ -34,7 +35,7 @@ import (
 // code points, and of the frames that go with it.
 const (
 	maxPhoto      = 4 << 20
-	maxPaperTasks = 20
+	maxPaperTasks = packages.MaxSheetTasks
 	maxRequest    = 200
 	maxDrawn      = 40
 )
@@ -254,6 +255,8 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 		return nil, rpc.Malformed("module_id")
 	case module != "" && n != 0, module == "" && (n < 1 || n > maxPaperTasks):
 		return nil, rpc.Malformed("tasks")
+	case req.GetRenews() != "" && (module != "" || n != 1):
+		return nil, rpc.Malformed("renews")
 	}
 	if !pageID.MatchString(req.GetPageId()) {
 		return nil, rpc.Malformed("page_id")
@@ -279,22 +282,28 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 				}
 			}
 			answer := &v1.BeginPaperAttemptsResponse{}
-			n := int(req.GetTasks())
+			tasks := make([]store.SheetTask, req.GetTasks())
 			if module != "" {
 				pkg, err := s.packageOf(ctx, tx, profileID, category, begun{module: module})
 				if err != nil {
 					return nil, store.KeyTarget{}, err
 				}
-				if answer.Tasks, err = sheetTasks(pkg, category); err != nil {
+				var ids []formatv0.TaskID
+				if answer.Tasks, ids, err = sheetTasks(pkg, category); err != nil {
 					return nil, store.KeyTarget{}, err
+				}
+				for _, id := range ids {
+					tasks = append(tasks, store.SheetTask{Module: string(module), Task: string(id)})
 				}
 				if len(answer.Tasks) == 0 {
 					return nil, store.KeyTarget{}, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION)
 				}
 				answer.PackageDigest = string(pkg.Digest)
-				n = len(answer.Tasks)
 			}
-			ids, err := store.BeginPaperAttempts(ctx, tx, profileID, req.GetPageId(), n, now)
+			ids, err := store.BeginPaperAttempts(ctx, tx, profileID, req.GetPageId(), tasks, req.GetRenews(), now)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, store.KeyTarget{}, rpc.Malformed("renews")
+			}
 			if err != nil {
 				return nil, store.KeyTarget{}, err
 			}
@@ -308,20 +317,16 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 }
 
 // sheetTasks is the open view of each task of pkg, a module solved on the
-// sheet, that suits a learner of category, by their IDs, at most maxPaperTasks:
-// a template is left out, as its instance would need a seed the attempt of a
-// page does not keep.
-func sheetTasks(pkg *modulepackage.Package, category formatv0.AgeCategory) ([]*v1.OpenView, error) {
-	ids := slices.DeleteFunc(slices.Sorted(maps.Keys(pkg.View.Tasks)), func(id formatv0.TaskID) bool {
-		return len(pkg.View.Instances[id]) > 0 || !suits(pkg, pkg.View.Tasks[id], category)
-	})
-	views := make([]*v1.OpenView, 0, min(len(ids), maxPaperTasks))
-	for _, id := range ids[:min(len(ids), maxPaperTasks)] {
+// sheet, that its page holds for a learner of category, and their IDs.
+func sheetTasks(pkg *modulepackage.Package, category formatv0.AgeCategory) ([]*v1.OpenView, []formatv0.TaskID, error) {
+	ids := packages.SheetTasks(pkg, category)
+	views := make([]*v1.OpenView, 0, len(ids))
+	for _, id := range ids {
 		view, err := openTask(pkg, pkg.View.Tasks[id])
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		views = append(views, view)
 	}
-	return views, nil
+	return views, ids, nil
 }

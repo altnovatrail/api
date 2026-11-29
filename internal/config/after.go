@@ -13,6 +13,8 @@ type After struct {
 	DatabaseURL Secret
 	// PackagesDir is the absolute path of the folder of the packages.
 	PackagesDir string
+	// PackagesLocal reads the folder by the pin it holds: VarPackagesLocal.
+	PackagesLocal bool
 }
 
 // AfterFrom reads what the job after a rollout opens from a set of KEY=VALUE
@@ -24,6 +26,9 @@ func AfterFrom(environ []string) (*After, error) {
 	problems := databaseURLs(env, []namedSecret{{VarDatabaseURL, &cfg.DatabaseURL}})
 	var err error
 	if cfg.PackagesDir, err = packagesDir(env); err != nil {
+		problems = append(problems, err)
+	}
+	if cfg.PackagesLocal, err = packagesLocal(env); err != nil {
 		problems = append(problems, err)
 	}
 	if len(problems) > 0 {

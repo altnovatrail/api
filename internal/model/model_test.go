@@ -292,7 +292,7 @@ func TestEachCloseGivesItsOutcome(t *testing.T) {
 			t.Errorf("the journal is not numbered in the order the attempts closed: %+v", entries)
 		}
 	}
-	if c := l.cache(t); c.LastSeq != int64(len(want)) || c.Mark.LearnerModel != version || c.Mark.Window != "0.4" || c.Mark.Release != "v9.0.0" {
+	if c := l.cache(t); c.LastSeq != int64(len(want)) || c.Mark.LearnerModel != version || c.Mark.Window != "0.5" || c.Mark.Release != "v9.0.0" {
 		t.Errorf("the cache = %d %+v, want every piece taken under the image's mark", c.LastSeq, c.Mark)
 	}
 	if len(settled.State.Modules) != 1 || settled.State.Modules[0].Module != "example/choices" {

@@ -82,7 +82,7 @@ func lessonSuits(pkg *modulepackage.Package, lesson formatv0.Lesson, category fo
 			continue
 		}
 		task, ok := pkg.View.Tasks[*seg.Task]
-		if !ok || !suits(pkg, task, category) {
+		if !ok || !packages.Suits(pkg, task, category) {
 			return false
 		}
 	}

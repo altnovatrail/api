@@ -72,3 +72,20 @@ func TestCatalogRefusesAListWithATypo(t *testing.T) {
 		t.Errorf("ServeFrom = %+v, %v; want the list a/b, c/d", serve, err)
 	}
 }
+
+// The list is checked against a folder read by its own pin where
+// API_PACKAGES_LOCAL is 1, and the variable is refused where the process is
+// deployed, with a list or without.
+func TestCatalogReadsALocalFolderOffADeploymentAlone(t *testing.T) {
+	t.Parallel()
+
+	got, err := config.CatalogFrom([]string{"API_CATALOG_MODULES=a/b", "API_PACKAGES_LOCAL=1"})
+	if err != nil || !got.PackagesLocal {
+		t.Errorf("CatalogFrom = %+v, %v; want the folder read by its own pin", got, err)
+	}
+	for _, environ := range [][]string{{"API_PACKAGES_LOCAL=1", "CLOUD_RUN_JOB=check"}, {"API_CATALOG_MODULES=a/b", "API_PACKAGES_LOCAL=1", "K_SERVICE=api"}} {
+		if _, err := config.CatalogFrom(environ); !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), "API_PACKAGES_LOCAL") {
+			t.Errorf("CatalogFrom(%v) = %v, want a refusal naming API_PACKAGES_LOCAL", environ, err)
+		}
+	}
+}
