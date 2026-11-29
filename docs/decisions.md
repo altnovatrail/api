@@ -2694,11 +2694,11 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
 
 ## The essays without the reminder of names
 
-**R92. `modules.json` pins `modules` v0.2.21 with the index `sha256:9b938939…55b863`: the first release of format 0.5, every module of it in the window, nine packages and the course `novatrail/olympiad-tasks` 1.0.0 with a module for each of the six grades. `api`'s code reads it as R106 says, and the merge makes a release of `api`, since `modules.json` is among the paths `release.yml` builds a release from.**
+**R92. `modules.json` pins `modules` v0.2.21 with the index `sha256:9b938939…55b863`: the first release of format 0.5, every module of it in the window, nine packages and the course `novatrail/olympiad-tasks` 1.0.0 with a module for each of the six grades. `api`'s code reads it — the courses, the fixed set and the module page —, and the merge makes a release of `api`, since `modules.json` is among the paths `release.yml` builds a release from.**
 - **What the release carries:** the current versions are those v0.2.21 publishes, each of format 0.5: `novatrail/check-board` 0.2.0, package `sha256:ceedfde0…736297`, `novatrail/english-essays` 0.3.0, `sha256:9b3024b2…f8faaa`, `novatrail/olympiad-math` 0.5.0, `sha256:f8577b6c…e34c96`, and `novatrail/olympiad-tasks-1` to `-6` 1.0.0, the grades of the course, each with its tagline; the course carries its description and the order of its grades. `novatrail/grade-3-math` keeps no current version, as on the release before.
 - **What was decided:** the pinning as any release of `modules` is pinned, by the digest of its index, with its packages of the window in the image; the tests take each module's current version from the index, so none names a version; which of the course's grades a deployment offers is its list of modules, which `infra` holds (Д47).
 
-— *Why:* the course, the module page's tagline, description and examples, and a module solved on the sheet by its manifest reach a learner only by a release of format 0.5, which `api` reads since R106.
+— *Why:* the course, the module page's tagline, description and examples, and a module solved on the sheet by its manifest reach a learner only by a release of format 0.5, which `api` now reads.
 
 — *Rejected:* a release of `modules` with the course alone, the other modules on format 0.4 — `modules` moved every module to 0.5 in one release; waiting for the deployment's list to name the grades — the pin and the list change in their own repositories, and a grade the list does not name is not offered.
 
