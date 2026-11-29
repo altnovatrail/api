@@ -72,6 +72,13 @@ func newWorld(t *testing.T) *world {
 // for withdrawn, or gives it; it names a version out of the window, old, too.
 func newWorldOn(t *testing.T, withdrawn string) *world {
 	t.Helper()
+	builtOnce.Do(func() { choices = packagestest.Own(t, "choices") })
+	return newWorldOf(t, choices, withdrawn)
+}
+
+// newWorldOf is newWorldOn with pkg, a package of choices, in place of its own.
+func newWorldOf(t *testing.T, pkg *modulepackage.Package, withdrawn string) *world {
+	t.Helper()
 
 	url := storetest.OpenFGAURL(t, true)
 	rights, err := authz.Open(t.Context(), url)
@@ -84,8 +91,7 @@ func newWorldOn(t *testing.T, withdrawn string) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = fga.Close(context.Background()) })
-	builtOnce.Do(func() { choices = packagestest.Own(t, "choices") })
-	set := packagestest.Set(t, packagestest.Entry{Pkg: choices, Release: "v0.1.0", Withdrawn: withdrawn},
+	set := packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.1.0", Withdrawn: withdrawn},
 		packagestest.Entry{ID: "example/old", Version: "0.1.0", Format: "0.3", Digest: old, Release: "v0.1.0"})
 	m, err := model.New(set, "v0.1.6")
 	if err != nil {

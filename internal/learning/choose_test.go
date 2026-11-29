@@ -118,7 +118,7 @@ func TestChooseNextGivesTheEnginesChoice(t *testing.T) {
 	if row.reason == nil || *row.reason < 1 || *row.reason > 9 || row.mapSkill != nil || *row.packageDigest != string(w.current.Digest) ||
 		len(row.issued) == 0 || len(row.engineDigests) != 1 || row.engineDigests[0] != string(w.current.Digest) ||
 		len(row.digests) != 1 || !*row.poolLimited || row.ageCategory != "under_13" || row.engineVersion == "" ||
-		row.release != "v9.0.0" || row.window != "0.4" || row.lastSeq == nil || row.afterAttempt != nil || row.afterRun != nil ||
+		row.release != "v9.0.0" || row.window != "0.5" || row.lastSeq == nil || row.afterAttempt != nil || row.afterRun != nil ||
 		row.grade == nil || *row.grade != 2 {
 		t.Errorf("the row of the choice = %+v", row)
 	}

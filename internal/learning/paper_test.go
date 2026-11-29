@@ -486,8 +486,7 @@ func TestFindTasksStoppedLeavesNothingGoing(t *testing.T) {
 func TestAModuleOnTheSheetBeginsAsAPage(t *testing.T) {
 	t.Parallel()
 
-	w, _ := newStubWorld(t)
-	w.set.Sheet(module)
+	w := newStubSheetWorld(t)
 	l := w.learner(t)
 	connected, err := w.modules.ListConnectedModules(l.ctx, &v1.ListConnectedModulesRequest{ProfileId: l.adult})
 	if err != nil || len(connected.GetModules()) != 1 || !connected.GetModules()[0].GetOnSheet() {
@@ -536,14 +535,13 @@ func TestAModuleOnTheSheetBeginsAsAPage(t *testing.T) {
 		field string
 	}{
 		"tasks beside the module":   {&v1.BeginPaperAttemptsRequest{ModuleId: module, Tasks: 1}, "tasks"},
-		"a module not on the sheet": {&v1.BeginPaperAttemptsRequest{ModuleId: "example/other"}, "module_id"},
+		"a module not on the sheet": {&v1.BeginPaperAttemptsRequest{ModuleId: "example/none"}, "module_id"},
 	} {
 		tc.req.ProfileId, tc.req.IdempotencyKey, tc.req.PageId = l.adult, uuid.NewString(), "module.example"
 		if _, err := w.paper.BeginPaperAttempts(l.ctx, tc.req); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), tc.field) {
 			t.Errorf("%s: %v, want %s refused", name, err, tc.field)
 		}
 	}
-	w.set.Sheet(module, "example/other")
 	_, err = w.paper.BeginPaperAttempts(l.ctx, &v1.BeginPaperAttemptsRequest{ProfileId: l.adult, IdempotencyKey: uuid.NewString(),
 		PageId: "module.example.other", ModuleId: "example/other"})
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
@@ -552,8 +550,7 @@ func TestAModuleOnTheSheetBeginsAsAPage(t *testing.T) {
 func TestTheSheetKeepsWhichTasksAreSolved(t *testing.T) {
 	t.Parallel()
 
-	w, _ := newStubWorld(t)
-	w.set.Sheet(module)
+	w := newStubSheetWorld(t)
 	l := w.learner(t)
 	solved := func() []bool {
 		t.Helper()

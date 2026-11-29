@@ -84,7 +84,7 @@ func TestAChoiceOfALessonOpensOneRun(t *testing.T) {
 	}
 	run := res.GetRun()
 	if run.GetLessonRunId() == "" || run.GetPackageDigest() != string(w.current.Digest) || len(run.GetEndedSegments()) != 0 ||
-		run.GetOpenAttempt() != nil || run.GetLesson().GetModuleFormatVersion() != "0.4" {
+		run.GetOpenAttempt() != nil || run.GetLesson().GetModuleFormatVersion() != "0.5" {
 		t.Errorf("the run = %v", run)
 	}
 	if view := string(run.GetLesson().GetJson()); !strings.Contains(view, "Choosing and adding") || !strings.Contains(view, `"task":"pairs"`) ||

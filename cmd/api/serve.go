@@ -64,7 +64,7 @@ func serve(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 	// The packages of modules are read before anything is opened: a folder of
 	// another release, or a package that is not what its chain names, is a failed
 	// start, not a request that finds it.
-	set, err := readPackages(opens.PackagesDir)
+	set, err := readPackages(opens.PackagesDir, opens.PackagesLocal)
 	if err != nil {
 		return startupFailed(ctx, log, err)
 	}
@@ -243,8 +243,11 @@ func startupFailed(ctx context.Context, log *slog.Logger, err error, fields ...a
 }
 
 // readPackages reads the folder of the packages of the release modules.json
-// pins.
-func readPackages(dir string) (*packages.Set, error) {
+// pins, or, local, of the release whose pin the folder holds.
+func readPackages(dir string, local bool) (*packages.Set, error) {
+	if local {
+		return packages.ReadLocal(dir)
+	}
 	modules, err := modulesConfig()
 	if err != nil {
 		return nil, err

@@ -58,7 +58,7 @@ func TestAPackageWhoseViewsDoNotBuildFailsTheCatalog(t *testing.T) {
 	t.Parallel()
 
 	valid := formatv0.Manifest{
-		ModuleFormatVersion: "0.4", ID: "example/x", Version: "0.1.0", Title: "X", Subject: "mathematics",
+		ModuleFormatVersion: "0.5", ID: "example/x", Version: "0.1.0", Title: "X", Subject: "mathematics",
 		Audience:  formatv0.Audience{AgeCategories: []formatv0.AgeCategory{formatv0.AgeCategoryAdult}},
 		Languages: formatv0.Languages{Explanation: "en"}, Authors: []formatv0.Author{{Name: "A"}}, License: "Apache-2.0",
 	}

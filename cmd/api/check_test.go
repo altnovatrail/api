@@ -27,6 +27,7 @@ func TestCheckSaysWhatIsDeclared(t *testing.T) {
 	known := facts(t, "anthropic:\n  data_processing_agreement: [adult]\n  minimal_retention: [adult]\n")
 	unknown := facts(t, "anthropic:\n  data_procesing_agreement: [adult]\n")
 	packagesDir := laidPackages(t)
+	localDir := locallyLaid(t)
 	for _, tc := range []struct {
 		name    string
 		environ []string
@@ -48,6 +49,12 @@ func TestCheckSaysWhatIsDeclared(t *testing.T) {
 			"api: config: invalid: API_CATALOG_MODULES: packages: a module of the catalog's list is not in the pinned index: example/missing\n"},
 		{"a list with no index", []string{"API_PACKAGES_DIR=" + t.TempDir(), "API_CATALOG_MODULES=example/older"}, nil, exitFailure, nil,
 			"api: packages: read the index"},
+		{"a local folder by its pin", []string{"API_PACKAGES_DIR=" + localDir, "API_PACKAGES_LOCAL=1", "API_CATALOG_MODULES=example/older"}, nil, exitOK,
+			map[string]any{"message": "admission"}, ""},
+		{"a local folder by modules.json", []string{"API_PACKAGES_DIR=" + localDir, "API_CATALOG_MODULES=example/older"}, nil, exitFailure, nil,
+			"api: packages: not the index modules.json pins"},
+		{"a local folder as a job", []string{"CLOUD_RUN_JOB=check", "API_PACKAGES_LOCAL=1"}, nil, exitFailure, nil,
+			"api: config: invalid: API_PACKAGES_LOCAL must not be set when CLOUD_RUN_JOB is set"},
 		{"a list with a typo", []string{"API_CATALOG_MODULES=example/older,"}, nil, exitFailure, nil,
 			"api: config: invalid: API_CATALOG_MODULES must list module IDs separated by commas"},
 		{"no list and no index", []string{"API_PACKAGES_DIR=" + t.TempDir()}, nil, exitOK,

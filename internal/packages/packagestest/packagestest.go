@@ -29,6 +29,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/altnovatrail/module-kit/module"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/spec"
 	"github.com/altnovatrail/spec/types/formatv0"
@@ -117,7 +118,43 @@ func build(t testing.TB, name string, module fs.FS, version []string) *modulepac
 	return pkg
 }
 
-// edited is a copy of module with each of its files as edit gives it back.
+// Fixed is an edit for OwnEdited: the manifest names the selection fixed, and
+// each task that is a template is left out, as the format allows none in a
+// fixed set — the module is solved on the sheet.
+func Fixed(path string, data []byte) []byte {
+	switch {
+	case path == "manifest.yaml" && selectionLine.Match(data):
+		return selectionLine.ReplaceAllLiteral(data, []byte("selection: fixed"))
+	case path == "manifest.yaml":
+		return append(append(bytes.TrimRight(slices.Clone(data), "\n"), '\n'), "selection: fixed\n"...)
+	case strings.HasPrefix(path, "tasks/") && templateLine.Match(data):
+		return nil
+	}
+	return data
+}
+
+// The line of a task that makes it a template, and that of a manifest that
+// names its selection.
+var (
+	templateLine  = regexp.MustCompile(`(?m)^template:`)
+	selectionLine = regexp.MustCompile(`(?m)^selection: .*$`)
+)
+
+// Then is the edits in their order, as one edit for OwnEdited; a file one of
+// them leaves out stays out.
+func Then(edits ...func(path string, data []byte) []byte) func(path string, data []byte) []byte {
+	return func(path string, data []byte) []byte {
+		for _, edit := range edits {
+			if data = edit(path, data); data == nil {
+				return nil
+			}
+		}
+		return data
+	}
+}
+
+// edited is a copy of module with each of its files as edit gives it back, and
+// without those it gives back nil.
 func edited(t testing.TB, module fs.FS, edit func(path string, data []byte) []byte) fs.FS {
 	t.Helper()
 	files := fstest.MapFS{}
@@ -129,7 +166,9 @@ func edited(t testing.TB, module fs.FS, edit func(path string, data []byte) []by
 		if err != nil {
 			return err
 		}
-		files[path] = &fstest.MapFile{Data: edit(path, data), Mode: 0o644}
+		if data = edit(path, data); data != nil {
+			files[path] = &fstest.MapFile{Data: data, Mode: 0o644}
+		}
 		return nil
 	})
 	if err != nil {
@@ -258,8 +297,28 @@ type Entry struct {
 	Withdrawn string
 }
 
+// Course is a course entry of a test's index: the course of the format api
+// reads, unless Format names another, first published by Release.
+type Course struct {
+	ID      string
+	Version string
+	Format  string
+	Release string
+	Title   string
+	// Evolving is the course's evolving, absent when nil.
+	Evolving *bool
+	// Grades is the module of each grade, in the order of the grades.
+	Grades []formatv0.CourseGrade
+}
+
 // Index is a module index of the entries, as module-kit reads one.
 func Index(t testing.TB, entries ...Entry) []byte {
+	t.Helper()
+	return IndexWith(t, nil, entries...)
+}
+
+// IndexWith is a module index of the entries and the courses.
+func IndexWith(t testing.TB, courses []Course, entries ...Entry) []byte {
 	t.Helper()
 	modules := map[string]map[string]map[string]any{}
 	for _, e := range entries {
@@ -282,11 +341,37 @@ func Index(t testing.TB, entries ...Entry) []byte {
 		}
 		modules[id][version] = value
 	}
-	data, err := json.Marshal(map[string]any{"module_format_version": "0.4", "modules": modules})
+	index := map[string]any{"module_format_version": module.FormatVersion, "modules": modules}
+	if len(courses) > 0 {
+		index["courses"] = courseEntries(courses)
+	}
+	data, err := json.Marshal(index)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// courseEntries is the member courses of an index of the courses.
+func courseEntries(courses []Course) map[string]map[string]any {
+	entries := map[string]map[string]any{}
+	for _, c := range courses {
+		format := c.Format
+		if format == "" {
+			format = module.FormatVersion
+		}
+		course := map[string]any{"module_format_version": format, "id": c.ID, "version": c.Version, "title": c.Title,
+			"description": "A course of " + c.Title + ".", "subject": "mathematics", "languages": map[string]any{"explanation": "en"},
+			"grades": c.Grades}
+		if c.Evolving != nil {
+			course["evolving"] = *c.Evolving
+		}
+		if entries[c.ID] == nil {
+			entries[c.ID] = map[string]any{}
+		}
+		entries[c.ID][c.Version] = map[string]any{"module_format_version": format, "release": c.Release, "course": course}
+	}
+	return entries
 }
 
 // teachesOf is the anchor skills the skills of view's graph teach, each once,
@@ -310,8 +395,14 @@ func teachesOf(view formatv0.CanonicalView) []string {
 // their packages, and read back as serve reads it at its start.
 func Set(t testing.TB, entries ...Entry) *packages.Set {
 	t.Helper()
+	return SetWith(t, nil, entries...)
+}
+
+// SetWith is Set of an index that holds the courses too.
+func SetWith(t testing.TB, courses []Course, entries ...Entry) *packages.Set {
+	t.Helper()
 	rel := &Release{}
-	index := Index(t, entries...)
+	index := IndexWith(t, courses, entries...)
 	cfg := packages.Config{Release: "v9.0.0", Index: DigestOf(index)}
 	rel.Put(cfg.Release, packages.IndexFile, index)
 	for _, e := range entries {

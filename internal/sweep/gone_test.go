@@ -383,17 +383,17 @@ func TestARunWhoseAttemptClosedMeanwhileEndsByItself(t *testing.T) {
 }
 
 // The job after a rollout closes "unchecked" the open attempts the engine began
-// on a package of a module solved on the sheet, which it begins no more, and
-// leaves a task from paper open.
+// on a package of a module solved on the sheet, a fixed set, which it begins no
+// more, and leaves a task from paper open.
 func TestTheJobAfterARolloutClosesTheEnginesAttemptsOfAModuleOnTheSheet(t *testing.T) {
 	t.Parallel()
 
-	w := newWorldOn(t, "")
-	w.set.Sheet("example/choices")
+	board := packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Fixed)
+	w := newWorldOf(t, board, "")
 	today := time.Now().UTC()
 	account := w.account(t, "uid-learner", today)
 	profile := w.profile(t, account, today, false)
-	engines := w.attempt(t, profile, string(choices.Digest), "", "1 minute")
+	engines := w.attempt(t, profile, string(board.Digest), "", "1 minute")
 	paper := w.id(t, `INSERT INTO attempts (profile_id, kind, paper_page, started_at, last_action_at)
 		VALUES ($1, 'paper', 'page', now(), now()) RETURNING id`, profile)
 

@@ -45,7 +45,7 @@ func sweepPass(ctx context.Context, args, environ []string, stdout, stderr io.Wr
 	log := logging.New(stdout, cfg.LogLevel)
 	// The packages, read as serve reads them at its start: the evidence the pass
 	// writes is built of them.
-	pkgs, err := readPackages(opens.PackagesDir)
+	pkgs, err := readPackages(opens.PackagesDir, opens.PackagesLocal)
 	if err != nil {
 		return logged(log, logging.MomentSweep, err)
 	}

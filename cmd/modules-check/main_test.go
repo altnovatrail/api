@@ -11,7 +11,7 @@ import (
 )
 
 // index is an index of one version out of api's window.
-const index = `{"module_format_version":"0.4","modules":{"example/older":{"0.1.0":{"module_format_version":"0.3","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000003","release":"v0.1.4"}}}}`
+const index = `{"module_format_version":"0.5","modules":{"example/older":{"0.1.0":{"module_format_version":"0.3","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000003","release":"v0.1.4"}}}}`
 
 // files writes a modules.json of release for index and the index, and gives
 // their paths.
@@ -63,8 +63,8 @@ func TestTheCheckPrintsTheCurrentVersionsAndRefuses(t *testing.T) {
 // pinned is an index of two versions of a module in api's window, the newer
 // current; withdrawn, the same with both withdrawn by a later release.
 const (
-	pinned    = `{"module_format_version":"0.4","modules":{"example/smallest":{"0.1.0":{"module_format_version":"0.4","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","release":"v0.1.0"},"0.2.0":{"module_format_version":"0.4","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","release":"v0.2.0"}}}}`
-	withdrawn = `{"module_format_version":"0.4","modules":{"example/smallest":{"0.1.0":{"module_format_version":"0.4","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","release":"v0.1.0","withdrawn":"answer_leak"},"0.2.0":{"module_format_version":"0.4","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","release":"v0.2.0","withdrawn":"wrong_key"}}}}`
+	pinned    = `{"module_format_version":"0.5","modules":{"example/smallest":{"0.1.0":{"module_format_version":"0.5","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","release":"v0.1.0"},"0.2.0":{"module_format_version":"0.5","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","release":"v0.2.0"}}}}`
+	withdrawn = `{"module_format_version":"0.5","modules":{"example/smallest":{"0.1.0":{"module_format_version":"0.5","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","release":"v0.1.0","withdrawn":"answer_leak"},"0.2.0":{"module_format_version":"0.5","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","release":"v0.2.0","withdrawn":"wrong_key"}}}}`
 )
 
 func TestTheCheckOfTheNewestReleasePrintsItsWithdrawalsAndRefuses(t *testing.T) {

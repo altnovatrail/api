@@ -38,7 +38,7 @@ func afterPass(ctx context.Context, args, environ []string, stdout, stderr io.Wr
 		return err
 	}
 	log := logging.New(stdout, cfg.LogLevel)
-	pkgs, err := readPackages(opens.PackagesDir)
+	pkgs, err := readPackages(opens.PackagesDir, opens.PackagesLocal)
 	if err != nil {
 		return logged(log, logging.MomentAfter, err)
 	}

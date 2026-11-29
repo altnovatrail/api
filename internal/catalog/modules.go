@@ -64,6 +64,34 @@ func (s *ModuleService) ListCatalog(ctx context.Context, req *v1.ListCatalogRequ
 	return &v1.ListCatalogResponse{Modules: modules}, nil
 }
 
+// ListCourses gives the courses of the pinned index by their current versions,
+// each with those of its grades whose module ListCatalog gives the profile, from
+// the lowest, as the course orders them; a course left with no grade is not
+// given. A course's ID is lowercase ASCII, as a module's is, so the order of
+// its bytes is that of its UTF-16 code units.
+func (s *ModuleService) ListCourses(ctx context.Context, req *v1.ListCoursesRequest) (*v1.ListCoursesResponse, error) {
+	category, err := s.learner(ctx, req.GetProfileId())
+	if err != nil {
+		return nil, err
+	}
+	var courses []*v1.Course
+	for _, c := range s.c.set.Courses() {
+		var grades []*v1.CourseGrade
+		for _, g := range c.Grades {
+			if _, ok := s.c.set.OfferedFor(g.Module, category); ok {
+				grades = append(grades, &v1.CourseGrade{Grade: int32(g.Grade), ModuleId: string(g.Module)})
+			}
+		}
+		if len(grades) == 0 {
+			continue
+		}
+		courses = append(courses, &v1.Course{CourseId: string(c.ID), Version: string(c.Version), Title: string(c.Title),
+			Description: string(c.Description), Subject: string(c.Subject), Language: string(c.Languages.Explanation),
+			Evolving: c.Evolving != nil && *c.Evolving, Grades: grades})
+	}
+	return &v1.ListCoursesResponse{Courses: courses}, nil
+}
+
 // ConnectModule connects a module that the index names and whose current version
 // suits the profile. A module connected already stays as it is, and its repeat
 // gets the same answer, the modules connected, even when the module has lost

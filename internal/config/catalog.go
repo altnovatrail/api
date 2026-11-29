@@ -23,6 +23,8 @@ type Catalog struct {
 	// PackagesDir is the absolute path of the folder of the packages, whose
 	// index the list is checked against; empty with no list.
 	PackagesDir string
+	// PackagesLocal reads that folder by the pin it holds: VarPackagesLocal.
+	PackagesLocal bool
 }
 
 // CatalogFrom reads the deployment's list of modules from a set of KEY=VALUE
@@ -31,6 +33,12 @@ type Catalog struct {
 // variables. With no list the folder is neither read nor checked.
 func CatalogFrom(environ []string) (Catalog, error) {
 	env := read(environ)
+	// The variable is refused where the process is deployed whatever the list,
+	// so that the check before the migrations stops a deployment that sets it.
+	local, err := packagesLocal(env)
+	if err != nil {
+		return Catalog{}, err
+	}
 	modules, err := catalogModules(env)
 	if err != nil || modules == nil {
 		return Catalog{}, err
@@ -39,7 +47,7 @@ func CatalogFrom(environ []string) (Catalog, error) {
 	if err != nil {
 		return Catalog{}, err
 	}
-	return Catalog{Modules: modules, PackagesDir: dir}, nil
+	return Catalog{Modules: modules, PackagesDir: dir, PackagesLocal: local}, nil
 }
 
 // catalogModules is the list env names, nil when it names none. The list is

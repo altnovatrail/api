@@ -29,6 +29,11 @@ const (
 	// laid: in the image, DefaultPackagesDir; for the first app, a folder outside
 	// git.
 	VarPackagesDir = "API_PACKAGES_DIR"
+	// VarPackagesLocal, set to 1, has serve, sweep and after read the folder of
+	// the packages by the pin the folder holds, which api packages --from wrote
+	// of a local build of the release files of modules, and not by the binary's
+	// modules.json: off a deployment alone, for a stand in development.
+	VarPackagesLocal = "API_PACKAGES_LOCAL"
 )
 
 // DefaultPackagesDir is where the stage of the Dockerfile lays the packages in
@@ -46,8 +51,25 @@ func packagesDir(env environment) (string, error) {
 	return dir, nil
 }
 
+// packagesLocal says whether env has the folder of the packages read by its own
+// pin: VarPackagesLocal 1, refused with another value or where the process is
+// deployed, so that no deployment runs on a release that no binary pins.
+func packagesLocal(env environment) (bool, error) {
+	value, set := env[VarPackagesLocal]
+	switch {
+	case !set:
+		return false, nil
+	case value != "1":
+		return false, fmt.Errorf("%w: %s must be 1 or unset, got %q", ErrInvalid, VarPackagesLocal, value)
+	case env.deployedBy() != "":
+		return false, fmt.Errorf("%w: %s must not be set when %s is set: a folder of no pinned release is development's alone",
+			ErrInvalid, VarPackagesLocal, env.deployedBy())
+	}
+	return true, nil
+}
+
 func init() {
-	for _, name := range []string{VarFirebaseProjectID, VarAppOrigin, VarPackagesDir} {
+	for _, name := range []string{VarFirebaseProjectID, VarAppOrigin, VarPackagesDir, VarPackagesLocal} {
 		declared[name] = struct{}{}
 	}
 	for _, name := range []string{VarDatabaseURL, VarOpenFGADatabaseURL, VarFirebaseCredentials} {
@@ -73,6 +95,8 @@ type Serve struct {
 	AppOrigin string
 	// PackagesDir is the absolute path of the folder of the packages.
 	PackagesDir string
+	// PackagesLocal reads the folder by the pin it holds: VarPackagesLocal.
+	PackagesLocal bool
 	// Agreements is where the legal texts come from and where the scans of the
 	// forms of consent go.
 	Agreements Agreements
@@ -107,6 +131,9 @@ func ServeFrom(environ []string, cfg *Config) (*Serve, error) {
 	}
 	var err error
 	if serve.PackagesDir, err = packagesDir(env); err != nil {
+		problems = append(problems, err)
+	}
+	if serve.PackagesLocal, err = packagesLocal(env); err != nil {
 		problems = append(problems, err)
 	}
 	admission, err := AdmissionFrom(environ)

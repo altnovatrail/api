@@ -152,3 +152,36 @@ func TestThePackagesAreInAFolder(t *testing.T) {
 		t.Errorf("ServeFrom of a relative folder = %v, want a refusal naming it", err)
 	}
 }
+
+// The folder is read by the pin it holds where API_PACKAGES_LOCAL is 1, for
+// serve, sweep and after alike, and not otherwise; another value, or the
+// variable where the process is deployed, is refused, naming it.
+func TestAFolderOfNoPinnedReleaseIsDevelopmentsAlone(t *testing.T) {
+	t.Parallel()
+
+	local := append(append([]string{}, serveEnviron...), "API_PACKAGES_LOCAL=1")
+	if serve, err := config.ServeFrom(serveEnviron, loaded(t, nil)); err != nil || serve.PackagesLocal {
+		t.Errorf("ServeFrom with no variable = %+v, %v; want the pinned folder", serve, err)
+	}
+	if serve, err := config.ServeFrom(local, loaded(t, nil)); err != nil || !serve.PackagesLocal {
+		t.Errorf("ServeFrom = %+v, %v; want the folder read by its own pin", serve, err)
+	}
+	if sweep, err := config.SweepFrom(local); err != nil || !sweep.PackagesLocal {
+		t.Errorf("SweepFrom = %+v, %v; want the folder read by its own pin", sweep, err)
+	}
+	if after, err := config.AfterFrom([]string{"API_DATABASE_URL=" + remote, "API_PACKAGES_LOCAL=1"}); err != nil || !after.PackagesLocal {
+		t.Errorf("AfterFrom = %+v, %v; want the folder read by its own pin", after, err)
+	}
+	refused := func(name string, err error) {
+		t.Helper()
+		if !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), "API_PACKAGES_LOCAL") {
+			t.Errorf("%s = %v, want a refusal naming API_PACKAGES_LOCAL", name, err)
+		}
+	}
+	_, err := config.ServeFrom(append(append([]string{}, serveEnviron...), "API_PACKAGES_LOCAL=yes"), loaded(t, nil))
+	refused("another value", err)
+	_, err = config.SweepFrom(append(append([]string{}, local...), "CLOUD_RUN_JOB=sweep"))
+	refused("a deployed job", err)
+	_, err = config.AfterFrom([]string{"API_DATABASE_URL=" + remote, "API_PACKAGES_LOCAL=1", "K_SERVICE=api"})
+	refused("a deployed service", err)
+}

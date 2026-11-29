@@ -109,8 +109,8 @@ func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 	}
 }
 
-// The lessons of a module not connected are "not found", of one with no current
-// version refused so, and of one solved on the sheet malformed.
+// The lessons of a module not connected are "not found", and of one with no
+// current version refused so.
 func TestTheLessonsAreRefusedForAModuleWithoutThem(t *testing.T) {
 	t.Parallel()
 
@@ -123,8 +123,20 @@ func TestTheLessonsAreRefusedForAModuleWithoutThem(t *testing.T) {
 	}
 	_, err = w.learning.ListLessons(l.ctx, &v1.ListLessonsRequest{ProfileId: l.child, ModuleId: module})
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION)
-	w.set.Sheet(module)
-	_, err = w.learning.ListLessons(l.ctx, &v1.ListLessonsRequest{ProfileId: l.child, ModuleId: module})
+}
+
+// A module solved on the sheet, a fixed set, has no lessons, no lesson of it
+// opens, and the tasks of no skill of it are solved: each is malformed.
+func TestAModuleOnTheSheetHasNoLessonsAndNoSolve(t *testing.T) {
+	t.Parallel()
+
+	w := newStubSheetWorld(t)
+	l := w.learner(t)
+	_, err := w.learning.ListLessons(l.ctx, &v1.ListLessonsRequest{ProfileId: l.child, ModuleId: module})
+	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	_, err = w.openChosen(l, l.child, "basics")
+	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	_, err = w.solveIn(l, l.child, module)
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 }
 
@@ -181,9 +193,6 @@ func TestALessonTheLearnerChoseOpens(t *testing.T) {
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION)
 	_, err = w.openChosen(l, l.child, "grown")
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_SUITABLE)
-	w.set.Sheet(module)
-	_, err = w.openChosen(l, l.child, "basics")
-	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 }
 
 // The end of a run of a lesson gives a task of its module, never a lesson, on

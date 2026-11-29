@@ -101,6 +101,7 @@ var methods = map[string]rule{
 	apiv1connect.ModuleServiceDisconnectModuleProcedure:     toLearn,
 	apiv1connect.ModuleServiceListConnectedModulesProcedure: toLearn,
 	apiv1connect.ModuleServiceSetTaskSkillProcedure:         toLearn,
+	apiv1connect.ModuleServiceListCoursesProcedure:          toLearn,
 
 	apiv1connect.PackageServiceGetManifestProcedure:   openView,
 	apiv1connect.PackageServiceGetSkillGraphProcedure: openView,

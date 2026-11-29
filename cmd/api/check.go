@@ -55,6 +55,9 @@ func check(_ context.Context, args, environ []string, stdout, stderr io.Writer) 
 	}
 	if catalog.Modules != nil {
 		modules, err := modulesConfig()
+		if catalog.PackagesLocal {
+			modules, err = packages.LocalPin(catalog.PackagesDir)
+		}
 		if err != nil {
 			return err
 		}

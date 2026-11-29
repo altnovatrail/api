@@ -134,6 +134,30 @@ func (c *clock) move(by time.Duration) {
 	c.ahead += by
 }
 
+// The module choices as a fixed set, solved on the sheet, and another fixed set,
+// example/other, which no learner connects: built once.
+var (
+	sheetOnce           sync.Once
+	sheetBoard, sheetOf *modulepackage.Package
+)
+
+// sheetWorldOf is worldOf on the module choices as a fixed set, its manifest's
+// selection fixed and its template left out, beside example/other, a fixed set
+// no learner connects.
+func sheetWorldOf(t *testing.T, g *admission.Gate, opts []learning.Option) *world {
+	t.Helper()
+
+	sheetOnce.Do(func() {
+		sheetBoard = packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Fixed)
+		sheetOf = packagestest.OwnEdited(t, "choices", "1.0.0",
+			packagestest.Then(packagestest.As("example/other", "[under_13, adult]"), packagestest.Fixed))
+	})
+	set := packagestest.Set(t, packagestest.Entry{Pkg: sheetBoard, Release: "v0.2.0"}, packagestest.Entry{Pkg: sheetOf, Release: "v0.2.0"})
+	w := worldOn(t, set, g, opts)
+	w.current, w.connected = sheetBoard, []string{module}
+	return w
+}
+
 // newWorld is the world of a deployment that declares no facts, at the stage
 // "full": no AI is admitted. wrap, when given, is what the attempts see of their
 // database, which the checks see as it is.
@@ -405,7 +429,7 @@ func TestAnAttemptBeginsByAChoiceWithTheOpenViewOfItsTask(t *testing.T) {
 	l := w.learner(t)
 	start := w.begin(t, l, l.child, "pick")
 	if start.GetPackageDigest() != string(w.current.Digest) || start.GetSegment() != nil ||
-		start.GetTask().GetModuleFormatVersion() != "0.4" {
+		start.GetTask().GetModuleFormatVersion() != "0.5" {
 		t.Errorf("the attempt = %v, want one on the current version, outside a lesson", start)
 	}
 	var open map[string]any
@@ -428,7 +452,7 @@ func TestAnAttemptBeginsByAChoiceWithTheOpenViewOfItsTask(t *testing.T) {
 		Scan(&digest, &moduleVersion, &format, &kit, &task, &instance); err != nil {
 		t.Fatal(err)
 	}
-	if digest != string(w.current.Digest) || moduleVersion != "1.0.0" || format != "0.4" || kit != version.ModuleKit() ||
+	if digest != string(w.current.Digest) || moduleVersion != "1.0.0" || format != "0.5" || kit != version.ModuleKit() ||
 		task != "pick" || instance != nil {
 		t.Errorf("the row = %s %s %s %s %s %v", digest, moduleVersion, format, kit, task, instance)
 	}
@@ -626,7 +650,7 @@ func TestASubmissionGetsItsVerdictAndTheCorrectOneSolvesTheTask(t *testing.T) {
 	}
 	if len(solved.GetKeys()) != 2 || solved.GetKeys()[0].GetKey() != "21" || solved.GetKeys()[1].GetAnswerSlot().GetItem() != 2 ||
 		solved.GetKeys()[1].GetKey() != "30" || !strings.Contains(string(solved.GetSolution()), "two tens") ||
-		solved.GetModuleFormatVersion() != "0.4" {
+		solved.GetModuleFormatVersion() != "0.5" {
 		t.Errorf("the task solved = %v", solved)
 	}
 	if got := w.closeOf(t, a); got != "correct" {
