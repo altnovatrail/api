@@ -1,0 +1,11 @@
+skills:
+  patterns:
+    title: Patterns
+    assessability: verdict
+  posts-and-gaps:
+    title: Posts and gaps
+    assessability: verdict
+  taking-turns:
+    title: Taking turns
+    assessability: verdict
+    prerequisites: [patterns, posts-and-gaps]

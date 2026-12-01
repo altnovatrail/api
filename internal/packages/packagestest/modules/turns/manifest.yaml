@@ -1,0 +1,23 @@
+module_format_version: "0.5"
+id: example/turns
+version: "1.0.0"
+title: Turns
+tagline: Patterns and gaps, then taking turns
+description:
+  - Tasks of patterns a tap checks, tasks of the gaps between posts written by hand, and tasks of taking turns a tap checks.
+  - Taking turns comes after the patterns and the gaps.
+subject: mathematics
+audience:
+  age_categories: [under_13, adult]
+  grades: [1]
+bands:
+  - id: grade-1
+    title: Grade 1
+    grades: [1]
+languages:
+  explanation: en
+authors:
+  - name: The NovaTrail authors
+license: Apache-2.0
+rung_templates: [Which step of your work gave you this answer?, Read the task again slowly. Is there anything it says that your work does not use yet?]
+examples: [patterns-1, turns-1]

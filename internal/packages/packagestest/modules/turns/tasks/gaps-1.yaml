@@ -1,0 +1,18 @@
+id: gaps-1
+statement:
+  - text: There are 4 posts in a row. How many gaps are there between them?
+canvas:
+  kind: handwriting_sheet
+items:
+  - answer_slots:
+      - binding: anywhere
+        check:
+          kind: number
+          key: "3"
+          units: [gap, gaps]
+solution:
+  - text: "4 posts have 3 gaps between them."
+skills:
+  primary: [posts-and-gaps]
+band: grade-1
+difficulty: 1

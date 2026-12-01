@@ -1,14 +1,19 @@
 package learning_test
 
 import (
+	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/altnovatrail/api/internal/config"
+	"github.com/altnovatrail/api/internal/learning"
 	"github.com/altnovatrail/api/internal/rpc"
 )
 
@@ -334,5 +339,95 @@ func TestAChildNamesNoProvider(t *testing.T) {
 	}
 	if got := w.closeOf(t, open); got != "" {
 		t.Errorf("the open attempt is closed %q, want it open", got)
+	}
+}
+
+// holdOfTheState is the statement that holds a profile's skill state, which
+// settling the profile's evidence runs once.
+const holdOfTheState = "FROM skill_states WHERE profile_id = $1 FOR UPDATE"
+
+// tallying is the pool, whose transactions count the statements that hold on.
+type tallying struct {
+	*pgxpool.Pool
+	on    string
+	count *atomic.Int64
+}
+
+func (c *tallying) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := c.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &tallyingTx{Tx: tx, on: c.on, count: c.count}, nil
+}
+
+func (c *tallying) BeginTx(ctx context.Context, options pgx.TxOptions) (pgx.Tx, error) {
+	tx, err := c.Pool.BeginTx(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+	return &tallyingTx{Tx: tx, on: c.on, count: c.count}, nil
+}
+
+// tallyingTx is a transaction of the pool, which counts its statements that
+// hold on.
+type tallyingTx struct {
+	pgx.Tx
+	on    string
+	count *atomic.Int64
+}
+
+func (c *tallyingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, c.on) {
+		c.count.Add(1)
+	}
+	return c.Tx.QueryRow(ctx, sql, args...)
+}
+
+func (c *tallyingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, c.on) {
+		c.count.Add(1)
+	}
+	return c.Tx.Query(ctx, sql, args...)
+}
+
+// Begin is a savepoint of the transaction, which counts as its own.
+func (c *tallyingTx) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := c.Tx.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &tallyingTx{Tx: tx, on: c.on, count: c.count}, nil
+}
+
+// The key's option tapped settles the learner's evidence once: the engine
+// chooses what comes next on the state the close settled, as of the journal's
+// last evidence, which the cache holds too.
+func TestAnOptionThatSolvesSettlesTheEvidenceOnce(t *testing.T) {
+	t.Parallel()
+
+	var holds atomic.Int64
+	w := worldOf(t, gate(t, adultFacts, config.RungAuthor), []learning.Option{learning.WithWords((&tellers{}).tell)},
+		func(p *pgxpool.Pool) rpc.DB { return &tallying{Pool: p, on: holdOfTheState, count: &holds} })
+	l := w.learner(t)
+	a := w.begin(t, l, l.adult, "apples").GetAttemptId()
+	holds.Store(0)
+	res, err := w.submit(l, l.adult, a, tap(1, 1, "7"))
+	if err != nil || res.GetSolved() == nil || res.GetNext().GetChoice().GetChoiceId() == "" {
+		t.Fatalf("the key = %v (%v), want the task solved and a choice next", res, err)
+	}
+	if got := holds.Load(); got != 1 {
+		t.Errorf("the skill state was held %d times, want once", got)
+	}
+	var choiceSeq, cacheSeq, journalSeq int64
+	if err := w.pool.QueryRow(t.Context(), `SELECT
+		(SELECT last_seq FROM engine_choices WHERE id = $2),
+		(SELECT last_seq FROM skill_states WHERE profile_id = $1),
+		(SELECT max(seq) FROM evidence WHERE profile_id = $1)`, l.adult, res.GetNext().GetChoice().GetChoiceId()).
+		Scan(&choiceSeq, &cacheSeq, &journalSeq); err != nil {
+		t.Fatal(err)
+	}
+	if choiceSeq != journalSeq || cacheSeq != journalSeq || journalSeq == 0 {
+		t.Errorf("the choice is as of evidence %d and the cache of %d, want both of the journal's last, %d", choiceSeq, cacheSeq, journalSeq)
 	}
 }

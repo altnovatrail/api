@@ -101,7 +101,7 @@ func (a *AttemptService) SubmitWork(ctx context.Context, req *v1.SubmitWorkReque
 			if err != nil {
 				return nil, err
 			}
-			answer.Next, err = s.nextAfter(ctx, tx, profileID, row, category, ownKey, s.clock(), true)
+			answer.Next, err = s.nextAfter(ctx, tx, profileID, row, category, ownKey, s.clock(), true, nil)
 			return answer, err
 		},
 	}
@@ -220,11 +220,13 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, profileID string, categ
 		return nil, store.KeyTarget{}, err
 	}
 	if answer.GetSolved() != nil {
-		// The evidence of the attempt is owed once its last submission is written.
-		if err := s.settle(ctx, tx, profileID, now); err != nil {
+		// The evidence of the attempt is owed once its last submission is written;
+		// the engine chooses on the state that settled.
+		settled, err := s.model.Settle(ctx, tx, profileID, now)
+		if err != nil {
 			return nil, store.KeyTarget{}, err
 		}
-		if answer.Next, err = s.nextAfter(ctx, tx, profileID, h.row, category, ownKey, now, false); err != nil {
+		if answer.Next, err = s.nextAfter(ctx, tx, profileID, h.row, category, ownKey, now, false, &settled); err != nil {
 			return nil, store.KeyTarget{}, err
 		}
 	}
@@ -508,7 +510,7 @@ func (a *AttemptService) Done(ctx context.Context, req *v1.DoneRequest) (*v1.Don
 		if err := s.close(ctx, tx, profileID, h.row.ID, closeDone, now); err != nil {
 			return err
 		}
-		next, err := s.nextAfter(ctx, tx, profileID, h.row, category, ownKey, now, false)
+		next, err := s.nextAfter(ctx, tx, profileID, h.row, category, ownKey, now, false, nil)
 		answer = &v1.DoneResponse{Solved: out, Next: next}
 		return err
 	})
@@ -537,7 +539,7 @@ func (s *Service) doneAgain(ctx context.Context, tx pgx.Tx, profileID string, ro
 	if err != nil {
 		return nil, err
 	}
-	next, err := s.nextAfter(ctx, tx, profileID, row, category, ownKey, now, true)
+	next, err := s.nextAfter(ctx, tx, profileID, row, category, ownKey, now, true, nil)
 	if err != nil {
 		return nil, err
 	}

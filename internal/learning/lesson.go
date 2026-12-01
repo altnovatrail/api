@@ -14,6 +14,7 @@ import (
 	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/altnovatrail/api/internal/model"
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
@@ -156,7 +157,7 @@ func (s *Service) endRun(ctx context.Context, tx pgx.Tx, profileID, runID, reaso
 		}
 		return rpc.Keep(refused(ctx, &runEndedError{reason: reason}))
 	}
-	choice, err := s.nextChoice(ctx, tx, profileID, category, ownKey, now, after{runID: &runID})
+	choice, err := s.nextChoice(ctx, tx, profileID, category, ownKey, now, after{runID: &runID}, nil)
 	if err != nil {
 		return err
 	}
@@ -409,7 +410,7 @@ func (l *LearningService) CompleteLesson(ctx context.Context, req *v1.CompleteLe
 		if err := store.EndLessonRun(ctx, tx, profileID, h.row.ID, store.RunPassed, now); err != nil {
 			return err
 		}
-		choice, err = s.nextChoice(ctx, tx, profileID, category, req.GetOwnKeyProvider(), now, after{runID: &runID})
+		choice, err = s.nextChoice(ctx, tx, profileID, category, req.GetOwnKeyProvider(), now, after{runID: &runID}, nil)
 		return err
 	})
 	if err != nil {
@@ -486,7 +487,8 @@ func (s *Service) nextOf(ctx context.Context, db store.Querier, profileID string
 // in a lesson as nextOf gives it; outside a lesson, the engine's choice, which
 // the close gave on the route of ownKey. A repeat gives the choice the close
 // gave — nothing to give, when it gave none — and asks the engine nothing.
-func (s *Service) nextAfter(ctx context.Context, tx pgx.Tx, profileID string, row store.Attempt, category formatv0.AgeCategory, ownKey string, now time.Time, repeat bool) (*v1.Next, error) {
+// settled is as choose takes it.
+func (s *Service) nextAfter(ctx context.Context, tx pgx.Tx, profileID string, row store.Attempt, category formatv0.AgeCategory, ownKey string, now time.Time, repeat bool, settled *model.Settled) (*v1.Next, error) {
 	if row.LessonRunID != nil {
 		return s.nextOf(ctx, tx, profileID, row)
 	}
@@ -502,7 +504,7 @@ func (s *Service) nextAfter(ctx context.Context, tx pgx.Tx, profileID string, ro
 		}
 	} else {
 		var err error
-		if choice, err = s.nextChoice(ctx, tx, profileID, category, ownKey, now, after{attemptID: &row.ID}); err != nil || choice == nil {
+		if choice, err = s.nextChoice(ctx, tx, profileID, category, ownKey, now, after{attemptID: &row.ID}, settled); err != nil || choice == nil {
 			return nil, err
 		}
 	}

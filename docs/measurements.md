@@ -280,3 +280,15 @@ For CI on the shared image of the devcontainer; Д45 closed. The time of each jo
 ## 14. A re-sign-in by a popup on the dev project, 2026-11-12
 
 For the fresh sign-in: whether a re-sign-in gives a new `auth_time`. `@firebase/auth` [1.13.8](https://github.com/firebase/firebase-js-sdk/tree/@firebase/auth@1.13.8/packages/auth) does not say so directly: it follows from `reauthenticateWithPopup` being a new sign-in at the sign-in service. On the dev project a sign-out and a new sign-in by a popup changed the user's last sign-in time at the sign-in service — an indirect check, not of the token itself.
+
+## 15. An option tapped on a dev stand, 2026-12-01
+
+For the time of `SubmitWork` on the answer option a learner taps, where the next task's choice rides on the answer of the key. The stand: `just dev-app` on the models, its database on Neon in `aws-us-east-1`, about 75 ms a round trip from the devcontainer. A script posted Connect's JSON to the server on port 8080 with the dev account's ID token, on the owner's adult profile, six rounds in a row: `ChooseNext` in `novatrail/olympiad-tasks-1`, `BeginAttempt` by the choice, a trap option, then the key; the time is the client's, the token's check at the sign-in service with it. Medians of six:
+
+| Build | A trap option | The key |
+|---|---|---|
+| The engine's choice settles the evidence again | 0.89 s | 2.36 s |
+| The engine's choice takes the state the close settled | 0.88 s | 1.89 s |
+
+- **The key** runs some 20 statements one after another in its transaction even with one settling: the close, the submission, the settling of the evidence, the engine's input — its modules, history and summary of issues — and the choice written. Settling the evidence again was about 7 statements of these.
+- **A trap option** writes the submission alone, and its time is mostly the token's check and the attempt's reads.

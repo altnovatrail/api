@@ -96,11 +96,15 @@ func (e *errNoChoice) Unwrap() error { return e.err }
 // engine gets neither its lessons nor an open run, so that it gives a task or
 // nothing. Nothing to give says why when AI that is not admitted or closed left
 // a task out of the pool or kept an open run waiting, and nothing for another
-// reason.
-func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, pkgs []*modulepackage.Package, sc store.Scope, now time.Time, by after) (*v1.EngineChoice, error) {
-	settled, err := s.model.Settle(ctx, tx, profileID, now)
-	if err != nil {
-		return nil, err
+// reason. The profile's state is settled, unless settled is the state its
+// close settled earlier in tx, which nothing has written evidence since.
+func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, pkgs []*modulepackage.Package, sc store.Scope, now time.Time, by after, settled *model.Settled) (*v1.EngineChoice, error) {
+	if settled == nil {
+		fresh, err := s.model.Settle(ctx, tx, profileID, now)
+		if err != nil {
+			return nil, err
+		}
+		settled = &fresh
 	}
 	ids := make([]string, len(pkgs))
 	current := map[string]*modulepackage.Package{}
@@ -108,7 +112,7 @@ func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, categ
 		ids[i] = string(pkg.View.Manifest.ID)
 		current[ids[i]] = pkg
 	}
-	read, err := s.model.Read(settled, now, ids)
+	read, err := s.model.Read(*settled, now, ids)
 	if err != nil {
 		return nil, &errNoChoice{err}
 	}
@@ -146,7 +150,7 @@ func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, categ
 	if err != nil {
 		return nil, &errNoChoice{err}
 	}
-	row, err := s.choiceRow(c, pkgs, settled, category, sc, limited, by)
+	row, err := s.choiceRow(c, pkgs, *settled, category, sc, limited, by)
 	if err != nil {
 		return nil, &errNoChoice{err}
 	}
@@ -414,17 +418,20 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 		in.Runs = append(in.Runs, run)
 	}
 
-	closed, err := store.ClosedAttempts(ctx, tx, profileID)
+	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
 	if err != nil {
 		return false, err
 	}
 	last := map[string]engine.SkillIssue{}
+	firsts := firstTries{}
 	for i, a := range closed {
 		task := model.TaskID(formatv0.ModuleID(a.ModuleID), formatv0.TaskID(a.TaskID))
 		if a.CloseReason == closeDone {
 			in.RubricDone = append(in.RubricDone, engine.RubricDone{Task: task, At: a.ClosedAt.Unix()})
 		}
-		results := s.results(a, graphs)
+		t := tallyOf(a, graphs)
+		firsts.add(task, t)
+		results := t.results()
 		if i == 0 {
 			in.Last, in.HasLast = engine.Last{Task: task, Left: a.CloseReason == closeLeft, Results: results}, true
 			if a.LessonID != nil {
@@ -455,6 +462,7 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 			last[skill] = issue
 		}
 	}
+	s.tasksPassed(slices.Collect(maps.Values(current)), category, firsts).issues(last)
 	for _, skill := range slices.Sorted(maps.Keys(last)) {
 		in.Summary.Skills = append(in.Summary.Skills, last[skill])
 	}
@@ -474,51 +482,6 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 			Task: model.TaskID(formatv0.ModuleID(sol.ModuleID), formatv0.TaskID(sol.TaskID)), SolutionSentAt: sol.At.Unix()})
 	}
 	return held, nil
-}
-
-// results is the closed attempt's result on each of its primary skills, by its
-// evidence, as the current versions name them (engine.SkillResult): of the items
-// a skill is primary in, how many got a first verdict and how many of those are
-// right, and whether the solution was shown. An attempt with no evidence, or
-// one that does not decode, has none.
-func (s *Service) results(a store.ClosedAttempt, graphs learnermodel.Graphs) []engine.SkillResult {
-	if a.Evidence == nil {
-		return nil
-	}
-	e, err := learnermodel.DecodeEvidence(a.Evidence)
-	if err != nil {
-		return nil
-	}
-	shown := e.Outcome.Kind == learnermodel.OutcomeSolutionShown
-	answered := map[string]engine.SkillResult{}
-	for _, it := range e.Task.Items {
-		primary := e.Task.Primary
-		if it.OwnSkills {
-			primary = it.Primary
-		}
-		var answer learnermodel.ItemAnswer
-		for _, ans := range e.Items {
-			if ans.Place == it.Place {
-				answer = ans
-			}
-		}
-		for _, skill := range translated(graphs, primary) {
-			r := answered[skill]
-			r.Skill, r.SolutionShown = skill, shown
-			if answer.HasFirstVerdict {
-				r.Answered++
-				if answer.FirstVerdict == learnermodel.VerdictCorrect {
-					r.FirstRight++
-				}
-			}
-			answered[skill] = r
-		}
-	}
-	var out []engine.SkillResult
-	for _, skill := range slices.Sorted(maps.Keys(answered)) {
-		out = append(out, answered[skill])
-	}
-	return out
 }
 
 // choiceRow is the row of the engine's choice c, made on the modules of the
@@ -589,8 +552,9 @@ func primarySkills(module formatv0.ModuleID, task formatv0.Task) []string {
 // tutor's choice again, and a module disconnected or with no version for the
 // learner gives the engine no module, so nothing to give, with no outcome. A
 // choice the engine could not make of its input gives none, and app offers
-// Home, so that the answer that closes is not refused for it.
-func (s *Service) nextChoice(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, now time.Time, by after) (*v1.EngineChoice, error) {
+// Home, so that the answer that closes is not refused for it. settled is as
+// choose takes it.
+func (s *Service) nextChoice(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, now time.Time, by after, settled *model.Settled) (*v1.EngineChoice, error) {
 	var sc store.Scope
 	var err error
 	if by.runID != nil {
@@ -616,7 +580,7 @@ func (s *Service) nextChoice(ctx context.Context, tx pgx.Tx, profileID string, c
 		// The module of the skill was disconnected, or lost its version, since.
 		sc.Skill = ""
 	}
-	c, err := s.choose(ctx, tx, profileID, category, ownKey, pkgs, sc, now, by)
+	c, err := s.choose(ctx, tx, profileID, category, ownKey, pkgs, sc, now, by, settled)
 	if none := (*errNoChoice)(nil); errors.As(err, &none) {
 		return nil, nil
 	}
@@ -703,7 +667,7 @@ func (l *LearningService) ChooseNext(ctx context.Context, req *v1.ChooseNextRequ
 			if err := s.leave(ctx, tx, profileID, now); err != nil {
 				return nil, store.KeyTarget{}, err
 			}
-			choice, err := s.choose(ctx, tx, profileID, category, req.GetOwnKeyProvider(), pkgs, sc, now, after{})
+			choice, err := s.choose(ctx, tx, profileID, category, req.GetOwnKeyProvider(), pkgs, sc, now, after{}, nil)
 			if err != nil {
 				return nil, store.KeyTarget{}, err
 			}

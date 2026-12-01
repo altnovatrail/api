@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1223,4 +1224,40 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// An attempt names the primary skills of its task at its beginning and every
+// time it is read again, by their local IDs: an item's own or else the task's,
+// in the order of the items, each once — pairs's first item names adding, its
+// second none —, and a template's too.
+func TestAnAttemptNamesThePrimarySkillsOfItsTask(t *testing.T) {
+	t.Parallel()
+
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", firstItemAdds)
+	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"}), gate(t, "", config.RungFull), nil)
+	w.current, w.connected = pkg, []string{module}
+	l := w.learner(t)
+	for task, want := range map[string][]string{
+		"pairs":   {"adding", "comparing"},
+		"greater": {"comparing"},
+		"pick":    {"adding"},
+	} {
+		start := w.begin(t, l, l.child, task)
+		if got := start.GetSkillIds(); !slices.Equal(got, want) {
+			t.Errorf("%s: the skills at the beginning = %q, want %q", task, got, want)
+		}
+		open, err := w.learning.GetOpenAttempt(l.ctx, &v1.GetOpenAttemptRequest{ProfileId: l.child, AttemptId: start.GetAttemptId()})
+		if got := open.GetAttempt().GetStart().GetSkillIds(); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: the skills of the open attempt = %q (%v), want %q", task, got, err, want)
+		}
+	}
+}
+
+// firstItemAdds is an edit for OwnEdited: the first item of the task pairs
+// names adding, its own primary skill; the second keeps the task's comparing.
+func firstItemAdds(path string, data []byte) []byte {
+	if path != "tasks/pairs.yaml" {
+		return data
+	}
+	return bytes.Replace(data, []byte("    simpler_case:"), []byte("    skills: {primary: [adding]}\n    simpler_case:"), 1)
 }

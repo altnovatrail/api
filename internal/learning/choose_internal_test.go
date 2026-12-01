@@ -65,16 +65,15 @@ func TestTheResultOnASkillIsOfItsItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{}
-	got := s.results(store.ClosedAttempt{Evidence: data}, graphs)
+	got := tallyOf(store.ClosedAttempt{Evidence: data}, graphs).results()
 	if len(got) != 2 || got[0].Skill != "example/m/skill/a" || got[0].Answered != 2 || got[0].FirstRight != 1 || !got[0].SolutionShown ||
 		got[1].Skill != "example/m/skill/b" || got[1].Answered != 0 {
 		t.Errorf("results = %+v", got)
 	}
-	if none := s.results(store.ClosedAttempt{}, graphs); none != nil {
+	if none := tallyOf(store.ClosedAttempt{}, graphs).results(); none != nil {
 		t.Errorf("the results of no evidence = %+v", none)
 	}
-	if none := s.results(store.ClosedAttempt{Evidence: []byte{0xff}}, graphs); none != nil {
+	if none := tallyOf(store.ClosedAttempt{Evidence: []byte{0xff}}, graphs).results(); none != nil {
 		t.Errorf("the results of evidence that does not decode = %+v", none)
 	}
 }
@@ -169,11 +168,11 @@ func noAI(t *testing.T) *admission.Gate {
 }
 
 // gateAt is the gate of a deployment that declares no facts, at the stage rung,
-// with the platform's key of Anthropic: platform AI is closed, and at "author"
+// with the platform's key of Anthropic and the variables more: platform AI is closed, and at "author"
 // an adult's own key of Anthropic is open.
-func gateAt(t *testing.T, rung string) *admission.Gate {
+func gateAt(t *testing.T, rung string, more ...string) *admission.Gate {
 	t.Helper()
-	cfg, err := config.AdmissionFrom([]string{"API_ADMISSION_RUNG=" + rung, "API_ANTHROPIC_KEY=sk-test", "API_READING_MODE=pair"})
+	cfg, err := config.AdmissionFrom(append([]string{"API_ADMISSION_RUNG=" + rung, "API_ANTHROPIC_KEY=sk-test", "API_READING_MODE=pair"}, more...))
 	if err != nil {
 		t.Fatal(err)
 	}

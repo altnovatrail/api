@@ -1,0 +1,16 @@
+id: turns-2
+statement:
+  - text: "Which comes next? It is 8."
+canvas:
+  kind: handwriting_sheet
+items:
+  - answer_slots:
+      - binding: choice
+        options: ["8", "9"]
+        check: {kind: choice, key: "8"}
+solution:
+  - text: "It is 8."
+skills:
+  primary: [taking-turns]
+band: grade-1
+difficulty: 1

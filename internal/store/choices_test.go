@@ -87,9 +87,15 @@ func TestAChoiceIsWrittenAndRead(t *testing.T) {
 	if sent, err := store.SolutionsSent(ctx, e.pool, e.profileID); err != nil || len(sent) != 1 || sent[0].TaskID != "t1" || !sent[0].At.Equal(at) {
 		t.Errorf("SolutionsSent = %+v, %v", sent, err)
 	}
-	attempts, err := store.ClosedAttempts(ctx, e.pool, e.profileID)
+	attempts, err := store.ClosedAttempts(ctx, e.pool, e.profileID, "")
 	if err != nil || len(attempts) != 1 || attempts[0].ID != closed || attempts[0].ReasonCode != nil || attempts[0].Evidence != nil {
 		t.Errorf("ClosedAttempts = %+v, %v; want the attempt, its test's choice with no code", attempts, err)
+	}
+	if of, err := store.ClosedAttempts(ctx, e.pool, e.profileID, attempts[0].ModuleID); err != nil || len(of) != 1 || of[0].ID != closed {
+		t.Errorf("ClosedAttempts of its module = %+v, %v; want the attempt", of, err)
+	}
+	if of, err := store.ClosedAttempts(ctx, e.pool, e.profileID, "example/other"); err != nil || len(of) != 0 {
+		t.Errorf("ClosedAttempts of another module = %+v, %v; want none", of, err)
 	}
 	runs, err := store.ProfileRuns(ctx, e.pool, e.profileID)
 	if err != nil || len(runs) != 1 || runs[0].ID != run || runs[0].LessonID != "example/m/lesson/l1" || runs[0].EndReason != nil {
@@ -146,7 +152,7 @@ func TestTheStatementsOfTheChoiceFail(t *testing.T) {
 			return err
 		},
 		"LEFT JOIN evidence e": func(tx pgx.Tx) error {
-			_, err := store.ClosedAttempts(ctx, tx, e.profileID)
+			_, err := store.ClosedAttempts(ctx, tx, e.profileID, "")
 			return err
 		},
 		"ORDER BY started_at, id": func(tx pgx.Tx) error {

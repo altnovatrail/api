@@ -105,7 +105,12 @@ func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRe
 		if err != nil {
 			return err
 		}
-		answer = skillMap(pkg.View, string(pkg.Digest), read, offered(teachers, connected))
+		closed, err := store.ClosedAttempts(ctx, tx, profileID, string(module))
+		if err != nil {
+			return err
+		}
+		pass := s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, s.model.Graphs([]string{string(module)})))
+		answer = skillMap(pkg.View, string(pkg.Digest), read, pass, offered(teachers, connected))
 		band, set, err := s.levelOf(ctx, tx, profileID, read, string(module))
 		if err != nil {
 			return err
@@ -139,9 +144,10 @@ func offered(teachers map[formatv0.AnchorSkillID][]formatv0.ModuleID, connected 
 
 // skillMap is the map of the module of view, of the package digest: the state
 // of each skill of its graph with a verdict, by local ID — with no practice, the
-// count of its evidence alone —, and of each anchor skill its graph names as a
+// count of its evidence alone —, whether its tasks are passed and whether it has no
+// tasks, by full ID in pass, and of each anchor skill its graph names as a
 // prerequisite or a skill it teaches, with the modules offered that teach it.
-func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Readout, offers func(anchor string) []string) *v1.GetSkillMapResponse {
+func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Readout, pass passing, offers func(anchor string) []string) *v1.GetSkillMapResponse {
 	out := &v1.GetSkillMapResponse{PackageDigest: digest}
 	graph := view.SkillGraph
 	if graph == nil {
@@ -174,7 +180,10 @@ func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Read
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		out.Skills = append(out.Skills, skillState(id, practised[model.SkillID(view.Manifest.ID, id)]))
+		full := model.SkillID(view.Manifest.ID, id)
+		state := skillState(id, practised[full])
+		state.TasksPassed, state.NoTasks = pass.passed[full], pass.noTasks[full]
+		out.Skills = append(out.Skills, state)
 	}
 	for _, a := range read.Anchors {
 		if anchors[a.Anchor] {
