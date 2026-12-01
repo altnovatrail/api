@@ -7,6 +7,8 @@ import (
 
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 
+	"github.com/altnovatrail/api/internal/admission"
+	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/packages/packagestest"
 )
 
@@ -15,21 +17,38 @@ import (
 // alone, then two of the gaps between posts, which come after counting.
 const posts = "example/posts"
 
-// postsWorld is the world of the module posts, which each learner's
-// profiles connect; no AI is admitted, and a tap checks every task.
-func postsWorld(t *testing.T) *world {
+// turns is the test's own module of a skill after two: patterns, whose tasks a
+// tap checks, and the gaps between posts, whose one task is written by hand and
+// AI reads, so that a deployment that admits no AI for a child gives a child
+// none of it.
+const turns = "example/turns"
+
+// ownWorld is the world of the test's own module name, of the ID id, which each
+// learner's profiles connect, on the gate g.
+func ownWorld(t *testing.T, name, id string, g *admission.Gate) *world {
 	t.Helper()
-	pkg := packagestest.Own(t, "posts")
-	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"}), gate(t, "", "full"), nil)
-	w.current, w.connected = pkg, []string{posts}
+	pkg := packagestest.Own(t, name)
+	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"}), g, nil)
+	w.current, w.connected = pkg, []string{id}
 	return w
 }
 
-// skillMapOf is the skill map of the module posts for the profile, by the
-// skill's local ID.
-func (w *world) skillMapOf(t *testing.T, l learner, profile string) map[string]*v1.SkillState {
+// postsWorld is the world of the module posts; no AI is admitted, and a tap
+// checks every task.
+func postsWorld(t *testing.T) *world {
 	t.Helper()
-	res, err := w.progress.GetSkillMap(l.ctx, &v1.GetSkillMapRequest{ProfileId: profile, ModuleId: posts, Action: v1.Action_ACTION_LEARNING})
+	return ownWorld(t, "posts", posts, gate(t, "", "full"))
+}
+
+// skillMapOf is the skill map of the module, posts when none is given, for the
+// profile, by the skill's local ID.
+func (w *world) skillMapOf(t *testing.T, l learner, profile string, module ...string) map[string]*v1.SkillState {
+	t.Helper()
+	id := posts
+	if len(module) > 0 {
+		id = module[0]
+	}
+	res, err := w.progress.GetSkillMap(l.ctx, &v1.GetSkillMapRequest{ProfileId: profile, ModuleId: id, Action: v1.Action_ACTION_LEARNING})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,5 +118,62 @@ func TestTasksPassedOpenTheSkillAfterThemThoughItIsNotMastered(t *testing.T) {
 	}
 	if !strings.HasPrefix(task, "posts-") {
 		t.Errorf("the engine gave %s after counting was passed, want a task of the gaps between posts", task)
+	}
+}
+
+// The stand's case: a deployment whose facts admit AI to read handwriting for
+// an adult alone admits none for a child, so the gaps between posts, whose one
+// task is written by hand, have no tasks for the child — on the map, not
+// passed — and some for the adult. Once the child passes patterns, the gaps
+// hold taking turns back no more, and the engine gives its task.
+func TestASkillWithNoTasksHoldsNoSkillAfterIt(t *testing.T) {
+	t.Parallel()
+
+	w := ownWorld(t, "turns", turns, gate(t, adultFacts, config.RungAuthor))
+	l := w.learner(t)
+	child := w.skillMapOf(t, l, l.child, turns)
+	if got := child["posts-and-gaps"]; !got.GetNoTasks() || got.GetTasksPassed() {
+		t.Errorf("a child's gaps = %v, want no tasks, not passed", got)
+	}
+	for _, skill := range []string{"patterns", "taking-turns"} {
+		if got := child[skill]; got.GetNoTasks() || got.GetTasksPassed() {
+			t.Errorf("a child's %s = %v, want tasks, not passed", skill, got)
+		}
+	}
+	if got := w.skillMapOf(t, l, l.adult, turns)["posts-and-gaps"]; got.GetNoTasks() {
+		t.Errorf("an adult's gaps = %v, want tasks", got)
+	}
+
+	for range 2 {
+		c, err := w.chooseNext(l, l.child)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attempt := w.started(t, l, l.child, c)
+		var task string
+		if err := w.pool.QueryRow(t.Context(), `SELECT task_id FROM attempts WHERE id = $1`, attempt).Scan(&task); err != nil {
+			t.Fatal(err)
+		}
+		key := map[string]string{"patterns-1": "2", "patterns-2": "4"}[task]
+		if key == "" {
+			t.Fatalf("the engine gave %s before patterns were passed", task)
+		}
+		if _, err := w.submit(l, l.child, attempt, tap(1, 1, key)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := w.skillMapOf(t, l, l.child, turns)["patterns"]; !got.GetTasksPassed() {
+		t.Fatalf("patterns = %v, want passed", got)
+	}
+	c, err := w.chooseNext(l, l.child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task string
+	if err := w.pool.QueryRow(t.Context(), `SELECT coalesce(task_id, kind) FROM engine_choices WHERE id = $1`, c.GetChoiceId()).Scan(&task); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(task, "turns-") {
+		t.Errorf("the engine gave %s after patterns were passed, want a task of taking turns", task)
 	}
 }

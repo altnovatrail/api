@@ -1,0 +1,16 @@
+id: patterns-1
+statement:
+  - text: "Which comes next? It is 2."
+canvas:
+  kind: handwriting_sheet
+items:
+  - answer_slots:
+      - binding: choice
+        options: ["2", "3"]
+        check: {kind: choice, key: "2"}
+solution:
+  - text: "It is 2."
+skills:
+  primary: [patterns]
+band: grade-1
+difficulty: 1

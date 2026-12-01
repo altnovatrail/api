@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/altnovatrail/engine"
 	learnermodel "github.com/altnovatrail/learner-model"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/spec/types/formatv0"
@@ -67,7 +68,7 @@ func ownSkills(path string, data []byte) []byte {
 // learner of category, by the closed attempts, the last closed first, on the
 // deployment of s.
 func passedOf(s *Service, pkg *modulepackage.Package, category formatv0.AgeCategory, closed ...store.ClosedAttempt) []string {
-	return slices.Sorted(maps.Keys(s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, choicesGraphs))))
+	return slices.Sorted(maps.Keys(s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, choicesGraphs)).passed))
 }
 
 // factsAt is the gate of a deployment with the facts given, at the stage rung,
@@ -172,8 +173,33 @@ func TestTasksPassedAreCountedByFirstTries(t *testing.T) {
 	if got := passedOf(s, pkg, child, closedOn(t, "pairs", on, right, right), closedOn(t, "pairs", []string{adding}, wrong), closedOn(t, "greater", on, right)); !slices.Equal(got, on) {
 		t.Errorf("pairs retrained on comparing = %v, want %v", got, on)
 	}
-	// No task of the module suits a learner from 13: none of its skills is passed.
+	// No task of the module suits a learner from 13: none of its skills is
+	// passed, and each skill with a verdict has no tasks; telling, of a rubric, is
+	// neither.
 	if got := passedOf(s, pkg, formatv0.AgeCategoryFrom13ToConsent, pairsRight, closedOn(t, "greater", on, right)); len(got) != 0 {
 		t.Errorf("a learner with no tasks = %v, want none", got)
+	}
+	none := s.tasksPassed([]*modulepackage.Package{pkg}, formatv0.AgeCategoryFrom13ToConsent, firstTries{}).noTasks
+	if got := slices.Sorted(maps.Keys(none)); !slices.Equal(got, []string{adding, comparing}) {
+		t.Errorf("no tasks from 13 = %v, want %v", got, []string{adding, comparing})
+	}
+	if got := s.tasksPassed([]*modulepackage.Package{pkg}, child, firstTries{}).noTasks; len(got) != 0 {
+		t.Errorf("a child's no tasks = %v, want none", got)
+	}
+}
+
+// The summary of issues gives the engine a skill with no tasks as one with its
+// tasks passed, beside one passed, and keeps what it holds of either.
+func TestASkillWithNoTasksGoesToTheEngineAsPassed(t *testing.T) {
+	t.Parallel()
+
+	last := map[string]engine.SkillIssue{comparing: {Skill: comparing, Issued: true, LastIssued: 7}}
+	passing{passed: map[string]bool{comparing: true}, noTasks: map[string]bool{adding: true}}.issues(last)
+	want := map[string]engine.SkillIssue{
+		comparing: {Skill: comparing, Issued: true, LastIssued: 7, TasksPassed: true},
+		adding:    {Skill: adding, TasksPassed: true},
+	}
+	if !maps.Equal(last, want) {
+		t.Errorf("the summary = %+v, want %+v", last, want)
 	}
 }
