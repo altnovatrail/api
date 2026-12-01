@@ -168,11 +168,11 @@ func noAI(t *testing.T) *admission.Gate {
 }
 
 // gateAt is the gate of a deployment that declares no facts, at the stage rung,
-// with the platform's key of Anthropic: platform AI is closed, and at "author"
+// with the platform's key of Anthropic and the variables more: platform AI is closed, and at "author"
 // an adult's own key of Anthropic is open.
-func gateAt(t *testing.T, rung string) *admission.Gate {
+func gateAt(t *testing.T, rung string, more ...string) *admission.Gate {
 	t.Helper()
-	cfg, err := config.AdmissionFrom([]string{"API_ADMISSION_RUNG=" + rung, "API_ANTHROPIC_KEY=sk-test", "API_READING_MODE=pair"})
+	cfg, err := config.AdmissionFrom(append([]string{"API_ADMISSION_RUNG=" + rung, "API_ANTHROPIC_KEY=sk-test", "API_READING_MODE=pair"}, more...))
 	if err != nil {
 		t.Fatal(err)
 	}

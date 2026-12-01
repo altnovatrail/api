@@ -11,7 +11,6 @@ import (
 	"github.com/altnovatrail/spec/types/formatv0"
 
 	"github.com/altnovatrail/api/internal/model"
-	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -120,17 +119,21 @@ func firstTriesOf(closed []store.ClosedAttempt, graphs learnermodel.Graphs) firs
 
 // tasksPassed is the skills, by full ID, of the modules current — each at its
 // current version for the learner — whose tasks are passed for a learner of
-// category, by the first tries f: each task of the version that suits the
-// learner and where the skill is primary in an item, the item's own or else
-// the task's, has a try, and at more than half of them the try got the skill
-// right. A skill with no such task is not passed.
-func tasksPassed(current []*modulepackage.Package, category formatv0.AgeCategory, f firstTries) map[string]bool {
+// category, by the first tries f: each task of the version that this deployment
+// gives the learner and where the skill is primary in an item, the item's own
+// or else the task's, has a try, and at more than half of them the try got the
+// skill right. A task the deployment gives is one that suits the learner and
+// that AI admitted for the category on platform AI may check, the quota and the
+// platform's limit aside, so that a passing does not come and go with a day:
+// a task the learner can never be given keeps no skill from passing by the
+// others. A skill with no such task is not passed.
+func (s *Service) tasksPassed(current []*modulepackage.Package, category formatv0.AgeCategory, f firstTries) map[string]bool {
 	type count struct{ pool, tried, right int }
 	counts := map[string]*count{}
 	for _, pkg := range current {
 		id := pkg.View.Manifest.ID
 		for local, task := range pkg.View.Tasks {
-			if !packages.Suits(pkg, task, category) {
+			if !s.begins(pkg, task, category, "", true) {
 				continue
 			}
 			for _, skill := range skillsOf(id, module.PrimarySkills(task)) {

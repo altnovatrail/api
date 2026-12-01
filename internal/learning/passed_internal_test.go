@@ -2,6 +2,8 @@ package learning
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +12,8 @@ import (
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/spec/types/formatv0"
 
+	"github.com/altnovatrail/api/internal/admission"
+	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/store"
 )
@@ -60,18 +64,66 @@ func ownSkills(path string, data []byte) []byte {
 }
 
 // passedOf is the skills whose tasks are passed in the module choices, for a
-// learner of category, by the closed attempts, the last closed first.
-func passedOf(pkg *modulepackage.Package, category formatv0.AgeCategory, closed ...store.ClosedAttempt) []string {
-	return slices.Sorted(maps.Keys(tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, choicesGraphs))))
+// learner of category, by the closed attempts, the last closed first, on the
+// deployment of s.
+func passedOf(s *Service, pkg *modulepackage.Package, category formatv0.AgeCategory, closed ...store.ClosedAttempt) []string {
+	return slices.Sorted(maps.Keys(s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, choicesGraphs))))
 }
+
+// factsAt is the gate of a deployment with the facts given, at the stage rung,
+// with the platform's key of Anthropic.
+func factsAt(t *testing.T, facts, rung string) *admission.Gate {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "facts.yaml")
+	if err := os.WriteFile(path, []byte(facts), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return gateAt(t, rung, "API_ADMISSION_FACTS_FILE="+path)
+}
+
+// The pool of adding is the tasks the deployment gives the learner: with no AI
+// admitted, pick alone, which a tap checks — apples and parity, which AI reads,
+// and table, on a workbook page no task is solved on, are never given —, so
+// pick right passes it. Where AI reads handwriting for an adult, apples is an
+// adult's too, and pick alone passes it no more; a child's pool stays pick.
+func TestATaskTheDeploymentDoesNotGiveHoldsNoSkillBack(t *testing.T) {
+	t.Parallel()
+
+	pkg := packagestest.Own(t, "choices")
+	pick := closedOn(t, "pick", []string{adding}, learnermodel.VerdictCorrect)
+	want := []string{adding}
+	for name, tc := range map[string]struct {
+		gate     *admission.Gate
+		category formatv0.AgeCategory
+		want     []string
+	}{
+		"no AI, a child":          {noAI(t), formatv0.AgeCategoryUnder13, want},
+		"no AI, an adult":         {noAI(t), formatv0.AgeCategoryAdult, want},
+		"AI for adults, a child":  {factsAt(t, adultReading, config.RungAuthor), formatv0.AgeCategoryUnder13, want},
+		"AI for adults, an adult": {factsAt(t, adultReading, config.RungAuthor), formatv0.AgeCategoryAdult, nil},
+	} {
+		s := &Service{admits: gateTutor{tc.gate}}
+		if got := passedOf(s, pkg, tc.category, pick); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: passed = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// adultReading are the facts that open the reading of handwriting by
+// Anthropic's models on platform AI for an adult.
+const adultReading = `anthropic:
+  data_processing_agreement: [adult]
+  minimal_retention: [adult]
+`
 
 // A task whose items all name a skill of their own trains that skill alone, not
 // the task's: pairs, its items on adding, leaves comparing with greater alone.
 func TestATaskTrainsItsItemsOwnSkills(t *testing.T) {
 	t.Parallel()
 
+	s := &Service{admits: gateTutor{noAI(t)}}
 	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", ownSkills)
-	if got := passedOf(pkg, formatv0.AgeCategoryUnder13, closedOn(t, "pairs", []string{adding}, learnermodel.VerdictCorrect, learnermodel.VerdictCorrect),
+	if got := passedOf(s, pkg, formatv0.AgeCategoryUnder13, closedOn(t, "pairs", []string{adding}, learnermodel.VerdictCorrect, learnermodel.VerdictCorrect),
 		closedOn(t, "greater", []string{comparing}, learnermodel.VerdictCorrect)); !slices.Equal(got, []string{comparing}) {
 		t.Errorf("greater right, pairs right on adding = %v, want %v", got, []string{comparing})
 	}
@@ -86,6 +138,7 @@ func TestATaskTrainsItsItemsOwnSkills(t *testing.T) {
 func TestTasksPassedAreCountedByFirstTries(t *testing.T) {
 	t.Parallel()
 
+	s := &Service{admits: gateTutor{noAI(t)}}
 	pkg := packagestest.Own(t, "choices")
 	right, wrong := learnermodel.VerdictCorrect, learnermodel.VerdictNotYet
 	child, adult := formatv0.AgeCategoryUnder13, formatv0.AgeCategoryAdult
@@ -94,33 +147,33 @@ func TestTasksPassedAreCountedByFirstTries(t *testing.T) {
 	// The template's second instance, tapped wrong later, keeps its first right.
 	greaterTwice := []store.ClosedAttempt{closedOn(t, "greater", on, wrong), closedOn(t, "greater", on, right)}
 	pairsRight := closedOn(t, "pairs", on, right, right)
-	if got := passedOf(pkg, child, append([]store.ClosedAttempt{pairsRight}, greaterTwice...)...); !slices.Equal(got, on) {
+	if got := passedOf(s, pkg, child, append([]store.ClosedAttempt{pairsRight}, greaterTwice...)...); !slices.Equal(got, on) {
 		t.Errorf("a template tried twice, right first, and pairs right = %v, want %v", got, on)
 	}
 	// The task for adults alone was never tried, so an adult's comparing is not passed.
-	if got := passedOf(pkg, adult, append([]store.ClosedAttempt{pairsRight}, greaterTwice...)...); len(got) != 0 {
+	if got := passedOf(s, pkg, adult, append([]store.ClosedAttempt{pairsRight}, greaterTwice...)...); len(got) != 0 {
 		t.Errorf("an adult's skill with grown-ups never tried = %v, want none", got)
 	}
 	// One of two right at the first try is half, not more.
-	if got := passedOf(pkg, child, closedOn(t, "pairs", on, right, wrong), closedOn(t, "greater", on, right)); len(got) != 0 {
+	if got := passedOf(s, pkg, child, closedOn(t, "pairs", on, right, wrong), closedOn(t, "greater", on, right)); len(got) != 0 {
 		t.Errorf("one of two right = %v, want none", got)
 	}
 	// pairs left with no verdict is tried: two of an adult's three are right.
 	left := store.ClosedAttempt{ModuleID: "example/choices", TaskID: "pairs", CloseReason: closeLeft}
-	if got := passedOf(pkg, adult, left, closedOn(t, "grown-ups", on, right), closedOn(t, "greater", on, right)); !slices.Equal(got, on) {
+	if got := passedOf(s, pkg, adult, left, closedOn(t, "grown-ups", on, right), closedOn(t, "greater", on, right)); !slices.Equal(got, on) {
 		t.Errorf("two of three right, the third left = %v, want %v", got, on)
 	}
 	// An item with no first verdict is not right.
-	if got := passedOf(pkg, child, closedOn(t, "pairs", on, right, learnermodel.VerdictUnspecified), closedOn(t, "greater", on, right)); len(got) != 0 {
+	if got := passedOf(s, pkg, child, closedOn(t, "pairs", on, right, learnermodel.VerdictUnspecified), closedOn(t, "greater", on, right)); len(got) != 0 {
 		t.Errorf("pairs with an item unanswered = %v, want none", got)
 	}
 	// pairs, first tried on a version before when it trained adding, has its try
 	// on comparing in the attempt after.
-	if got := passedOf(pkg, child, closedOn(t, "pairs", on, right, right), closedOn(t, "pairs", []string{adding}, wrong), closedOn(t, "greater", on, right)); !slices.Equal(got, on) {
+	if got := passedOf(s, pkg, child, closedOn(t, "pairs", on, right, right), closedOn(t, "pairs", []string{adding}, wrong), closedOn(t, "greater", on, right)); !slices.Equal(got, on) {
 		t.Errorf("pairs retrained on comparing = %v, want %v", got, on)
 	}
 	// No task of the module suits a learner from 13: none of its skills is passed.
-	if got := passedOf(pkg, formatv0.AgeCategoryFrom13ToConsent, pairsRight, closedOn(t, "greater", on, right)); len(got) != 0 {
+	if got := passedOf(s, pkg, formatv0.AgeCategoryFrom13ToConsent, pairsRight, closedOn(t, "greater", on, right)); len(got) != 0 {
 		t.Errorf("a learner with no tasks = %v, want none", got)
 	}
 }

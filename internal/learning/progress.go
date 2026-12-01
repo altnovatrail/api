@@ -109,7 +109,7 @@ func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRe
 		if err != nil {
 			return err
 		}
-		passed := tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, s.model.Graphs([]string{string(module)})))
+		passed := s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, s.model.Graphs([]string{string(module)})))
 		answer = skillMap(pkg.View, string(pkg.Digest), read, passed, offered(teachers, connected))
 		band, set, err := s.levelOf(ctx, tx, profileID, read, string(module))
 		if err != nil {

@@ -458,7 +458,7 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 			last[skill] = issue
 		}
 	}
-	for skill := range tasksPassed(slices.Collect(maps.Values(current)), category, firsts) {
+	for skill := range s.tasksPassed(slices.Collect(maps.Values(current)), category, firsts) {
 		issue := last[skill]
 		issue.Skill, issue.TasksPassed = skill, true
 		last[skill] = issue
