@@ -289,7 +289,7 @@ func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 	if err := json.Unmarshal(manifest.GetManifest().GetJson(), &open); err != nil {
 		t.Fatal(err)
 	}
-	if open["id"] != "example/smallest" || open["version"] != "0.1.0" || manifest.GetManifest().GetModuleFormatVersion() != "0.5" {
+	if open["id"] != "example/smallest" || open["version"] != "0.1.0" || manifest.GetManifest().GetModuleFormatVersion() != "0.6" {
 		t.Errorf("the open view of the manifest = %s, %s", manifest.GetManifest().GetJson(), manifest.GetManifest().GetModuleFormatVersion())
 	}
 
@@ -451,7 +451,7 @@ func TestTheExamplesAndTheCountsOfTasksComeWithoutAToken(t *testing.T) {
 		if err := json.Unmarshal(example.GetTask().GetJson(), &open); err != nil {
 			t.Fatal(err)
 		}
-		if open["id"] != wantExamples[i].id || example.GetTask().GetModuleFormatVersion() != "0.5" {
+		if open["id"] != wantExamples[i].id || example.GetTask().GetModuleFormatVersion() != "0.6" {
 			t.Errorf("example %d = %s, %s, want %s", i, example.GetTask().GetJson(), example.GetTask().GetModuleFormatVersion(), wantExamples[i].id)
 		}
 		if example.GetBandId() != "grades-1-2" || example.GetDifficulty() != 1 || fmt.Sprint(example.GetSkillIds()) != wantExamples[i].skills {
