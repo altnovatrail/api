@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/altnovatrail/module-kit/module"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
@@ -201,7 +202,8 @@ func (s *Service) begin(ctx context.Context, tx pgx.Tx, profileID string, catego
 		FormatVersion: string(m.ModuleFormatVersion), ModuleKit: s.moduleKit, TaskID: string(task.ID),
 		Seed: seed, Instance: picked, ChoiceID: b.choiceID, PreviousID: b.previousID,
 	}
-	start := &v1.AttemptStart{Task: view, PackageDigest: string(pkg.Digest), AnswerOptions: answerOptions(got, seed)}
+	start := &v1.AttemptStart{Task: view, PackageDigest: string(pkg.Digest), AnswerOptions: answerOptions(got, seed),
+		SkillIds: skillIDs(got)}
 	if b.run != nil {
 		a.LessonRunID, a.Segment = &b.run.row.ID, &b.segment
 		start.Segment = &v1.SegmentPlace{LessonRunId: b.run.row.ID, Segment: int32(b.segment)}
@@ -316,11 +318,21 @@ func startOf(h held) (*v1.AttemptStart, error) {
 		return nil, err
 	}
 	start := &v1.AttemptStart{AttemptId: h.row.ID, Task: view, PackageDigest: h.row.PackageDigest,
-		AnswerOptions: answerOptions(h.task, h.row.Seed)}
+		AnswerOptions: answerOptions(h.task, h.row.Seed), SkillIds: skillIDs(h.task)}
 	if h.row.LessonRunID != nil {
 		start.Segment = &v1.SegmentPlace{LessonRunId: *h.row.LessonRunID, Segment: int32(*h.row.Segment)}
 	}
 	return start, nil
+}
+
+// skillIDs is the local IDs of the task's primary skills, by which app goes on
+// with the open attempt of a module only for the skill the learner chose.
+func skillIDs(task formatv0.Task) []string {
+	var ids []string
+	for _, id := range module.PrimarySkills(task) {
+		ids = append(ids, string(id))
+	}
+	return ids
 }
 
 // admitted says whether this code begins an attempt of the task for a learner
