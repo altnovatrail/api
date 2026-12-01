@@ -101,6 +101,7 @@ release-files version:
 # api's — the host stays in front of it, and release-licenses refuses a name twice or either of
 # those.
 THIRD_PARTY := """
+    cel.dev/cel-go=cel-go
     cel.dev/expr=expr
     cloud.google.com/go=cloud.google.com-go
     cloud.google.com/go/auth=go-auth
@@ -144,7 +145,6 @@ THIRD_PARTY := """
     github.com/go-logr/stdr=go-logr-stdr
     github.com/go-viper/mapstructure/v2=go-viper-mapstructure-v2
     github.com/golang-jwt/jwt/v4=golang-jwt-jwt-v4
-    github.com/google/cel-go=google-cel-go
     github.com/google/s2a-go=google-s2a-go
     github.com/google/uuid=google-uuid
     github.com/googleapis/enterprise-certificate-proxy=googleapis-enterprise-certificate-proxy
@@ -176,7 +176,6 @@ THIRD_PARTY := """
     github.com/prometheus/procfs=prometheus-procfs
     github.com/sagikazarmark/locafero=sagikazarmark-locafero
     github.com/santhosh-tekuri/jsonschema/v6=santhosh-tekuri-jsonschema-v6
-    github.com/sethvargo/go-retry=sethvargo-go-retry
     github.com/sourcegraph/conc=sourcegraph-conc
     github.com/spf13/afero=spf13-afero
     github.com/spf13/cast=spf13-cast
