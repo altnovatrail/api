@@ -54,7 +54,7 @@ func TestAMasteredSkillHasItsReview(t *testing.T) {
 	}
 
 	// A module with no graph has no skills on its map.
-	if m := skillMap(formatv0.CanonicalView{}, "sha256:x", learnermodel.Readout{}, nil); len(m.GetSkills()) != 0 || m.GetPackageDigest() != "sha256:x" {
+	if m := skillMap(formatv0.CanonicalView{}, "sha256:x", learnermodel.Readout{}, nil, nil); len(m.GetSkills()) != 0 || m.GetPackageDigest() != "sha256:x" {
 		t.Errorf("the map of a module with no graph = %v", m)
 	}
 }

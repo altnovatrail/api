@@ -1,0 +1,8 @@
+skills:
+  count-objects:
+    title: Count objects
+    assessability: verdict
+  posts-and-gaps:
+    title: Posts and gaps
+    assessability: verdict
+    prerequisites: [count-objects]

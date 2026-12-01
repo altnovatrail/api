@@ -65,16 +65,15 @@ func TestTheResultOnASkillIsOfItsItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{}
-	got := s.results(store.ClosedAttempt{Evidence: data}, graphs)
+	got := tallyOf(store.ClosedAttempt{Evidence: data}, graphs).results()
 	if len(got) != 2 || got[0].Skill != "example/m/skill/a" || got[0].Answered != 2 || got[0].FirstRight != 1 || !got[0].SolutionShown ||
 		got[1].Skill != "example/m/skill/b" || got[1].Answered != 0 {
 		t.Errorf("results = %+v", got)
 	}
-	if none := s.results(store.ClosedAttempt{}, graphs); none != nil {
+	if none := tallyOf(store.ClosedAttempt{}, graphs).results(); none != nil {
 		t.Errorf("the results of no evidence = %+v", none)
 	}
-	if none := s.results(store.ClosedAttempt{Evidence: []byte{0xff}}, graphs); none != nil {
+	if none := tallyOf(store.ClosedAttempt{Evidence: []byte{0xff}}, graphs).results(); none != nil {
 		t.Errorf("the results of evidence that does not decode = %+v", none)
 	}
 }

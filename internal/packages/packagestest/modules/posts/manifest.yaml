@@ -1,0 +1,23 @@
+module_format_version: "0.5"
+id: example/posts
+version: "1.0.0"
+title: Posts
+tagline: Count the things, then the gaps between them
+description:
+  - Tasks where the learner counts things, and then the gaps between posts.
+  - Counting comes first, and the gaps open after it.
+subject: mathematics
+audience:
+  age_categories: [under_13, adult]
+  grades: [1]
+bands:
+  - id: grade-1
+    title: Grade 1
+    grades: [1]
+languages:
+  explanation: en
+authors:
+  - name: The NovaTrail authors
+license: Apache-2.0
+rung_templates: [Which step of your work gave you this answer?, Read the task again slowly. Is there anything it says that your work does not use yet?]
+examples: [count-1, posts-1]

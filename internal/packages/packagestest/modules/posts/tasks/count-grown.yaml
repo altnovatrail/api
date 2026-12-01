@@ -1,0 +1,17 @@
+id: count-grown
+statement:
+  - text: "How many are there? There are 12."
+canvas:
+  kind: handwriting_sheet
+items:
+  - answer_slots:
+      - binding: choice
+        options: ["12", "13"]
+        check: {kind: choice, key: "12"}
+solution:
+  - text: "There are 12."
+skills:
+  primary: [count-objects]
+band: grade-1
+difficulty: 1
+age_categories: [adult]

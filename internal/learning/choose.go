@@ -414,17 +414,20 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 		in.Runs = append(in.Runs, run)
 	}
 
-	closed, err := store.ClosedAttempts(ctx, tx, profileID)
+	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
 	if err != nil {
 		return false, err
 	}
 	last := map[string]engine.SkillIssue{}
+	firsts := firstTries{}
 	for i, a := range closed {
 		task := model.TaskID(formatv0.ModuleID(a.ModuleID), formatv0.TaskID(a.TaskID))
 		if a.CloseReason == closeDone {
 			in.RubricDone = append(in.RubricDone, engine.RubricDone{Task: task, At: a.ClosedAt.Unix()})
 		}
-		results := s.results(a, graphs)
+		t := tallyOf(a, graphs)
+		firsts.add(task, t)
+		results := t.results()
 		if i == 0 {
 			in.Last, in.HasLast = engine.Last{Task: task, Left: a.CloseReason == closeLeft, Results: results}, true
 			if a.LessonID != nil {
@@ -455,6 +458,11 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 			last[skill] = issue
 		}
 	}
+	for skill := range tasksPassed(slices.Collect(maps.Values(current)), category, firsts) {
+		issue := last[skill]
+		issue.Skill, issue.TasksPassed = skill, true
+		last[skill] = issue
+	}
 	for _, skill := range slices.Sorted(maps.Keys(last)) {
 		in.Summary.Skills = append(in.Summary.Skills, last[skill])
 	}
@@ -474,51 +482,6 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 			Task: model.TaskID(formatv0.ModuleID(sol.ModuleID), formatv0.TaskID(sol.TaskID)), SolutionSentAt: sol.At.Unix()})
 	}
 	return held, nil
-}
-
-// results is the closed attempt's result on each of its primary skills, by its
-// evidence, as the current versions name them (engine.SkillResult): of the items
-// a skill is primary in, how many got a first verdict and how many of those are
-// right, and whether the solution was shown. An attempt with no evidence, or
-// one that does not decode, has none.
-func (s *Service) results(a store.ClosedAttempt, graphs learnermodel.Graphs) []engine.SkillResult {
-	if a.Evidence == nil {
-		return nil
-	}
-	e, err := learnermodel.DecodeEvidence(a.Evidence)
-	if err != nil {
-		return nil
-	}
-	shown := e.Outcome.Kind == learnermodel.OutcomeSolutionShown
-	answered := map[string]engine.SkillResult{}
-	for _, it := range e.Task.Items {
-		primary := e.Task.Primary
-		if it.OwnSkills {
-			primary = it.Primary
-		}
-		var answer learnermodel.ItemAnswer
-		for _, ans := range e.Items {
-			if ans.Place == it.Place {
-				answer = ans
-			}
-		}
-		for _, skill := range translated(graphs, primary) {
-			r := answered[skill]
-			r.Skill, r.SolutionShown = skill, shown
-			if answer.HasFirstVerdict {
-				r.Answered++
-				if answer.FirstVerdict == learnermodel.VerdictCorrect {
-					r.FirstRight++
-				}
-			}
-			answered[skill] = r
-		}
-	}
-	var out []engine.SkillResult
-	for _, skill := range slices.Sorted(maps.Keys(answered)) {
-		out = append(out, answered[skill])
-	}
-	return out
 }
 
 // choiceRow is the row of the engine's choice c, made on the modules of the

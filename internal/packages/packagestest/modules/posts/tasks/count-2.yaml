@@ -1,0 +1,17 @@
+id: count-2
+statement:
+  - text: "How many are there? There are 3."
+canvas:
+  kind: handwriting_sheet
+items:
+  - answer_slots:
+      - binding: choice
+        options: ["3", "4"]
+        check: {kind: choice, key: "3"}
+solution:
+  - text: "There are 3."
+skills:
+  primary: [count-objects]
+band: grade-1
+difficulty: 1
+

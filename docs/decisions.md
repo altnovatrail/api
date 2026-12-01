@@ -4,7 +4,7 @@
 >
 > **Rule:** do not propose again what was rejected without new facts. If a decision has to change, ask the author and rewrite its entry in its place, and every entry the change touches: an entry is its text in force — what was decided, why, what was rejected and what a change of it edits —, git keeps the old text, and the commit says why. An entry's number stands in its heading alone: an entry cites no other entry and no section, says in words what it rests on, and carries no date of who decided it and no amendment; a fact that no run of ours checks cites its one record of [sources.md](sources.md), a measurement its record of [measurements.md](measurements.md), and a library's documentation or code at a version or commit is a link beside the claim.
 >
-> The repository was set up 2026-10-19 from the template of `spec` v0.1.0. How it comes to differ from the template — tools in the devcontainer, rules in RUN.md — is recorded here as a decision. Next number — R108.
+> The repository was set up 2026-10-19 from the template of `spec` v0.1.0. How it comes to differ from the template — tools in the devcontainer, rules in RUN.md — is recorded here as a decision. Next number — R109.
 >
 > Open questions that concern several repositories — О-, П-, Т- — are in the registers of `spec`, in `spec/docs/product.md`, `spec/docs/privacy.md` and `spec/docs/repositories.md`. What is still to decide in the component itself is in [architecture.md](architecture.md).
 
@@ -2910,3 +2910,17 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
 — *Rejected:* an example begun as an attempt, which would write rows and spend the quota for a page that only shows; the counts by the instances of a template, or by the age categories a task or a lesson suits, which would differ by viewer; the lessons counted by `ListLessons`, which gives them to a connected module alone; the counts as a method of their own, one more request of the page for numbers the manifest's answer can carry; the examples read on each request from the canonical view, which a broken example would turn into a refusal to a viewer instead of a failed deployment.
 
 — *Consequence:* `internal/catalog/catalog.go`, `packages.go`; `internal/rpc/methods.go`; `internal/packages/packagestest/modules/choices/manifest.yaml`; `docs/architecture.md`.
+
+## A skill's tasks passed
+
+**R108. `api` counts whether a skill's tasks are passed from its records of attempts, and gives it to the engine as `TasksPassed` of the skill in the summary of issues and to the skill map as `tasks_passed` of `SkillState`: by the platform's rule, a prerequisite whose tasks are passed opens the skills after it as one mastered does, and "mastered" stays the learner model's.**
+- **The pool.** The tasks of the module's current version for the learner where the skill is primary in an item, the item's own or else the task's (`module.PrimarySkills` of `module-kit`), and that suit the learner's age category (`packages.Suits`). A template is one task, by its ID, whichever instance an attempt got. A skill with no such task is not passed.
+- **The first try.** A task's try on a skill is its first closed attempt, on any version of its package, whose evidence names the skill as the current graph does, or that has no evidence — closed with no verdict, a try on each skill and right on none; an attempt on a version whose task trained other skills is no try of this one. The try is right when each item the skill is primary in got the first verdict "correct"; an item of the skill with no first verdict is not right. An open attempt is no try yet: a choice closes it "left" before it counts.
+- **Passed.** Every task of the pool is tried and more than half of them are right at the first try; exactly half is not.
+- **The cost.** A choice adds no query: the closed attempts and their evidence the summary of issues reads already give the first tries, and the pools come of the packages in memory. The skill map reads the closed attempts of its one module, in its own transaction.
+
+— *Why:* the learner model's cautious estimate can lag behind a learner who began a skill with a few errors until the skill's new tasks run out, and a repeat of a solved task is help, so the skills after it would stay locked for good; a learner who has met every task and solved most of them right at once has shown enough to go on. `api` keeps the attempts, so one count serves the engine and the map, and they do not part. The evidence already holds each item's first verdict by skill, so the count needs no new column.
+
+— *Rejected:* the count kept as a column or a table, a second record of what the attempts and their evidence say; a query of its own on each choice, when the summary reads the same rows; the engine or `skill-map` counting by itself, which has no attempts; the last attempt or the best one of a task in place of the first, which would count a key the learner may remember.
+
+— *Consequence:* `internal/learning/passed.go`, `choose.go`, `progress.go`; `internal/store/choices.go`; `internal/packages/packagestest/modules/posts/`; `docs/architecture.md`.

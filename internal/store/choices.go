@@ -220,15 +220,17 @@ type ClosedAttempt struct {
 	Evidence      []byte
 }
 
-// ClosedAttempts is the profile's closed attempts of modules, the last closed first.
-func ClosedAttempts(ctx context.Context, db Lister, profileID string) ([]ClosedAttempt, error) {
+// ClosedAttempts is the profile's closed attempts of modules, the last closed first: of the
+// module of the ID module alone, when it names one.
+func ClosedAttempts(ctx context.Context, db Lister, profileID, module string) ([]ClosedAttempt, error) {
 	rows, err := db.Query(ctx, `SELECT a.id, a.package_digest, a.module_id, a.task_id, a.close_reason, a.closed_at,
 			r.lesson_id, c.reason_code, e.evidence
 		FROM attempts a
 		LEFT JOIN lesson_runs r ON r.profile_id = a.profile_id AND r.id = a.lesson_run_id
 		LEFT JOIN engine_choices c ON c.profile_id = a.profile_id AND c.id = coalesce(a.choice_id, r.choice_id)
 		LEFT JOIN evidence e ON e.profile_id = a.profile_id AND e.attempt_id = a.id
-		WHERE a.profile_id = $1 AND a.kind = 'module' AND a.closed_at IS NOT NULL ORDER BY a.closed_at DESC, a.id DESC`, profileID)
+		WHERE a.profile_id = $1 AND a.kind = 'module' AND a.closed_at IS NOT NULL AND ($2 = '' OR a.module_id = $2)
+		ORDER BY a.closed_at DESC, a.id DESC`, profileID, module)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the closed attempts: %w", err)
 	}
