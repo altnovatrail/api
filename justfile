@@ -176,7 +176,6 @@ THIRD_PARTY := """
     github.com/prometheus/procfs=prometheus-procfs
     github.com/sagikazarmark/locafero=sagikazarmark-locafero
     github.com/santhosh-tekuri/jsonschema/v6=santhosh-tekuri-jsonschema-v6
-    github.com/sethvargo/go-retry=sethvargo-go-retry
     github.com/sourcegraph/conc=sourcegraph-conc
     github.com/spf13/afero=spf13-afero
     github.com/spf13/cast=spf13-cast
