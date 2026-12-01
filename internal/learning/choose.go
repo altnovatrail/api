@@ -96,11 +96,15 @@ func (e *errNoChoice) Unwrap() error { return e.err }
 // engine gets neither its lessons nor an open run, so that it gives a task or
 // nothing. Nothing to give says why when AI that is not admitted or closed left
 // a task out of the pool or kept an open run waiting, and nothing for another
-// reason.
-func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, pkgs []*modulepackage.Package, sc store.Scope, now time.Time, by after) (*v1.EngineChoice, error) {
-	settled, err := s.model.Settle(ctx, tx, profileID, now)
-	if err != nil {
-		return nil, err
+// reason. The profile's state is settled, unless settled is the state its
+// close settled earlier in tx, which nothing has written evidence since.
+func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, pkgs []*modulepackage.Package, sc store.Scope, now time.Time, by after, settled *model.Settled) (*v1.EngineChoice, error) {
+	if settled == nil {
+		fresh, err := s.model.Settle(ctx, tx, profileID, now)
+		if err != nil {
+			return nil, err
+		}
+		settled = &fresh
 	}
 	ids := make([]string, len(pkgs))
 	current := map[string]*modulepackage.Package{}
@@ -108,7 +112,7 @@ func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, categ
 		ids[i] = string(pkg.View.Manifest.ID)
 		current[ids[i]] = pkg
 	}
-	read, err := s.model.Read(settled, now, ids)
+	read, err := s.model.Read(*settled, now, ids)
 	if err != nil {
 		return nil, &errNoChoice{err}
 	}
@@ -146,7 +150,7 @@ func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, categ
 	if err != nil {
 		return nil, &errNoChoice{err}
 	}
-	row, err := s.choiceRow(c, pkgs, settled, category, sc, limited, by)
+	row, err := s.choiceRow(c, pkgs, *settled, category, sc, limited, by)
 	if err != nil {
 		return nil, &errNoChoice{err}
 	}
@@ -552,8 +556,9 @@ func primarySkills(module formatv0.ModuleID, task formatv0.Task) []string {
 // tutor's choice again, and a module disconnected or with no version for the
 // learner gives the engine no module, so nothing to give, with no outcome. A
 // choice the engine could not make of its input gives none, and app offers
-// Home, so that the answer that closes is not refused for it.
-func (s *Service) nextChoice(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, now time.Time, by after) (*v1.EngineChoice, error) {
+// Home, so that the answer that closes is not refused for it. settled is as
+// choose takes it.
+func (s *Service) nextChoice(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, now time.Time, by after, settled *model.Settled) (*v1.EngineChoice, error) {
 	var sc store.Scope
 	var err error
 	if by.runID != nil {
@@ -579,7 +584,7 @@ func (s *Service) nextChoice(ctx context.Context, tx pgx.Tx, profileID string, c
 		// The module of the skill was disconnected, or lost its version, since.
 		sc.Skill = ""
 	}
-	c, err := s.choose(ctx, tx, profileID, category, ownKey, pkgs, sc, now, by)
+	c, err := s.choose(ctx, tx, profileID, category, ownKey, pkgs, sc, now, by, settled)
 	if none := (*errNoChoice)(nil); errors.As(err, &none) {
 		return nil, nil
 	}
@@ -666,7 +671,7 @@ func (l *LearningService) ChooseNext(ctx context.Context, req *v1.ChooseNextRequ
 			if err := s.leave(ctx, tx, profileID, now); err != nil {
 				return nil, store.KeyTarget{}, err
 			}
-			choice, err := s.choose(ctx, tx, profileID, category, req.GetOwnKeyProvider(), pkgs, sc, now, after{})
+			choice, err := s.choose(ctx, tx, profileID, category, req.GetOwnKeyProvider(), pkgs, sc, now, after{}, nil)
 			if err != nil {
 				return nil, store.KeyTarget{}, err
 			}
