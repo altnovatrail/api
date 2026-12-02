@@ -294,8 +294,21 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	if err := checks["profile.schema.json"].Validate(got); err != nil {
 		t.Errorf("the profile's file breaks its schema: %v\n%s", err, files["profiles/"+profile+".json"])
 	}
-	if c := got["choices"].([]any)[0].(map[string]any); c["module_id"] != string(choices.View.Manifest.ID) {
-		t.Errorf("the choice = %v, want the module it was among", c)
+	if c := got["choices"].([]any)[0].(map[string]any); c["module_id"] != string(choices.View.Manifest.ID) || c["goal_item"] != nil {
+		t.Errorf("the choice = %v, want the module it was among and no item of a goal", c)
+	}
+	// No goal is set yet: the profile's goal is empty, and every entry of the
+	// log is of an attempt or a correction, with its module and package.
+	if g, ok := got["format"].(float64); !ok || g != 8 {
+		t.Errorf("the profile's format = %v, want 8", got["format"])
+	}
+	if g, ok := got["goal"].([]any); !ok || len(g) != 0 {
+		t.Errorf("the profile's goal = %v, want empty", got["goal"])
+	}
+	for _, e := range got["evidence"].([]any) {
+		if e := e.(map[string]any); e["module_id"] != string(choices.View.Manifest.ID) || e["package_digest"] != string(choices.Digest) || e["goal_set_id"] != nil {
+			t.Errorf("the entry of the log %v, want its module and package and no goal set", e)
+		}
 	}
 	text := string(files["profiles/"+profile+".json"])
 	for _, has := range []string{`"traps":["` + string(choices.View.Manifest.ID) + `/trap/`, `"reason_code":"new_skill"`,

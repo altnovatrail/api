@@ -36,17 +36,20 @@ var (
 	deleting  = rule{right: authz.CanManage, fresh: true, dropsDangling: true}
 )
 
-// methods is every method of the contract that api serves, and its rule. A
+// methods is every method of the contract that api holds, and its rule. A
 // method the server registers and this table lacks is served by no one: the
 // checks answer it unimplemented, before anything is read, as they do the
-// methods of noLongerHeld; a test holds the table to the server's methods.
+// methods of noLongerHeld; a test holds the table to the server's methods. A
+// method with a rule whose handler api has not yet answers unimplemented once
+// its checks let it through, by the handler of the contract's code it embeds.
 //
-// Seven methods take one of two rights, by who asks: the export of a profile, the storage of works and the listing,
-// reading and erasing of a stored work are the learner's can_learn or the
-// adult's can_manage, and the skill map and the share of the quota the
-// learner's can_learn or the adult's can_view. The owner holds every right in
-// the first slice; the table checks can_learn, and the handler the right its
-// request names.
+// Eleven methods take one of two rights, by who asks: the export of a profile,
+// the storage of works and the listing, reading and erasing of a stored work
+// are the learner's can_learn or the adult's can_manage, and the skill map, the
+// cognitive map, its history, the indicators, the preview of the goal and the
+// share of the quota the learner's can_learn or the adult's can_view. The owner
+// holds every right in the first slice; the table checks can_learn, and the
+// handler the right its request names.
 var methods = map[string]rule{
 	apiv1connect.AccountServiceGetAccountProcedure:          ofAccount,
 	apiv1connect.AccountServiceCreateAccountProcedure:       makeAnew,
@@ -73,6 +76,7 @@ var methods = map[string]rule{
 	apiv1connect.AccountServiceRestateAgeProcedure:          toManage,
 	apiv1connect.AccountServiceSetWorkStorageProcedure:      toLearn,
 	apiv1connect.AccountServiceGetQuotaProcedure:            toLearn,
+	apiv1connect.AccountServiceSetGoalProcedure:             toManage,
 
 	apiv1connect.AttemptServiceSubmitWorkProcedure:            toLearn,
 	apiv1connect.AttemptServiceGetCheckProgressProcedure:      toLearn,
@@ -95,6 +99,7 @@ var methods = map[string]rule{
 	apiv1connect.LearningServiceGetLessonRunProcedure:   toLearn,
 	apiv1connect.LearningServiceCompleteLessonProcedure: toLearn,
 	apiv1connect.LearningServiceListLessonsProcedure:    toLearn,
+	apiv1connect.LearningServicePreviewGoalProcedure:    toLearn,
 
 	apiv1connect.ModuleServiceListCatalogProcedure:          toLearn,
 	apiv1connect.ModuleServiceConnectModuleProcedure:        toLearn,
@@ -109,9 +114,12 @@ var methods = map[string]rule{
 	apiv1connect.PackageServiceGetExamplesProcedure:   openView,
 	apiv1connect.PackageServiceCheckPackagesProcedure: ofAccount,
 
-	apiv1connect.ProgressServiceGetSkillMapProcedure:    toLearn,
-	apiv1connect.ProgressServiceGetProgressProcedure:    toView,
-	apiv1connect.ProgressServiceSetModuleLevelProcedure: toManage,
+	apiv1connect.ProgressServiceGetSkillMapProcedure:     toLearn,
+	apiv1connect.ProgressServiceGetProgressProcedure:     toView,
+	apiv1connect.ProgressServiceSetModuleLevelProcedure:  toManage,
+	apiv1connect.ProgressServiceGetCognitiveMapProcedure: toLearn,
+	apiv1connect.ProgressServiceGetMapHistoryProcedure:   toLearn,
+	apiv1connect.ProgressServiceGetIndicatorsProcedure:   toLearn,
 
 	apiv1connect.LegalServiceGetLegalTextsProcedure: openView,
 
