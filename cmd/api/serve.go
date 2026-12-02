@@ -349,7 +349,7 @@ func open(ctx context.Context, opens *config.Serve, cat *catalog.Catalog, attemp
 	}
 	// The handlers write the tuples of the profiles they make.
 	handlers := rpc.Handlers{
-		Account:  account.New(p.pool, p.rights, p.signin, options...),
+		Account:  account.New(p.pool, p.rights, p.signin, append([]account.Option{account.WithGoals(attempts.Goals(p.pool))}, options...)...),
 		Module:   cat.Modules(p.pool),
 		Package:  cat.Packages(),
 		Learning: attempts.Learning(p.pool),

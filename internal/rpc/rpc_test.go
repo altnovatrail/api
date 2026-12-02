@@ -449,10 +449,11 @@ func TestOpenViewsNeedNoTokenAndTheRestIsUnimplemented(t *testing.T) {
 	refusedAs(t, err, connect.CodeUnauthenticated, v1.Cause_CAUSE_UNSPECIFIED)
 	_, err = w.client.ExportAccount(as(t, p.token), &v1.ExportAccountRequest{})
 	refusedAs(t, err, connect.CodeUnimplemented, v1.Cause_CAUSE_UNSPECIFIED)
-	// A method with a rule and no handler yet: its right is checked first.
-	_, err = w.client.SetGoal(as(t, p.token), &v1.SetGoalRequest{ProfileId: "00000000-0000-4000-8000-000000000000"})
+	// A method with a rule and no handler: its right is checked first.
+	learning := apiv1connect.NewLearningServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, w.url)))
+	_, err = learning.PreviewGoal(as(t, p.token), &v1.PreviewGoalRequest{ProfileId: "00000000-0000-4000-8000-000000000000"})
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
-	_, err = w.client.SetGoal(as(t, p.token), &v1.SetGoalRequest{ProfileId: p.profileID})
+	_, err = learning.PreviewGoal(as(t, p.token), &v1.PreviewGoalRequest{ProfileId: p.profileID})
 	refusedAs(t, err, connect.CodeUnimplemented, v1.Cause_CAUSE_UNSPECIFIED)
 }
 

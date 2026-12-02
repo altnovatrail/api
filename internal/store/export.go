@@ -188,7 +188,7 @@ func ExportProfile(ctx context.Context, tx pgx.Tx, accountID, profileID string) 
 			Enabled: p.VoicingEnabled, Speed: exportv8.ProfilePresentationStyleVoicingSpeed(p.VoicingSpeed)}},
 		DefaultMode: noMode, InterfaceLanguage: p.InterfaceLanguage,
 		HintMode: exportv8.ProfileHintMode(p.HintMode), ActiveOn: dayOf(activeOn), WorkStorage: p.WorkStorage,
-		Goal: []exportv8.GoalItem{}, ConnectedModules: []exportv8.ConnectedModule{}, LessonRuns: []exportv8.LessonRun{}, Attempts: []exportv8.Attempt{},
+		Goal: exportGoal(p.Goal), ConnectedModules: []exportv8.ConnectedModule{}, LessonRuns: []exportv8.LessonRun{}, Attempts: []exportv8.Attempt{},
 		PaperAttempts: []exportv8.PaperAttempt{}, SheetAttempts: []exportv8.SheetAttempt{}, Choices: []exportv8.Choice{}, Evidence: []exportv8.EvidenceEntry{}, Works: []exportv8.WorkInfo{},
 		StorageConsents: []exportv8.StorageConsent{}, ProblemReports: []exportv8.ProblemReport{},
 		QuotaCounters: []exportv8.QuotaCounter{},
@@ -235,6 +235,20 @@ func ExportProfile(ctx context.Context, tx pgx.Tx, accountID, profileID string) 
 	}
 	e.Profile = out
 	return e, nil
+}
+
+// exportGoal is the goal for the tutor in force, its items in order, each an
+// area or a skill as it was set: an empty list while there is none.
+func exportGoal(goal []GoalItem) []exportv8.GoalItem {
+	out := make([]exportv8.GoalItem, len(goal))
+	for i, item := range goal {
+		if item.Area != "" {
+			out[i].Area = &item.Area
+		} else {
+			out[i].Skill = &item.Skill
+		}
+	}
+	return out
 }
 
 func exportModules(ctx context.Context, tx pgx.Tx, profileID string, out *exportv8.Profile) error {

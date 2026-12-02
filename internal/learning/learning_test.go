@@ -216,7 +216,7 @@ func worldOn(t *testing.T, set *packages.Set, g *admission.Gate, opts []learning
 	w.service, w.set = s, set
 	log := logging.New(w.log, slog.LevelInfo)
 	srv := rpc.NewServer(rpc.Deps{Signin: w.signin, DB: w.pool, Rights: rights, Log: log, RequestTimeout: 10 * time.Second},
-		rpc.Handlers{Account: account.New(w.pool, rights, w.signin), Module: cat.Modules(w.pool), Learning: s.Learning(db),
+		rpc.Handlers{Account: account.New(w.pool, rights, w.signin, account.WithGoals(s.Goals(db))), Module: cat.Modules(w.pool), Learning: s.Learning(db),
 			Attempt: s.Attempts(db), Progress: s.Progress(db, adultRights{w}), Work: s.Works(db, adultRights{w}),
 			Paper: s.Paper(db)})
 	httpServer := httptest.NewServer(server.Routes(log, "", func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))

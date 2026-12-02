@@ -82,8 +82,8 @@ var choices *modulepackage.Package
 // The export of a profile with an attempt, its submissions, its evidence and
 // its state, an essay with the marks of its feedback by number, a lesson run, a
 // choice, the storage of works, two stored works, a problem report, an adult's
-// correction of a level — named by its correction_id —, a goal set — by its
-// goal_set_id, of no module and no package —, the open attempts of a
+// correction of a level — named by its correction_id —, a goal for the tutor
+// and its goal set — by its goal_set_id, of no module and no package —, the open attempts of a
 // page from paper, with its verdicts but none of its Check, and a closed one, which api keeps nothing of, and of its account, is api.zip whose
 // every file passes its schema of spec's part export/ and keeps its rules of
 // the layout and the .proto files. A stored work is written newest first, named
@@ -223,8 +223,10 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = m.SetGoal(ctx, tx, profile, s, []learnermodel.GoalItem{{Skill: string(choices.View.Manifest.ID) + "/skill/adding"}, {Area: "numbers"}}, time.Now())
-		return err
+		if _, err = m.SetGoal(ctx, tx, profile, s, []learnermodel.GoalItem{{Skill: string(choices.View.Manifest.ID) + "/skill/adding"}, {Area: "numbers"}}, time.Now()); err != nil {
+			return err
+		}
+		return store.WriteGoal(ctx, tx, profile, []store.GoalItem{{Skill: string(choices.View.Manifest.ID) + "/skill/adding"}, {Area: "numbers"}})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -313,14 +315,15 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	if c := got["choices"].([]any)[0].(map[string]any); c["module_id"] != string(choices.View.Manifest.ID) || c["goal_item"] != nil {
 		t.Errorf("the choice = %v, want the module it was among and no item of a goal", c)
 	}
-	// The profile's goal is not kept yet, so it is empty; the goal set is an
+	// The profile's goal is the one in force, its items in order; the goal set is an
 	// entry of the log with neither module nor package, and every other entry
 	// names both. The state names the module of the log, not the goal set's.
 	if g, ok := got["format"].(float64); !ok || g != 8 {
 		t.Errorf("the profile's format = %v, want 8", got["format"])
 	}
-	if g, ok := got["goal"].([]any); !ok || len(g) != 0 {
-		t.Errorf("the profile's goal = %v, want empty", got["goal"])
+	if g, ok := got["goal"].([]any); !ok || len(g) != 2 || g[0].(map[string]any)["skill"] != string(choices.View.Manifest.ID)+"/skill/adding" ||
+		g[1].(map[string]any)["area"] != "numbers" || len(g[0].(map[string]any)) != 1 || len(g[1].(map[string]any)) != 1 {
+		t.Errorf("the profile's goal = %v, want the skill adding and the area numbers", got["goal"])
 	}
 	goalSets := 0
 	for _, e := range got["evidence"].([]any) {
