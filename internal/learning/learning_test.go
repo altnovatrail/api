@@ -139,16 +139,28 @@ func (r adultRights) Can(ctx context.Context, accountID string, right authz.Righ
 	return r.w.rights.Can(ctx, accountID, right, profileID)
 }
 
-// clock is the service's clock: now, moved on by the test.
+// clock is the service's clock: now, moved on by the test, or once set the
+// moment it stands at, moved on the same way.
 type clock struct {
 	mu    sync.Mutex
 	ahead time.Duration
+	at    time.Time
 }
 
 func (c *clock) now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.at.IsZero() {
+		return c.at.Add(c.ahead)
+	}
 	return time.Now().Add(c.ahead)
+}
+
+// set stops the clock at the moment.
+func (c *clock) set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at, c.ahead = at, 0
 }
 
 func (c *clock) move(by time.Duration) {

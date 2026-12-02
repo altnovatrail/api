@@ -160,49 +160,115 @@ func (m *Model) Settle(ctx context.Context, tx pgx.Tx, profileID string, at time
 // Written is none. A request that may write nothing reads the model so, in a
 // read-only snapshot, which neither holds the cache's row nor waits for it.
 func (m *Model) Look(ctx context.Context, tx pgx.Tx, profileID string) (Settled, error) {
+	looked, _, err := m.look(ctx, tx, profileID, false)
+	return looked, err
+}
+
+// LookAndLog gives what Look gives and what Log gives, of one reading of the
+// journal: the journal whole, of which the look folds the tail the cache has
+// not taken. A request that reads the state now and replays the log too reads
+// the journal so, once.
+func (m *Model) LookAndLog(ctx context.Context, tx pgx.Tx, profileID string) (Settled, Log, error) {
+	return m.look(ctx, tx, profileID, true)
+}
+
+// look is Look, and with whole LookAndLog.
+func (m *Model) look(ctx context.Context, tx pgx.Tx, profileID string, whole bool) (Settled, Log, error) {
 	cached, err := store.SkillStateOf(ctx, tx, profileID)
 	if err != nil {
-		return Settled{}, err
+		return Settled{}, Log{}, err
 	}
-	return m.settle(ctx, tx, profileID, cached, nil)
+	in, err := m.inputs(ctx, tx, profileID)
+	if err != nil {
+		return Settled{}, Log{}, err
+	}
+	state, after := m.cached(cached)
+	from := after
+	if whole {
+		from = 0
+	}
+	journal, err := store.Journal(ctx, tx, profileID, from)
+	if err != nil {
+		return Settled{}, Log{}, err
+	}
+	tail := journal
+	for len(tail) > 0 && tail[0].Seq <= after {
+		tail = tail[1:]
+	}
+	looked, err := m.fold(ctx, in, state, after, tail, nil)
+	if err != nil || !whole {
+		return looked, Log{}, err
+	}
+	return looked, m.logOf(ctx, in, journal), nil
+}
+
+// inputs is what the fold of a profile's journal reads beside it: the
+// learner's grade, the attempts that owe their evidence, in the order they
+// closed, and the modules of the journal and of those attempts.
+type inputs struct {
+	grade   learnermodel.Grade
+	owed    []store.Owed
+	modules []string
+}
+
+// inputs reads the inputs of the profile's fold in tx.
+func (m *Model) inputs(ctx context.Context, tx pgx.Tx, profileID string) (inputs, error) {
+	grade, err := gradeOf(ctx, tx, profileID)
+	if err != nil {
+		return inputs{}, err
+	}
+	owed, err := store.OwedAttempts(ctx, tx, profileID, m.digests)
+	if err != nil {
+		return inputs{}, err
+	}
+	modules, err := store.JournalModules(ctx, tx, profileID)
+	if err != nil {
+		return inputs{}, err
+	}
+	for _, o := range owed {
+		modules = append(modules, o.ModuleID)
+	}
+	return inputs{grade: grade, owed: owed, modules: modules}, nil
+}
+
+// cached is the state the cache gives the fold and the number of the last
+// evidence it holds: of a cache under another mark than the image's, or one
+// that does not decode, the empty state and none.
+func (m *Model) cached(c store.SkillState) (learnermodel.State, int64) {
+	if c.Mark == m.mark {
+		if state, err := learnermodel.DecodeState(c.State); err == nil {
+			return state, c.LastSeq
+		}
+	}
+	return learnermodel.State{Kind: learnermodel.StateKind}, 0
 }
 
 // settle is the fold Settle and Look share, from the cache cached:
 // appendEvidence, when given, writes the evidence of an owed attempt to the journal and gives its
 // number; with none, the evidence goes to the state alone.
 func (m *Model) settle(ctx context.Context, tx pgx.Tx, profileID string, cached store.SkillState, appendEvidence func(store.Owed, []byte) (int64, error)) (Settled, error) {
-	grade, err := gradeOf(ctx, tx, profileID)
+	in, err := m.inputs(ctx, tx, profileID)
 	if err != nil {
 		return Settled{}, err
 	}
-	owed, err := store.OwedAttempts(ctx, tx, profileID, m.digests)
-	if err != nil {
-		return Settled{}, err
-	}
-	modules, err := store.JournalModules(ctx, tx, profileID)
-	if err != nil {
-		return Settled{}, err
-	}
-	for _, o := range owed {
-		modules = append(modules, o.ModuleID)
-	}
-	out := Settled{Graphs: m.Graphs(modules), Grade: grade, State: learnermodel.State{Kind: learnermodel.StateKind}}
-
-	after := int64(0)
-	if cached.Mark == m.mark {
-		if state, err := learnermodel.DecodeState(cached.State); err == nil {
-			out.State, after = state, cached.LastSeq
-		}
-	}
+	state, after := m.cached(cached)
 	journal, err := store.Journal(ctx, tx, profileID, after)
 	if err != nil {
 		return Settled{}, err
 	}
+	return m.fold(ctx, in, state, after, journal, appendEvidence)
+}
+
+// fold folds the tail of the journal after the number after into state, then
+// the evidence each owed attempt owes, as settle describes.
+func (m *Model) fold(ctx context.Context, in inputs, state learnermodel.State, after int64, tail []store.Entry, appendEvidence func(store.Owed, []byte) (int64, error)) (Settled, error) {
+	grade, owed := in.grade, in.owed
+	out := Settled{Graphs: m.Graphs(in.modules), Grade: grade, State: state}
 	lastSeq := after
-	for _, entry := range journal {
+	for _, entry := range tail {
 		lastSeq = entry.Seq
 		if e, ok := m.folded(entry); ok {
-			out.State = fold(out.State, e, out.Graphs)
+			out.State = step(out.State, e, out.Graphs)
 		}
 	}
 
@@ -249,10 +315,10 @@ func (m *Model) writeCache(ctx context.Context, tx pgx.Tx, profileID string, s S
 	return store.WriteSkillState(ctx, tx, profileID, store.SkillState{State: state, Mark: m.mark, LastSeq: s.LastSeq})
 }
 
-// fold is the step of the fold of a piece of the journal on s, or s as it is
+// step is the step of the fold of a piece of the journal on s, or s as it is
 // when the fold refuses the piece: Recompute is this step over the journal from
 // the empty state, so the cache and the state recomputed leave out the same.
-func fold(s learnermodel.State, e learnermodel.Evidence, g learnermodel.Graphs) learnermodel.State {
+func step(s learnermodel.State, e learnermodel.Evidence, g learnermodel.Graphs) learnermodel.State {
 	next, _, err := learnermodel.Append(s, e, g)
 	if err != nil {
 		return s

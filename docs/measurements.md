@@ -292,3 +292,15 @@ For the time of `SubmitWork` on the answer option a learner taps, where the next
 
 - **The key** runs some 20 statements one after another in its transaction even with one settling: the close, the submission, the settling of the evidence, the engine's input — its modules, history and summary of issues — and the choice written. Settling the evidence again was about 7 statements of these.
 - **A trap option** writes the submission alone, and its time is mostly the token's check and the attempt's reads.
+
+## 16. The history of the cognitive map on a large log, 2026-12-02
+
+For the cache of the history: what a history costs replayed from the log and taken from the cache. `BenchmarkTheHistory` of `internal/model`, `go test -run '^$' -bench TheHistory -benchmem -count 3`, in the devcontainer on an AMD Ryzen AI 9 365, on the test's PostgreSQL 17 of `embedded-postgres`: a synthetic journal of 10,003 pieces of evidence of three modules, the module choices under three IDs, spread evenly over twelve weeks, and `Model.History` of its eleven past weeks in a read-only snapshot. Cold, the ends of the weeks are new at each run, so every week is replayed from the log read whole; cached, the row of `map_history` is the request's, and only the look reads the journal's tail, which is empty. `learner-model` v0.1.23.
+
+| Run | Time | Memory | Allocations |
+|---|---|---|---|
+| cold: the journal read whole, eleven weeks replayed | 202–273 ms | 162 MB | 2.16 million |
+| cached: the look and eleven states decoded | 2.4–3.1 ms | 130 KB | 2,573 |
+
+- **The replay** is eleven `ReplayBefore` of the whole log, each anew, and so grows with the weeks and the log; the cache takes it away until the log, the stamp or the ends change — a new piece of evidence, a new release, another zone or a new week.
+- **Not measured:** the reading of each week by `Read`, the tasks passed and the answer, the same in both runs, and the database on Neon.

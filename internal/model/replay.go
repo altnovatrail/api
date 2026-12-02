@@ -30,15 +30,7 @@ type Log struct {
 // and an owed attempt whose evidence cannot be built —, so that replayed with
 // no bound it gives the state Look gives.
 func (m *Model) Log(ctx context.Context, tx pgx.Tx, profileID string) (Log, error) {
-	grade, err := gradeOf(ctx, tx, profileID)
-	if err != nil {
-		return Log{}, err
-	}
-	owed, err := store.OwedAttempts(ctx, tx, profileID, m.digests)
-	if err != nil {
-		return Log{}, err
-	}
-	modules, err := store.JournalModules(ctx, tx, profileID)
+	in, err := m.inputs(ctx, tx, profileID)
 	if err != nil {
 		return Log{}, err
 	}
@@ -46,21 +38,24 @@ func (m *Model) Log(ctx context.Context, tx pgx.Tx, profileID string) (Log, erro
 	if err != nil {
 		return Log{}, err
 	}
-	out := Log{grade: grade}
+	return m.logOf(ctx, in, journal), nil
+}
+
+// logOf is the log of the journal and the inputs of its fold.
+func (m *Model) logOf(ctx context.Context, in inputs, journal []store.Entry) Log {
+	out := Log{grade: in.grade, graphs: m.Graphs(in.modules)}
 	for _, entry := range journal {
 		if e, ok := m.folded(entry); ok {
 			out.evidence = append(out.evidence, e)
 		}
 	}
-	for _, o := range owed {
-		modules = append(modules, o.ModuleID)
-		e, ok, err := evidence(ctx, m.set.Packages[formatv0.Digest(o.PackageDigest)], o, grade)
+	for _, o := range in.owed {
+		e, ok, err := evidence(ctx, m.set.Packages[formatv0.Digest(o.PackageDigest)], o, in.grade)
 		if err == nil && ok && !m.wrongKey[o.PackageDigest] {
 			out.evidence = append(out.evidence, e)
 		}
 	}
-	out.graphs = m.Graphs(modules)
-	return out, nil
+	return out
 }
 
 // Before reads the state of log at the moment, by the records before it in the
@@ -69,8 +64,13 @@ func (m *Model) Log(ctx context.Context, tx pgx.Tx, profileID string) (Log, erro
 // and those of engineModules, with the learner's grade now: learner-model's
 // ReplayBefore and then its Read at that moment. It refuses what Read refuses.
 func (m *Model) Before(log Log, moment time.Time, engineModules []string) (learnermodel.Readout, error) {
-	state := learnermodel.ReplayBefore(log.evidence, log.graphs, moment.Unix())
-	return m.Read(Settled{State: state, Graphs: log.graphs, Grade: log.grade}, moment, engineModules)
+	return m.Read(replay(log, moment), moment, engineModules)
+}
+
+// replay is the state of log at the moment, learner-model's ReplayBefore, with
+// the graphs and the grade it is read by.
+func replay(log Log, moment time.Time) Settled {
+	return Settled{State: learnermodel.ReplayBefore(log.evidence, log.graphs, moment.Unix()), Graphs: log.graphs, Grade: log.grade}
 }
 
 // folded is the evidence of a piece of the journal as the fold takes it, and

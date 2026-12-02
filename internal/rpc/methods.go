@@ -53,9 +53,9 @@ var (
 // are the learner's can_learn or the adult's can_manage, and the skill map, the
 // cognitive map, its history, the indicators, the preview of the goal and the
 // share of the quota the learner's can_learn or the adult's can_view. The
-// cognitive map and the preview of the goal are asActed: the checks take the
-// right by the action the request names, so a viewer who holds can_view alone
-// gets through. For the others the table checks can_learn, which the owner
+// cognitive map, its history and the preview of the goal are asActed: the
+// checks take the right by the action the request names, so a viewer who holds
+// can_view alone gets through. For the others the table checks can_learn, which the owner
 // holds in the first slice with every other right, and the handler the right
 // its request names.
 var methods = map[string]rule{
@@ -126,7 +126,7 @@ var methods = map[string]rule{
 	apiv1connect.ProgressServiceGetProgressProcedure:     toView,
 	apiv1connect.ProgressServiceSetModuleLevelProcedure:  toManage,
 	apiv1connect.ProgressServiceGetCognitiveMapProcedure: asActed,
-	apiv1connect.ProgressServiceGetMapHistoryProcedure:   toLearn,
+	apiv1connect.ProgressServiceGetMapHistoryProcedure:   asActed,
 	apiv1connect.ProgressServiceGetIndicatorsProcedure:   toLearn,
 
 	apiv1connect.LegalServiceGetLegalTextsProcedure: openView,

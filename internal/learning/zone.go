@@ -42,3 +42,27 @@ func windowStart(now time.Time, zone *time.Location) time.Time {
 	year, month, day := now.In(zone).Date()
 	return time.Date(year, month, day-(windowDays-1), 0, 0, 0, 0, zone)
 }
+
+// historyWeeks is the weeks of the history of the cognitive map: the current
+// one and the eleven before it.
+const historyWeeks = 12
+
+// weekBegins is the moments the weeks of the history begin at, the oldest
+// first and the current one, of now, last: midnight on Monday by the calendar
+// of zone, so that a change of the clocks moves no day, where time.Date
+// normalizes a midnight it skips. A week ends where the next begins. Of the
+// last twelve, none that ends at or before created, so that the first is the
+// week the profile was created in; the current week is always there.
+func weekBegins(now time.Time, zone *time.Location, created time.Time) []time.Time {
+	local := now.In(zone)
+	year, month, day := local.Date()
+	monday := day - (int(local.Weekday())+6)%7
+	var out []time.Time
+	for back := historyWeeks - 1; back >= 0; back-- {
+		end := time.Date(year, month, monday-7*(back-1), 0, 0, 0, 0, zone)
+		if back == 0 || end.After(created) {
+			out = append(out, time.Date(year, month, monday-7*back, 0, 0, 0, 0, zone))
+		}
+	}
+	return out
+}

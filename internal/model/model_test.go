@@ -41,7 +41,7 @@ var (
 	current, earlier, major *modulepackage.Package
 )
 
-func built(t *testing.T) {
+func built(t testing.TB) {
 	t.Helper()
 	builtOnce.Do(func() {
 		current, earlier = packagestest.Own(t, "choices"), packagestest.Own(t, "choices", "0.9.0")
@@ -82,7 +82,7 @@ type learner struct {
 	profile string
 }
 
-func newLearner(t *testing.T, pool *pgxpool.Pool, grade any) learner {
+func newLearner(t testing.TB, pool *pgxpool.Pool, grade any) learner {
 	t.Helper()
 	var account, profile string
 	ctx := t.Context()
@@ -143,7 +143,7 @@ type closed struct {
 
 // attempt makes the closed attempt c of the learner, begun a minute before it
 // closed, and gives its ID.
-func (l learner) attempt(t *testing.T, c closed) string {
+func (l learner) attempt(t testing.TB, c closed) string {
 	t.Helper()
 	ctx := t.Context()
 	digest, version := c.digest, "1.0.0"
@@ -187,7 +187,7 @@ func (l learner) attempt(t *testing.T, c closed) string {
 }
 
 // settle settles the learner's evidence on m, in a transaction of its own.
-func (l learner) settle(t *testing.T, m *model.Model) model.Settled {
+func (l learner) settle(t testing.TB, m *model.Model) model.Settled {
 	t.Helper()
 	var s model.Settled
 	if err := pgx.BeginFunc(t.Context(), l.pool, func(tx pgx.Tx) error {
@@ -201,7 +201,7 @@ func (l learner) settle(t *testing.T, m *model.Model) model.Settled {
 }
 
 // journal is the learner's journal, by attempt, and its rows in order.
-func (l learner) journal(t *testing.T) (map[string]learnermodel.Evidence, []store.Entry) {
+func (l learner) journal(t testing.TB) (map[string]learnermodel.Evidence, []store.Entry) {
 	t.Helper()
 	entries, err := store.Journal(t.Context(), l.pool, l.profile, 0)
 	if err != nil {

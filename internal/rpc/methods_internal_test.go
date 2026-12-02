@@ -109,12 +109,14 @@ func TestEveryValueOfARequestsLineIsLogged(t *testing.T) {
 	}
 }
 
-// The cognitive map and the preview of the goal take their right by the action
-// their request names, in the checks: their handlers ask no right.
+// The cognitive map, its history and the preview of the goal take their right
+// by the action their request names, in the checks: their handlers ask no
+// right.
 func TestTheMapAndThePreviewGoByTheAction(t *testing.T) {
 	t.Parallel()
 
-	for _, procedure := range []string{apiv1connect.ProgressServiceGetCognitiveMapProcedure, apiv1connect.LearningServicePreviewGoalProcedure} {
+	for _, procedure := range []string{apiv1connect.ProgressServiceGetCognitiveMapProcedure, apiv1connect.ProgressServiceGetMapHistoryProcedure,
+		apiv1connect.LearningServicePreviewGoalProcedure} {
 		if r := methods[procedure]; !r.byAction {
 			t.Errorf("%s's rule = %+v, want the right by the action", procedure, r)
 		}
