@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/altnovatrail/spec/types/formatv0"
 
 	"github.com/altnovatrail/api/internal/packages"
+	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -58,7 +60,7 @@ func TestAPackageWhoseViewsDoNotBuildFailsTheCatalog(t *testing.T) {
 	t.Parallel()
 
 	valid := formatv0.Manifest{
-		ModuleFormatVersion: "0.5", ID: "example/x", Version: "0.1.0", Title: "X", Subject: "mathematics",
+		ModuleFormatVersion: "0.6", ID: "example/x", Version: "0.1.0", Title: "X", Subject: "mathematics",
 		Audience:  formatv0.Audience{AgeCategories: []formatv0.AgeCategory{formatv0.AgeCategoryAdult}},
 		Languages: formatv0.Languages{Explanation: "en"}, Authors: []formatv0.Author{{Name: "A"}}, License: "Apache-2.0",
 	}
@@ -80,5 +82,25 @@ func TestAPackageWhoseViewsDoNotBuildFailsTheCatalog(t *testing.T) {
 		if _, err := New(set); err == nil {
 			t.Errorf("New of a package with a broken %s: no error", name)
 		}
+	}
+}
+
+// The open view of a skill graph holds the area its author wrote, and none
+// where the skill stands in the fallback area of its subject.
+func TestTheOpenViewOfASkillGraphHoldsTheAreasWritten(t *testing.T) {
+	t.Parallel()
+
+	v, err := viewsOf(packagestest.Built(t, "with-areas-and-books").View)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var graph struct {
+		Skills map[string]map[string]any `json:"skills"`
+	}
+	if err := json.Unmarshal(v.skillGraph.GetJson(), &graph); err != nil {
+		t.Fatal(err)
+	}
+	if graph.Skills["plot"]["area"] != "logic" || graph.Skills["sentence"]["area"] != nil {
+		t.Errorf("the open view of the graph = %s, want the plot's area alone", v.skillGraph.GetJson())
 	}
 }

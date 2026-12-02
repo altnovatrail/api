@@ -19,7 +19,7 @@ import (
 
 // testIndex is the index of the release the tests pin: one version of format
 // 0.3, out of api's window, as v0.1.4 of modules is.
-const testIndex = `{"module_format_version":"0.4","modules":{"example/older":{"0.1.0":{"module_format_version":"0.3","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000003","release":"v0.1.4"}}}}`
+const testIndex = `{"module_format_version":"0.6","modules":{"example/older":{"0.1.0":{"module_format_version":"0.3","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000003","release":"v0.1.4"}}}}`
 
 // testModules is the configuration the tests pin: the release v0.1.4 of
 // testIndex.

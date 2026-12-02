@@ -23,8 +23,8 @@ import (
 	"github.com/altnovatrail/api/internal/packages/packagestest"
 )
 
-// world is a release of two packages of format 0.4 and an entry of 0.3, which
-// api does not read, served by a test's server.
+// world is a release of two packages of the format api reads and an entry of
+// 0.3, which it does not, served by a test's server.
 type world struct {
 	smallest, media *modulepackage.Package
 	index           []byte
@@ -131,6 +131,46 @@ func TestAnIndexOfNoPackageInTheWindowLaysTheIndexAlone(t *testing.T) {
 	set, err := packages.Read(dir, cfg)
 	if err != nil || len(set.Packages) != 0 {
 		t.Errorf("Read = %v, %v; want no package", set, err)
+	}
+}
+
+// A package whose skills stand in areas and that has a reading list lays and
+// reads back with both in its server part, as module-kit computed them, while an
+// entry of the previous format version is out of the window: the format is v0,
+// and api reads its one version.
+func TestAPackageWithAreasAndAReadingListLaysAndReadsBack(t *testing.T) {
+	t.Parallel()
+
+	const previous = "sha256:0000000000000000000000000000000000000000000000000000000000000005"
+	books := packagestest.Built(t, "with-areas-and-books")
+	rel := &packagestest.Release{}
+	index := packagestest.Index(t,
+		packagestest.Entry{Pkg: books, Release: "v0.1.0"},
+		packagestest.Entry{ID: "example/previous", Version: "1.0.0", Format: "0.5", Digest: previous, Release: "v0.1.0"},
+	)
+	rel.Put("v0.1.0", "module-index.json", index)
+	rel.Put("v0.1.0", packagestest.ArchiveName(books.Digest), packagestest.Archive(t, books.Files))
+	cfg := packages.Config{Release: "v0.1.0", Index: packagestest.DigestOf(index)}
+	dir := filepath.Join(t.TempDir(), "packages")
+	if laid, err := packages.Lay(t.Context(), rel.Serve(t), cfg, dir); err != nil || laid.Packages != 1 {
+		t.Fatalf("Lay = %+v, %v; want the one package in the window", laid, err)
+	}
+	set, err := packages.Read(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := set.Current("example/with-areas-and-books")
+	if !ok {
+		t.Fatal("the package with areas and books is not current")
+	}
+	if want := (formatv0.SkillAreas{"plot": "logic", "sentence": "language"}); !maps.Equal(got.View.SkillAreas, want) {
+		t.Errorf("skill_areas = %v, want %v: the area written and the fallback of writing", got.View.SkillAreas, want)
+	}
+	if got.View.ReadingList == nil || len(got.View.ReadingList.Books) != 2 {
+		t.Errorf("reading_list = %+v, want its two books", got.View.ReadingList)
+	}
+	if _, ok := set.Current("example/previous"); ok {
+		t.Error("a version of the previous format version is current")
 	}
 }
 
@@ -384,8 +424,8 @@ func TestAWithdrawalOfAVersionThatIsNotCurrentOrNotInTheWindow(t *testing.T) {
 	const earlier, newer = "sha256:0000000000000000000000000000000000000000000000000000000000000001", "sha256:0000000000000000000000000000000000000000000000000000000000000002"
 	entries := func(withdrawn string) []packagestest.Entry {
 		return []packagestest.Entry{
-			{ID: "example/smallest", Version: "0.1.0", Format: "0.5", Digest: earlier, Release: "v0.1.0", Withdrawn: withdrawn},
-			{ID: "example/smallest", Version: "0.2.0", Format: "0.5", Digest: newer, Release: "v0.2.0"},
+			{ID: "example/smallest", Version: "0.1.0", Format: "0.6", Digest: earlier, Release: "v0.1.0", Withdrawn: withdrawn},
+			{ID: "example/smallest", Version: "0.2.0", Format: "0.6", Digest: newer, Release: "v0.2.0"},
 			{ID: "example/older", Version: "0.1.0", Format: "0.3", Digest: outOfWindow, Release: "v0.1.0", Withdrawn: withdrawn},
 		}
 	}
@@ -440,7 +480,7 @@ func TestTheSetGivesTheStatusTheCurrentVersionAndTheFiles(t *testing.T) {
 		packagestest.Entry{Pkg: media, Release: "v0.2.0"},
 		packagestest.Entry{ID: "example/older", Version: "0.1.0", Format: "0.3", Digest: outOfWindow, Release: "v0.1.0"},
 		// A digest two entries name is given when either gives it.
-		packagestest.Entry{ID: "example/twice", Version: "0.1.0", Format: "0.5", Digest: older.Digest, Release: "v0.1.0", Withdrawn: "wrong_key"},
+		packagestest.Entry{ID: "example/twice", Version: "0.1.0", Format: "0.6", Digest: older.Digest, Release: "v0.1.0", Withdrawn: "wrong_key"},
 	)
 	for digest, want := range map[formatv0.Digest]packages.Status{
 		older.Digest: packages.Given,
