@@ -9,11 +9,14 @@ package novatrail.learnermodel.v1;
 import "novatrail/learnermodel/v1/common.proto";
 
 // One piece of evidence: one finished attempt of one task, or, from kind 3, an adult's correction of
-// the level of a module.
+// the level of a module, or, from kind 4, a goal for the tutor set, `goal_set`, which holds only
+// `kind`, `practice_time` and `goal_set`.
 message Evidence {
   // The kind of the evidence, from 1: what fields it carries. Every version of the model reads
   // every kind; a field a later kind adds is "not recorded" in an earlier one, and absent there.
-  // Kind 2, from format 0.4, adds `leading_question_on_request`, and kind 3 `level_set_by_adult`.
+  // Kind 2, from format 0.4, adds `leading_question_on_request`, kind 3 `level_set_by_adult`, and
+  // kind 4 `goal_set`. A goal set is the one record a version before kind 4 refuses rather than
+  // reads, since it names no task: so that version never takes it for an attempt.
   optional int32 kind = 1;
   // The full ID of the task; of a template, the ID of the template. The module is read from it.
   optional string task_id = 2;
@@ -39,7 +42,8 @@ message Evidence {
   optional Outcome outcome = 11;
   // For an attempt that ended after a hint, the hint's rung, k, from 1; absent otherwise.
   optional int32 hint_rung = 12;
-  // The time of the attempt's last action, in whole seconds of Unix time, UTC.
+  // The time of the attempt's last action, in whole seconds of Unix time, UTC; of a correction or a
+  // goal set, when the adult made it.
   optional int64 practice_time = 13;
   // Whether the learner took the task's technique on the step of the solution. It is no help, and
   // the model does not read it.
@@ -67,6 +71,33 @@ message Evidence {
   // no items and no traps, so that a version before kind 3 reads it as an attempt with no answer.
   // Not recorded in kinds 1 and 2, where it is absent.
   optional bool level_set_by_adult = 21;
+  // Present when the record is no attempt but a goal for the tutor set by an adult, at
+  // `practice_time`: the goal as a whole, which replaces the one before it. Such a record holds no
+  // other field but `kind` and `practice_time`: it names no task, no module and no package, and
+  // the model does not read it — it is no evidence of a skill and moves no level. Absent in every
+  // other record, and not recorded in kinds 1 to 3.
+  GoalSet goal_set = 22;
+}
+
+// A goal for the tutor as an adult set it: what the tutor leads to first across the modules.
+message GoalSet {
+  // The items in order, the first the most important: three at most, none twice. None when the
+  // goal was removed.
+  repeated GoalItem items = 1;
+}
+
+// An item of the goal for the tutor, as it was set: one whose skill a later version of its module
+// retired leads to the skills that replaced it.
+message GoalItem {
+  // What the item leads to: exactly one of the two, not empty.
+  oneof item {
+    // The code of an area of the closed list of the module format, by the format's spelling,
+    // `logic`: the skills of that area across the modules.
+    string area = 1;
+    // The full ID of a skill, `<publisher>/<module>/skill/<ID>`: the skill and the prerequisites it
+    // still needs.
+    string skill = 2;
+  }
 }
 
 // How an attempt ended.
