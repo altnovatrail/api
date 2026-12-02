@@ -154,22 +154,26 @@ func ProfilesOwingEvidence(ctx context.Context, db Lister, digests []string, aft
 }
 
 // Entry is a row of a profile's journal of evidence: its number, its attempt,
-// the package and the module of the attempt, when the attempt closed, and the
-// evidence as learner-model's codec gives it. A row of an adult's correction of
-// a module's level has no attempt, AttemptID empty and ClosedAt zero, and its
-// package is that of the module's current version when the level was set.
+// the package and the module of the attempt, when the attempt closed, whether it
+// is a goal set, and the evidence as learner-model's codec gives it. A row of an
+// adult's correction of a module's level has no attempt, AttemptID empty and
+// ClosedAt zero, and its package is that of the module's current version when
+// the level was set. A goal set has no attempt, no package and no module, all
+// three empty, and GoalSet true.
 type Entry struct {
 	Seq           int64
 	AttemptID     string
 	PackageDigest string
 	ModuleID      string
 	ClosedAt      time.Time
+	GoalSet       bool
 	Evidence      []byte
 }
 
 // Journal is the profile's journal of evidence after the number after, in order.
 func Journal(ctx context.Context, db Lister, profileID string, after int64) ([]Entry, error) {
-	rows, err := db.Query(ctx, `SELECT e.seq, coalesce(e.attempt_id::text, ''), e.package_digest, e.module_id, a.closed_at, e.evidence
+	rows, err := db.Query(ctx, `SELECT e.seq, coalesce(e.attempt_id::text, ''), coalesce(e.package_digest, ''),
+			coalesce(e.module_id, ''), a.closed_at, e.goal_set_id IS NOT NULL, e.evidence
 		FROM evidence e LEFT JOIN attempts a ON a.profile_id = e.profile_id AND a.id = e.attempt_id
 		WHERE e.profile_id = $1 AND e.seq > $2 ORDER BY e.seq`, profileID, after)
 	if err != nil {
@@ -178,7 +182,7 @@ func Journal(ctx context.Context, db Lister, profileID string, after int64) ([]E
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
 		var closed *time.Time
-		err := row.Scan(&e.Seq, &e.AttemptID, &e.PackageDigest, &e.ModuleID, &closed, &e.Evidence)
+		err := row.Scan(&e.Seq, &e.AttemptID, &e.PackageDigest, &e.ModuleID, &closed, &e.GoalSet, &e.Evidence)
 		if closed != nil {
 			e.ClosedAt = *closed
 		}
@@ -190,9 +194,11 @@ func Journal(ctx context.Context, db Lister, profileID string, after int64) ([]E
 	return entries, nil
 }
 
-// JournalModules is the modules of the profile's journal, by ID.
+// JournalModules is the modules of the profile's journal, by ID; a goal set is
+// of none.
 func JournalModules(ctx context.Context, tx pgx.Tx, profileID string) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT DISTINCT module_id FROM evidence WHERE profile_id = $1 ORDER BY module_id`, profileID)
+	rows, err := tx.Query(ctx, `SELECT DISTINCT module_id FROM evidence WHERE profile_id = $1 AND module_id IS NOT NULL
+		ORDER BY module_id`, profileID)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the modules of the journal: %w", err)
 	}
@@ -227,6 +233,21 @@ func AppendCorrection(ctx context.Context, tx pgx.Tx, profileID, packageDigest, 
 		SELECT $1, coalesce(max(seq), 0) + 1, gen_random_uuid(), $2, $3, $4, $5 FROM evidence WHERE profile_id = $1
 		RETURNING seq`, profileID, packageDigest, moduleID, at, evidence).Scan(&seq); err != nil {
 		return 0, fmt.Errorf("store: append the correction: %w", err)
+	}
+	return seq, nil
+}
+
+// AppendGoalSet adds a goal for the tutor set to the profile's journal at at,
+// under an ID of its own and the number after the journal's last, and gives the
+// number: evidence, as learner-model's codec gives its GoalSet, of no attempt,
+// no module and no package. The caller holds the profile's row of the cache, as
+// for AppendEvidence.
+func AppendGoalSet(ctx context.Context, tx pgx.Tx, profileID string, evidence []byte, at time.Time) (int64, error) {
+	var seq int64
+	if err := tx.QueryRow(ctx, `INSERT INTO evidence (profile_id, seq, goal_set_id, recorded_at, evidence)
+		SELECT $1, coalesce(max(seq), 0) + 1, gen_random_uuid(), $2, $3 FROM evidence WHERE profile_id = $1
+		RETURNING seq`, profileID, at, evidence).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("store: append the goal set: %w", err)
 	}
 	return seq, nil
 }

@@ -2,7 +2,6 @@ package model
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -30,20 +29,22 @@ type Trap struct {
 // attempts or more, by full ID, the most found first, then the latest. An
 // attempt on a version withdrawn for a wrong key counts none: its verdicts are
 // wrong. A trap whose last version left the image has no catalog to describe it
-// by, and is left out.
-func (m *Model) RepeatingTraps(journal []store.Entry) ([]Trap, error) {
+// by, and is left out. A goal set, of no attempt, and a row that does not decode
+// count none: a row a later version of learner-model wrote may be one this one
+// refuses, and it would otherwise refuse the progress.
+func (m *Model) RepeatingTraps(journal []store.Entry) []Trap {
 	type found struct {
 		attempts int
 		last     store.Entry
 	}
 	traps := map[string]*found{}
 	for _, entry := range journal {
-		if m.wrongKey[entry.PackageDigest] {
+		if entry.GoalSet || m.wrongKey[entry.PackageDigest] {
 			continue
 		}
 		e, err := learnermodel.DecodeEvidence(entry.Evidence)
 		if err != nil {
-			return nil, fmt.Errorf("model: read the evidence %d: %w", entry.Seq, err)
+			continue
 		}
 		for _, t := range e.Traps {
 			f := traps[t.ID]
@@ -78,5 +79,5 @@ func (m *Model) RepeatingTraps(journal []store.Entry) ([]Trap, error) {
 	slices.SortStableFunc(out, func(a, b Trap) int {
 		return cmp.Or(cmp.Compare(b.Attempts, a.Attempts), b.LastClosedAt.Compare(a.LastClosedAt))
 	})
-	return out, nil
+	return out
 }

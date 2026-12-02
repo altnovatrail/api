@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,6 +172,10 @@ func TestTheStatementsOfTheModelFail(t *testing.T) {
 			_, err := store.AppendCorrection(ctx, tx, e.profileID, digest, "example/m", nil, time.Now())
 			return err
 		},
+		"INSERT INTO evidence (profile_id, seq, goal_set_id": func(tx pgx.Tx) error {
+			_, err := store.AppendGoalSet(ctx, tx, e.profileID, nil, time.Now())
+			return err
+		},
 		"correction_id IS NOT NULL AND": func(tx pgx.Tx) error {
 			_, err := store.Corrections(ctx, tx, e.profileID, "")
 			return err
@@ -242,6 +247,73 @@ func TestACorrectionIsARowOfTheJournal(t *testing.T) {
 		if sqlstate(err) != "23514" {
 			t.Errorf("a row of %s = %v, want a check violation", values, err)
 		}
+	}
+	if _, err := e.pool.Exec(ctx, `DELETE FROM profiles WHERE id = $1`, e.profileID); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM evidence WHERE profile_id = $1`, e.profileID).Scan(&n); err != nil || n != 0 {
+		t.Errorf("the journal of a profile deleted holds %d rows, %v", n, err)
+	}
+}
+
+// A goal set is a row of the journal of no attempt, no correction, no module and
+// no package, under an ID of its own and the next number: the journal gives it
+// with the three empty, the modules of the journal and the corrections leave it
+// out, it is only added to and goes with its profile. A goal set that names a
+// module or a package, a row of no module that is no goal set, and a row of a
+// goal set and an attempt or a correction are refused.
+func TestAGoalSetIsARowOfNoModule(t *testing.T) {
+	t.Parallel()
+
+	e := newE3(t)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Second)
+	err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+		if seq, err := store.AppendCorrection(ctx, tx, e.profileID, digest, "example/m", []byte{1}, at); err != nil || seq != 1 {
+			t.Errorf("AppendCorrection = %d, %v", seq, err)
+		}
+		if seq, err := store.AppendGoalSet(ctx, tx, e.profileID, []byte{2}, at); err != nil || seq != 2 {
+			t.Errorf("AppendGoalSet = %d, %v", seq, err)
+		}
+		journal, err := store.Journal(ctx, tx, e.profileID, 0)
+		if err != nil || len(journal) != 2 || journal[0].GoalSet || !journal[1].GoalSet || journal[1].AttemptID != "" ||
+			journal[1].ModuleID != "" || journal[1].PackageDigest != "" || !journal[1].ClosedAt.IsZero() || journal[1].Evidence[0] != 2 {
+			t.Errorf("Journal = %+v, %v; want the correction, then the goal set of no module", journal, err)
+		}
+		if modules, err := store.JournalModules(ctx, tx, e.profileID); err != nil || len(modules) != 1 || modules[0] != "example/m" {
+			t.Errorf("JournalModules = %q, %v; want example/m alone", modules, err)
+		}
+		if all, err := store.Corrections(ctx, tx, e.profileID, ""); err != nil || len(all) != 1 || all[0].Evidence[0] != 1 {
+			t.Errorf("Corrections = %+v, %v; want the correction alone", all, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owes, err := e.attempt(t, "choice_id, close_reason, closed_at, wrong_answers", e.choice(t, "task"), "left", at, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, values := range []string{
+		"NULL, NULL, gen_random_uuid(), $3, 'example/m'",
+		"NULL, NULL, gen_random_uuid(), NULL, 'example/m'",
+		"NULL, NULL, gen_random_uuid(), $3, NULL",
+		"$2::uuid, NULL, NULL, NULL, NULL",
+		"NULL, gen_random_uuid(), NULL, $3, NULL",
+		"$2::uuid, NULL, gen_random_uuid(), NULL, NULL",
+		"NULL, gen_random_uuid(), gen_random_uuid(), NULL, NULL",
+	} {
+		_, err := e.pool.Exec(ctx, `INSERT INTO evidence (profile_id, seq, attempt_id, correction_id, goal_set_id, package_digest, module_id, evidence)
+			VALUES ($1, 9, `+strings.NewReplacer("$2", "'"+owes+"'", "$3", "'"+digest+"'").Replace(values)+`, '\x01')`,
+			e.profileID)
+		if sqlstate(err) != "23514" {
+			t.Errorf("a row of %s = %v, want a check violation", values, err)
+		}
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE evidence SET evidence = '\x03' WHERE profile_id = $1 AND goal_set_id IS NOT NULL`, e.profileID); sqlstate(err) != "23001" {
+		t.Errorf("a goal set changed = %v, want it refused", err)
 	}
 	if _, err := e.pool.Exec(ctx, `DELETE FROM profiles WHERE id = $1`, e.profileID); err != nil {
 		t.Fatal(err)

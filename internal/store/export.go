@@ -637,11 +637,12 @@ func exportAttemptRows(ctx context.Context, tx pgx.Tx, profileID string, at map[
 }
 
 // exportJournal is the profile's log of evidence, in its order, and its state
-// with the mark it was computed on. An entry is of an attempt or of an adult's
-// correction of a module's level, whose evidence has level_set_by_adult.
+// with the mark it was computed on. An entry is of an attempt, of an adult's
+// correction of a module's level, whose evidence has level_set_by_adult, or of a
+// goal for the tutor set, which names no module and no package.
 func exportJournal(ctx context.Context, tx pgx.Tx, profileID string, out *exportv8.Profile, e *ExportedProfile) error {
-	rows, err := tx.Query(ctx, `SELECT seq, attempt_id, correction_id, package_digest, module_id, recorded_at, evidence FROM evidence
-		WHERE profile_id = $1 ORDER BY seq`, profileID)
+	rows, err := tx.Query(ctx, `SELECT seq, attempt_id, correction_id, goal_set_id, package_digest, module_id, recorded_at, evidence
+		FROM evidence WHERE profile_id = $1 ORDER BY seq`, profileID)
 	if err != nil {
 		return fmt.Errorf("store: read the evidence: %w", err)
 	}
@@ -652,7 +653,7 @@ func exportJournal(ctx context.Context, tx pgx.Tx, profileID string, out *export
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (entry, error) {
 		var x entry
 		var at time.Time
-		err := r.Scan(&x.Seq, &x.AttemptID, &x.CorrectionID, &x.PackageDigest, &x.ModuleID, &at, &x.bytes)
+		err := r.Scan(&x.Seq, &x.AttemptID, &x.CorrectionID, &x.GoalSetID, &x.PackageDigest, &x.ModuleID, &at, &x.bytes)
 		x.RecordedAt = timeOf(at)
 		return x, err
 	})

@@ -111,7 +111,8 @@ type Settled struct {
 // withdrawn for a wrong key goes to the journal and not to the state, as the
 // recomputing leaves it out, so that appending gives what recomputing does. An
 // adult's correction of a module's level is folded whatever its package: a
-// wrong key makes no level the adult set wrong.
+// wrong key makes no level the adult set wrong. A goal for the tutor set is no
+// evidence of a skill and is left out, as learner-model moves nothing by it.
 //
 // What cannot be read or built stops nothing: a piece of the journal that does
 // not decode, or that the fold refuses, is left out of the state, as both ways
@@ -154,7 +155,7 @@ func (m *Model) Settle(ctx context.Context, tx pgx.Tx, profileID string, at time
 	lastSeq := after
 	for _, entry := range journal {
 		lastSeq = entry.Seq
-		if entry.AttemptID != "" && m.wrongKey[entry.PackageDigest] {
+		if entry.GoalSet || (entry.AttemptID != "" && m.wrongKey[entry.PackageDigest]) {
 			continue
 		}
 		if e, err := learnermodel.DecodeEvidence(entry.Evidence); err == nil {

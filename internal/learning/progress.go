@@ -295,11 +295,7 @@ func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRe
 		if err != nil {
 			return err
 		}
-		traps, err := s.model.RepeatingTraps(journal)
-		if err != nil {
-			return err
-		}
-		for _, t := range traps {
+		for _, t := range s.model.RepeatingTraps(journal) {
 			answer.RepeatingTraps = append(answer.RepeatingTraps, &v1.RepeatingTrap{
 				Trap: t.ID, Description: t.Description, TrapAdvice: t.Advice,
 				AttemptCount: int32(t.Attempts), LastClosedAt: timestamppb.New(t.LastClosedAt),

@@ -532,10 +532,7 @@ func TestATrapRepeatsInTwoAttempts(t *testing.T) {
 	}
 	l.settle(t, m)
 	_, journal := l.journal(t)
-	traps, err := m.RepeatingTraps(journal)
-	if err != nil {
-		t.Fatal(err)
-	}
+	traps := m.RepeatingTraps(journal)
 	if len(traps) != 1 || traps[0].ID != "example/choices/trap/first-seen" || traps[0].Attempts != 2 ||
 		!traps[0].LastClosedAt.Equal(at.Add(2*time.Minute)) || traps[0].Advice != "Look at both numbers before you choose." ||
 		!strings.HasPrefix(traps[0].Description, "Chose the first number") {
@@ -543,11 +540,20 @@ func TestATrapRepeatsInTwoAttempts(t *testing.T) {
 	}
 
 	moved, _ := modelOf(t, packagestest.Entry{Pkg: major, Release: "v0.3.0"})
-	if gone, err := moved.RepeatingTraps(journal); err != nil || len(gone) != 0 {
-		t.Errorf("the traps of versions gone from the image = %+v, %v; want none", gone, err)
+	if gone := moved.RepeatingTraps(journal); len(gone) != 0 {
+		t.Errorf("the traps of versions gone from the image = %+v; want none", gone)
 	}
-	if _, err := m.RepeatingTraps([]store.Entry{{Seq: 1, Evidence: []byte{0xff}}}); err == nil {
-		t.Error("evidence that does not decode gave traps")
+	// A row that does not decode and a goal set, which names the trap's
+	// package, count none.
+	goal, err := learnermodel.EncodeEvidence(learnermodel.GoalSet(nil, at.Unix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unread := append(slices.Clone(journal), store.Entry{Seq: 4, PackageDigest: string(current.Digest), Evidence: []byte{0xff}},
+		store.Entry{Seq: 5, PackageDigest: string(current.Digest), GoalSet: true, Evidence: goal}, journal[0])
+	unread[len(unread)-1].GoalSet, unread[len(unread)-1].Seq = true, 6
+	if got := m.RepeatingTraps(unread); !slices.Equal(got, traps) {
+		t.Errorf("the traps of a journal with a row that does not decode and goal sets = %+v, want %+v", got, traps)
 	}
 }
 
