@@ -1,0 +1,44 @@
+package learning
+
+import (
+	"regexp"
+	"time"
+
+	"github.com/altnovatrail/api/internal/rpc"
+)
+
+// windowDays is the window of the indicators: the days that end with the day
+// of the request, that day included.
+const windowDays = 28
+
+// zoneName is the form of a name of the IANA time zone database: a capital
+// letter first, then letters, digits, _, +, - and /. The machine's own files
+// of the zones that are no zone of the database — localtime, posixrules,
+// right/… and posix/… — begin with a small letter.
+var zoneName = regexp.MustCompile(`^[A-Z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$`)
+
+// timeZone is the time zone a request names by its name in the IANA time zone
+// database, by which its days begin at midnight. An empty name, "Local", which
+// the standard library reads as the zone of the machine, and a name of another
+// form name none, nor does a name the library does not know: each is
+// invalid_argument, whose error names the field and never the name. The zone
+// is read for the request alone: nothing keeps or logs it.
+func timeZone(name string) (*time.Location, error) {
+	if name == "Local" || !zoneName.MatchString(name) {
+		return nil, rpc.Malformed("time_zone")
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, rpc.Malformed("time_zone")
+	}
+	return zone, nil
+}
+
+// windowStart is the start of the window of the indicators at now: midnight of
+// its first day by zone, the day of now less 27 days by the calendar of zone,
+// so that a change of the clocks in the window moves no day. Where a change of
+// the clocks skips that midnight, it is the moment time.Date normalizes it to.
+func windowStart(now time.Time, zone *time.Location) time.Time {
+	year, month, day := now.In(zone).Date()
+	return time.Date(year, month, day-(windowDays-1), 0, 0, 0, 0, zone)
+}

@@ -314,3 +314,16 @@ func ProfileGrade(ctx context.Context, db Querier, profileID string) (*int, erro
 	}
 	return grade, nil
 }
+
+// ProfileCreated is when the profile was created.
+func ProfileCreated(ctx context.Context, db Querier, profileID string) (time.Time, error) {
+	var at time.Time
+	err := db.QueryRow(ctx, `SELECT created_at FROM profiles WHERE id = $1`, profileID).Scan(&at)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return time.Time{}, ErrNoProfile
+	case err != nil:
+		return time.Time{}, fmt.Errorf("store: read when the profile was created: %w", err)
+	}
+	return at, nil
+}

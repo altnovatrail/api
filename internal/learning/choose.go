@@ -185,7 +185,7 @@ func (s *Service) engineInput(ctx context.Context, tx pgx.Tx, profileID string, 
 		}
 		in.Modules, narrowed = append(in.Modules, m), narrowed || left
 	}
-	if held, err = s.history(ctx, tx, profileID, category, ownKey, aiOpen, current, graphs, &in); err != nil {
+	if held, err = s.history(ctx, tx, profileID, category, ownKey, aiOpen, current, graphs, settled, &in); err != nil {
 		return engine.Input{}, false, false, err
 	}
 	return in, narrowed, held, nil
@@ -433,7 +433,8 @@ var runEndsOf = map[string]engine.RunEnd{
 // rubric closed "Done", its last closed attempt, and the summary of what was
 // handed out. Skills of a package before are named as the current versions name
 // them, and a run whose package left the image takes its lesson's skills from
-// the current version, which holds the lesson by its ID.
+// the current version, which holds the lesson by its ID. An attempt closed
+// whose evidence settled, a look, wrote nowhere has the evidence it folded.
 //
 // An open run whose next task segment this code does not begin now, for a
 // learner of category on the route of ownKey with the AI open or not (begins),
@@ -443,7 +444,7 @@ var runEndsOf = map[string]engine.RunEnd{
 // give is no such run: opened, it ends "unchecked". history says too whether a
 // run waits only for AI that is not admitted or closed, so that nothing to give
 // says why.
-func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, aiOpen bool, current map[string]*modulepackage.Package, graphs learnermodel.Graphs, in *engine.Input) (bool, error) {
+func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, aiOpen bool, current map[string]*modulepackage.Package, graphs learnermodel.Graphs, settled model.Settled, in *engine.Input) (bool, error) {
 	runs, err := store.ProfileRuns(ctx, tx, profileID)
 	if err != nil {
 		return false, err
@@ -486,7 +487,7 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 	}
 	last := map[string]engine.SkillIssue{}
 	firsts := firstTries{}
-	for i, a := range closed {
+	for i, a := range settled.Closed(closed) {
 		task := model.TaskID(formatv0.ModuleID(a.ModuleID), formatv0.TaskID(a.TaskID))
 		if a.CloseReason == closeDone {
 			in.RubricDone = append(in.RubricDone, engine.RubricDone{Task: task, At: a.ClosedAt.Unix()})

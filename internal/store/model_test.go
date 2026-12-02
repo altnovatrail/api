@@ -105,6 +105,12 @@ func TestTheModelsRowsAreWrittenAndRead(t *testing.T) {
 	if _, err := store.ProfileGrade(ctx, e.pool, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, store.ErrNoProfile) {
 		t.Errorf("ProfileGrade of none = %v, want ErrNoProfile", err)
 	}
+	if created, err := store.ProfileCreated(ctx, e.pool, e.profileID); err != nil || time.Since(created) > time.Hour || time.Since(created) < 0 {
+		t.Errorf("ProfileCreated = %v, %v; want a moment ago", created, err)
+	}
+	if _, err := store.ProfileCreated(ctx, e.pool, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, store.ErrNoProfile) {
+		t.Errorf("ProfileCreated of none = %v, want ErrNoProfile", err)
+	}
 	err = pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
 		_, err := store.HoldSkillState(ctx, tx, "00000000-0000-0000-0000-000000000000")
 		return err
@@ -199,6 +205,10 @@ func TestTheStatementsOfTheModelFail(t *testing.T) {
 		},
 		"SELECT grade": func(tx pgx.Tx) error {
 			_, err := store.ProfileGrade(ctx, tx, e.profileID)
+			return err
+		},
+		"SELECT created_at FROM profiles": func(tx pgx.Tx) error {
+			_, err := store.ProfileCreated(ctx, tx, e.profileID)
 			return err
 		},
 		"DISTINCT a.profile_id": func(tx pgx.Tx) error {

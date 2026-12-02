@@ -3,25 +3,22 @@ package learning
 import (
 	"context"
 
-	"connectrpc.com/connect/v2"
 	"github.com/altnovatrail/engine"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/altnovatrail/api/internal/authz"
-	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
 )
 
 // PreviewGoal gives the first skills toward the goal for the tutor — the
 // profile's, or the draft of the goal sheet the request names — as the
 // engine's rule of the goal takes them at the time of the request, each with
-// its module and the number of the goal's item it leads to. A learning action
-// holds can_learn, which the checks hold; an adult's holds can_view, which the
-// handler checks; either is refused for the consent and the age, as a learning
-// request is. A draft of a form SetGoal refuses is invalid_argument; an item of
-// it that leads to no skill gives none, as an item of a saved goal. No goal, or
-// a draft with no items, gives no skill and asks the engine nothing.
+// its module and the number of the goal's item it leads to. The checks take
+// the right by the action — the learner's can_learn, an adult's can_view —,
+// and either is refused for the consent and the age, as a learning request is.
+// A draft of a form SetGoal refuses is invalid_argument; an item of it that
+// leads to no skill gives none, as an item of a saved goal. No goal, or a draft
+// with no items, gives no skill and asks the engine nothing.
 //
 // The engine gets what a choice across the modules gives it, the count of the
 // choices aside, which it does not read: the modules of the engine, with their
@@ -35,20 +32,6 @@ import (
 func (l *LearningService) PreviewGoal(ctx context.Context, req *v1.PreviewGoalRequest) (*v1.PreviewGoalResponse, error) {
 	s := l.s
 	profileID := req.GetProfileId()
-	switch req.GetAction() {
-	case v1.Action_ACTION_LEARNING:
-	case v1.Action_ACTION_ADULT:
-		caller, _ := rpc.CallerFrom(ctx)
-		can, err := l.rights.Can(ctx, caller.AccountID, authz.CanView, profileID)
-		switch {
-		case err != nil:
-			return nil, rpc.Failed(ctx, err)
-		case !can:
-			return nil, connect.NewError(connect.CodePermissionDenied, "")
-		}
-	default:
-		return nil, rpc.Malformed("action")
-	}
 	drafted := req.GetDraft() != nil
 	draft, err := goalItems(req.GetDraft().GetItems())
 	if err != nil {

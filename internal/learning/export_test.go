@@ -182,3 +182,6 @@ type drawerFunc func(ctx context.Context, g tutor.GrownUpRequest) tutor.GrownUpA
 func (f drawerFunc) GrownUp(ctx context.Context, g tutor.GrownUpRequest, _ string) tutor.GrownUpAnswer {
 	return f(ctx, g)
 }
+
+// WindowStart is the start of the window of the indicators at now by zone.
+var WindowStart = windowStart

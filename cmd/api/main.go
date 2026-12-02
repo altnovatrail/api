@@ -19,6 +19,11 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	// The IANA time zone database in the binary: a request names the zone of its
+	// device, and the binary runs where the machine has no zone files too — a
+	// release's binary outside its image, a stand. Where the machine has them,
+	// the standard library reads them first.
+	_ "time/tzdata"
 )
 
 // The codes the process exits with.

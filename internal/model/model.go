@@ -94,6 +94,23 @@ type Settled struct {
 	LastSeq    int64
 	Written    int
 	newerCache bool
+	// owed is, of a look, the evidence each owed attempt would have once written,
+	// by the attempt's ID.
+	owed map[string][]byte
+}
+
+// Closed gives a copy of the closed attempts with the evidence a look folded
+// into the state and wrote nowhere, where the journal has none yet, so that
+// what reads their evidence reads what the settling would give; of a settling
+// they are as they are.
+func (s Settled) Closed(closed []store.ClosedAttempt) []store.ClosedAttempt {
+	out := slices.Clone(closed)
+	for i, a := range out {
+		if data, ok := s.owed[a.ID]; ok && a.Evidence == nil {
+			out[i].Evidence = data
+		}
+	}
+	return out
 }
 
 // Settle writes, in tx, the evidence the profile's closed attempts owe, and
@@ -138,10 +155,10 @@ func (m *Model) Settle(ctx context.Context, tx pgx.Tx, profileID string, at time
 // Look gives the profile's state as Settle would, read in tx and written
 // nowhere: the cache as it is, with no row made or held, the tail of the
 // journal, and the evidence each owed attempt would append, folded into the
-// state in memory alone. The owed attempts stay owed and the cache stays as it
-// was; LastSeq is the journal's last, and Written is none. A request that may
-// write nothing reads the model so, in a read-only snapshot, which neither
-// holds the cache's row nor waits for it.
+// state in memory alone and given to its attempt by Closed. The owed attempts
+// stay owed and the cache stays as it was; LastSeq is the journal's last, and
+// Written is none. A request that may write nothing reads the model so, in a
+// read-only snapshot, which neither holds the cache's row nor waits for it.
 func (m *Model) Look(ctx context.Context, tx pgx.Tx, profileID string) (Settled, error) {
 	cached, err := store.SkillStateOf(ctx, tx, profileID)
 	if err != nil {
@@ -184,10 +201,7 @@ func (m *Model) settle(ctx context.Context, tx pgx.Tx, profileID string, cached 
 	lastSeq := after
 	for _, entry := range journal {
 		lastSeq = entry.Seq
-		if entry.GoalSet || (entry.AttemptID != "" && m.wrongKey[entry.PackageDigest]) {
-			continue
-		}
-		if e, err := learnermodel.DecodeEvidence(entry.Evidence); err == nil {
+		if e, ok := m.folded(entry); ok {
 			out.State = fold(out.State, e, out.Graphs)
 		}
 	}
@@ -204,11 +218,15 @@ func (m *Model) settle(ctx context.Context, tx pgx.Tx, profileID string, cached 
 			}
 			out.State, e = next, taken
 		}
-		if appendEvidence == nil {
-			continue
-		}
 		data, err := learnermodel.EncodeEvidence(e)
 		if err != nil {
+			continue
+		}
+		if appendEvidence == nil {
+			if out.owed == nil {
+				out.owed = map[string][]byte{}
+			}
+			out.owed[o.ID] = data
 			continue
 		}
 		if lastSeq, err = appendEvidence(o, data); err != nil {

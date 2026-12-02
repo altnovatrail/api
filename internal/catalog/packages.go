@@ -36,13 +36,15 @@ func (s *PackageService) GetManifest(ctx context.Context, req *v1.GetManifestReq
 }
 
 // GetSkillGraph gives the open view of the package's skill graph, with the tier
-// of each skill: an answer without a view when the module has no graph.
+// and the area of each skill — its own area, or else the fallback area of the
+// module's subject, as the canonical view fills it in and the open view of the
+// graph does not: an answer without a view when the module has no graph.
 func (s *PackageService) GetSkillGraph(ctx context.Context, req *v1.GetSkillGraphRequest) (*v1.GetSkillGraphResponse, error) {
 	v, err := s.c.given(ctx, req.GetPackageDigest())
 	if err != nil {
 		return nil, err
 	}
-	return &v1.GetSkillGraphResponse{SkillGraph: v.skillGraph, SkillTiers: v.tiers}, nil
+	return &v1.GetSkillGraphResponse{SkillGraph: v.skillGraph, SkillTiers: v.tiers, SkillAreas: v.areas}, nil
 }
 
 // GetTechniques gives the open view of the package's technique catalog.
