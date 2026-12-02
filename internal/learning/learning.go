@@ -249,11 +249,15 @@ func New(set *packages.Set, gate *admission.Gate, opts ...Option) (*Service, err
 // attempt and the open attempt.
 type LearningService struct {
 	apiv1connect.UnimplementedLearningServiceHandler
-	s *Service
+	s      *Service
+	rights canner
 }
 
-// Learning is the LearningService of s, on db.
-func (s *Service) Learning(db rpc.DB) *LearningService { return &LearningService{s: s.on(db)} }
+// Learning is the LearningService of s, on db, which asks rights of an adult's
+// preview of the goal for the tutor.
+func (s *Service) Learning(db rpc.DB, rights canner) *LearningService {
+	return &LearningService{s: s.on(db), rights: rights}
+}
 
 // AttemptService is the requests on an attempt: the submission of the work,
 // "Done", the hint ladder and grown-up mode. BeginStep and ShowSolution, which

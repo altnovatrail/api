@@ -727,3 +727,106 @@ func TestAnItemWithNoVerdictKeepsItsReasons(t *testing.T) {
 		t.Errorf("the evidence = %+v", journal[id])
 	}
 }
+
+// look looks at the learner's state on m in a read-only snapshot, as a request
+// that writes nothing does: a write would fail it.
+func (l learner) look(t *testing.T, m *model.Model) model.Settled {
+	t.Helper()
+	var s model.Settled
+	if err := pgx.BeginTxFunc(t.Context(), l.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly},
+		func(tx pgx.Tx) error {
+			var err error
+			s, err = m.Look(t.Context(), tx, l.profile)
+			return err
+		}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A look gives the state the settling then gives, the evidence owed folded in,
+// and writes nothing: neither the evidence, nor the cache, nor its row when the
+// profile has none. On a cache under the image's mark it takes the tail; on a
+// cache of another mark it recomputes.
+func TestALookIsTheSettlingWrittenNowhere(t *testing.T) {
+	t.Parallel()
+
+	m := base(t)
+	pool := storetest.DB(t)
+	l := newLearner(t, pool, 1)
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	rows := func() (journal, cache int) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM evidence WHERE profile_id = $1),
+			(SELECT count(*) FROM skill_states WHERE profile_id = $1)`, l.profile).Scan(&journal, &cache); err != nil {
+			t.Fatal(err)
+		}
+		return journal, cache
+	}
+	encoded := func(s model.Settled) []byte {
+		t.Helper()
+		data, err := learnermodel.EncodeState(s.State)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+
+	l.attempt(t, closed{pkg: current, task: "pick", reason: "correct", at: at, answers: right("pick")})
+	looked := l.look(t, m)
+	if journal, cache := rows(); journal != 0 || cache != 0 || looked.Written != 0 || looked.LastSeq != 0 || len(looked.State.Modules) != 1 {
+		t.Errorf("the look wrote %d pieces of evidence and %d rows of the cache, or gave %+v", journal, cache, looked)
+	}
+	if settled := l.settle(t, m); !bytes.Equal(encoded(looked), encoded(settled)) {
+		t.Error("the look gives another state than the settling")
+	}
+
+	// On the cache: a tail of the journal it has not taken, and evidence owed.
+	cached := l.cache(t)
+	l.attempt(t, closed{pkg: current, task: "pairs", reason: "correct", wrong: 1, at: at.Add(time.Minute), answers: right("pairs")})
+	l.settle(t, m)
+	if _, err := pool.Exec(t.Context(), `UPDATE skill_states SET state = $2, last_seq = $3 WHERE profile_id = $1`,
+		l.profile, cached.State, cached.LastSeq); err != nil {
+		t.Fatal(err)
+	}
+	l.attempt(t, closed{pkg: current, task: "apples", reason: "left", wrong: 1, at: at.Add(2 * time.Minute)})
+	before := l.cache(t)
+	looked = l.look(t, m)
+	if after := l.cache(t); !bytes.Equal(after.State, before.State) || after.LastSeq != before.LastSeq {
+		t.Error("the look wrote the cache")
+	}
+	if journal, _ := rows(); journal != 2 || looked.LastSeq != 2 {
+		t.Errorf("the journal holds %d after the look, which read through %d; want 2", journal, looked.LastSeq)
+	}
+	if settled := l.settle(t, m); settled.Written != 1 || !bytes.Equal(encoded(looked), encoded(settled)) {
+		t.Errorf("the look gives another state than the settling that wrote %d", settled.Written)
+	}
+
+	// A cache of another mark is recomputed of the journal, as the settling does.
+	if _, err := pool.Exec(t.Context(), `UPDATE skill_states SET learner_model_version = 'v0.1.3' WHERE profile_id = $1`, l.profile); err != nil {
+		t.Fatal(err)
+	}
+	if recomputed := l.look(t, m); !bytes.Equal(encoded(recomputed), encoded(looked)) {
+		t.Error("the look of a cache of another mark gives another state")
+	}
+}
+
+// A statement of the look that fails is its failure, at each step.
+func TestALookFailsWithItsStatements(t *testing.T) {
+	t.Parallel()
+
+	m := base(t)
+	pool := storetest.DB(t)
+	l := newLearner(t, pool, nil)
+	l.attempt(t, closed{pkg: current, task: "pick", reason: "correct", at: time.Now().Add(-time.Hour), answers: right("pick")})
+	for _, failOn := range []string{"FROM skill_states WHERE", "SELECT grade", "FROM attempts a WHERE", "DISTINCT module_id", "FROM evidence e LEFT JOIN"} {
+		tx, err := pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Look(t.Context(), failingTx{Tx: tx, failOn: failOn}, l.profile); !errors.Is(err, errDown) {
+			t.Errorf("on %q: %v, want the failure", failOn, err)
+		}
+		_ = tx.Rollback(t.Context())
+	}
+}

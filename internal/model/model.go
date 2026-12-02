@@ -125,6 +125,35 @@ func (m *Model) Settle(ctx context.Context, tx pgx.Tx, profileID string, at time
 	if err != nil {
 		return Settled{}, err
 	}
+	out, err := m.settle(ctx, tx, profileID, held, func(o store.Owed, data []byte) (int64, error) {
+		return store.AppendEvidence(ctx, tx, profileID, o, data, at)
+	})
+	if err != nil {
+		return Settled{}, err
+	}
+	out.newerCache = newer(held.Mark, m.mark)
+	return out, m.writeCache(ctx, tx, profileID, out)
+}
+
+// Look gives the profile's state as Settle would, read in tx and written
+// nowhere: the cache as it is, with no row made or held, the tail of the
+// journal, and the evidence each owed attempt would append, folded into the
+// state in memory alone. The owed attempts stay owed and the cache stays as it
+// was; LastSeq is the journal's last, and Written is none. A request that may
+// write nothing reads the model so, in a read-only snapshot, which neither
+// holds the cache's row nor waits for it.
+func (m *Model) Look(ctx context.Context, tx pgx.Tx, profileID string) (Settled, error) {
+	cached, err := store.SkillStateOf(ctx, tx, profileID)
+	if err != nil {
+		return Settled{}, err
+	}
+	return m.settle(ctx, tx, profileID, cached, nil)
+}
+
+// settle is the fold Settle and Look share, from the cache cached:
+// appendEvidence, when given, writes the evidence of an owed attempt to the journal and gives its
+// number; with none, the evidence goes to the state alone.
+func (m *Model) settle(ctx context.Context, tx pgx.Tx, profileID string, cached store.SkillState, appendEvidence func(store.Owed, []byte) (int64, error)) (Settled, error) {
 	grade, err := gradeOf(ctx, tx, profileID)
 	if err != nil {
 		return Settled{}, err
@@ -143,9 +172,9 @@ func (m *Model) Settle(ctx context.Context, tx pgx.Tx, profileID string, at time
 	out := Settled{Graphs: m.Graphs(modules), Grade: grade, State: learnermodel.State{Kind: learnermodel.StateKind}}
 
 	after := int64(0)
-	if held.Mark == m.mark {
-		if cached, err := learnermodel.DecodeState(held.State); err == nil {
-			out.State, after = cached, held.LastSeq
+	if cached.Mark == m.mark {
+		if state, err := learnermodel.DecodeState(cached.State); err == nil {
+			out.State, after = state, cached.LastSeq
 		}
 	}
 	journal, err := store.Journal(ctx, tx, profileID, after)
@@ -175,18 +204,20 @@ func (m *Model) Settle(ctx context.Context, tx pgx.Tx, profileID string, at time
 			}
 			out.State, e = next, taken
 		}
+		if appendEvidence == nil {
+			continue
+		}
 		data, err := learnermodel.EncodeEvidence(e)
 		if err != nil {
 			continue
 		}
-		if lastSeq, err = store.AppendEvidence(ctx, tx, profileID, o, data, at); err != nil {
+		if lastSeq, err = appendEvidence(o, data); err != nil {
 			return Settled{}, err
 		}
 		out.Written++
 	}
 	out.LastSeq = lastSeq
-	out.newerCache = newer(held.Mark, m.mark)
-	return out, m.writeCache(ctx, tx, profileID, out)
+	return out, nil
 }
 
 // writeCache writes the cache of the profile of s, but for a cache of the image

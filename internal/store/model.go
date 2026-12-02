@@ -47,12 +47,34 @@ func HoldSkillState(ctx context.Context, tx pgx.Tx, profileID string) (SkillStat
 	if _, err := tx.Exec(ctx, `INSERT INTO skill_states (profile_id) VALUES ($1) ON CONFLICT DO NOTHING`, profileID); err != nil {
 		return SkillState{}, fmt.Errorf("store: start the skill state: %w", err)
 	}
+	s, err := scanSkillState(tx.QueryRow(ctx, `SELECT state, learner_model_version, modules_release, format_window, last_seq
+		FROM skill_states WHERE profile_id = $1 FOR UPDATE`, profileID))
+	if err != nil {
+		return SkillState{}, fmt.Errorf("store: hold the skill state: %w", err)
+	}
+	return s, nil
+}
+
+// SkillStateOf reads the profile's row of the cache as it is, with no lock and
+// no row made: a profile with none has the cache never written. A look that
+// writes nothing reads it so, in a snapshot.
+func SkillStateOf(ctx context.Context, db Querier, profileID string) (SkillState, error) {
+	s, err := scanSkillState(db.QueryRow(ctx, `SELECT state, learner_model_version, modules_release, format_window, last_seq
+		FROM skill_states WHERE profile_id = $1`, profileID))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return SkillState{}, nil
+	case err != nil:
+		return SkillState{}, fmt.Errorf("store: read the skill state: %w", err)
+	}
+	return s, nil
+}
+
+func scanSkillState(row pgx.Row) (SkillState, error) {
 	var s SkillState
 	var learnerModel, release, window *string
-	if err := tx.QueryRow(ctx, `SELECT state, learner_model_version, modules_release, format_window, last_seq
-		FROM skill_states WHERE profile_id = $1 FOR UPDATE`, profileID).
-		Scan(&s.State, &learnerModel, &release, &window, &s.LastSeq); err != nil {
-		return SkillState{}, fmt.Errorf("store: hold the skill state: %w", err)
+	if err := row.Scan(&s.State, &learnerModel, &release, &window, &s.LastSeq); err != nil {
+		return SkillState{}, err
 	}
 	s.Mark = Mark{LearnerModel: deref(learnerModel), Release: deref(release), Window: deref(window)}
 	return s, nil

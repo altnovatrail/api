@@ -102,8 +102,8 @@ type world struct {
 	// action of an adult; the checks before a handler still see the rights.
 	denyManage atomic.Bool
 	// denyView takes the right can_view away the same way, for the skill map
-	// an adult views.
-	denyView atomic.Bool
+	// an adult views; viewFails makes the asking of can_view fail.
+	denyView, viewFails atomic.Bool
 }
 
 // adultRights is the rights the action of an adult is asked of: the world's,
@@ -113,6 +113,9 @@ type adultRights struct{ w *world }
 func (r adultRights) Can(ctx context.Context, accountID string, right authz.Right, profileID string) (bool, error) {
 	if right == authz.CanManage && r.w.denyManage.Load() || right == authz.CanView && r.w.denyView.Load() {
 		return false, nil
+	}
+	if right == authz.CanView && r.w.viewFails.Load() {
+		return false, errDown
 	}
 	return r.w.rights.Can(ctx, accountID, right, profileID)
 }
@@ -216,7 +219,7 @@ func worldOn(t *testing.T, set *packages.Set, g *admission.Gate, opts []learning
 	w.service, w.set = s, set
 	log := logging.New(w.log, slog.LevelInfo)
 	srv := rpc.NewServer(rpc.Deps{Signin: w.signin, DB: w.pool, Rights: rights, Log: log, RequestTimeout: 10 * time.Second},
-		rpc.Handlers{Account: account.New(w.pool, rights, w.signin, account.WithGoals(s.Goals(db))), Module: cat.Modules(w.pool), Learning: s.Learning(db),
+		rpc.Handlers{Account: account.New(w.pool, rights, w.signin, account.WithGoals(s.Goals(db))), Module: cat.Modules(w.pool), Learning: s.Learning(db, adultRights{w}),
 			Attempt: s.Attempts(db), Progress: s.Progress(db, adultRights{w}), Work: s.Works(db, adultRights{w}),
 			Paper: s.Paper(db)})
 	httpServer := httptest.NewServer(server.Routes(log, "", func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
@@ -945,6 +948,14 @@ func (f *failing) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 
 func (f *failing) Begin(ctx context.Context) (pgx.Tx, error) {
 	tx, err := f.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &failingTx{Tx: tx, failOn: f.failOn}, nil
+}
+
+func (f *failing) BeginTx(ctx context.Context, options pgx.TxOptions) (pgx.Tx, error) {
+	tx, err := f.Pool.BeginTx(ctx, options)
 	if err != nil {
 		return nil, err
 	}

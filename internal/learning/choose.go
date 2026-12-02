@@ -106,42 +106,23 @@ func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, categ
 		}
 		settled = &fresh
 	}
-	ids := make([]string, len(pkgs))
-	current := map[string]*modulepackage.Package{}
-	for i, pkg := range pkgs {
-		ids[i] = string(pkg.View.Manifest.ID)
-		current[ids[i]] = pkg
-	}
-	read, err := s.model.Read(*settled, now, ids)
-	if err != nil {
-		return nil, &errNoChoice{err}
-	}
 	// The AI closed to a new task leaves the pool of the tasks a tap checks.
 	admitted, closed, err := s.aiClosed(ctx, tx, profileID, category, ownKey, now)
 	if err != nil {
 		return nil, err
 	}
 	limited := !admitted || closed != nil
-	in := engine.Input{Time: now.Unix(), Readout: read, MapSkill: sc.Skill}
-	graphs := s.model.Graphs(ids)
-	narrowed := false
-	for _, pkg := range pkgs {
-		m, left, err := s.candidates(pkg, graphs[string(pkg.View.Manifest.ID)].Graph, category, ownKey, closed == nil)
-		if err != nil {
-			return nil, &errNoChoice{err}
-		}
-		if sc.Module != "" {
-			m.Lessons = nil
-		}
-		in.Modules, narrowed = append(in.Modules, m), narrowed || left
-	}
-	held, err := s.history(ctx, tx, profileID, category, ownKey, closed == nil, current, graphs, &in)
+	in, narrowed, held, err := s.engineInput(ctx, tx, profileID, category, ownKey, closed == nil, pkgs, *settled, now)
 	if err != nil {
 		return nil, err
 	}
+	in.MapSkill = sc.Skill
 	if sc.Module != "" {
 		// The engine gives an open run's lesson whatever lessons it got; a run that
 		// waits keeps no task of the module back.
+		for i := range in.Modules {
+			in.Modules[i].Lessons = nil
+		}
 		in.Runs = slices.DeleteFunc(in.Runs, func(r engine.Run) bool { return r.End == engine.RunOpen })
 		held = false
 	}
@@ -177,6 +158,39 @@ func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, categ
 		GoalItem: row.GoalItem}, true), nil
 }
 
+// engineInput is what the engine reads of the profile at now, on the modules
+// of the engine pkgs, its state settled, by the route of ownKey with the AI
+// open or not: the readout, each module with its pool and its lessons
+// (candidates), and the profile's records (history). It says too whether a
+// task was left out of a pool, and whether a run waits, only for AI that is not
+// admitted or closed. The model refusing the state, or a task it cannot
+// describe, is errNoChoice.
+func (s *Service) engineInput(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, aiOpen bool, pkgs []*modulepackage.Package, settled model.Settled, now time.Time) (in engine.Input, narrowed, held bool, err error) {
+	ids := make([]string, len(pkgs))
+	current := map[string]*modulepackage.Package{}
+	for i, pkg := range pkgs {
+		ids[i] = string(pkg.View.Manifest.ID)
+		current[ids[i]] = pkg
+	}
+	read, err := s.model.Read(settled, now, ids)
+	if err != nil {
+		return engine.Input{}, false, false, &errNoChoice{err}
+	}
+	in = engine.Input{Time: now.Unix(), Readout: read}
+	graphs := s.model.Graphs(ids)
+	for _, pkg := range pkgs {
+		m, left, err := s.candidates(pkg, graphs[string(pkg.View.Manifest.ID)].Graph, category, ownKey, aiOpen)
+		if err != nil {
+			return engine.Input{}, false, false, &errNoChoice{err}
+		}
+		in.Modules, narrowed = append(in.Modules, m), narrowed || left
+	}
+	if held, err = s.history(ctx, tx, profileID, category, ownKey, aiOpen, current, graphs, &in); err != nil {
+		return engine.Input{}, false, false, err
+	}
+	return in, narrowed, held, nil
+}
+
 // towardGoal gives the engine what the rule of the goal for the tutor reads in a
 // choice across the modules, made at now on the modules of the engine pkgs: the
 // profile's goal, and, with one, the area of each skill of each module, from
@@ -193,6 +207,14 @@ func (s *Service) towardGoal(ctx context.Context, tx pgx.Tx, profileID string, p
 	if in.Summary.AcrossChoices, err = store.AcrossChoices(ctx, tx, profileID, now); err != nil {
 		return err
 	}
+	withGoal(in, goal, pkgs)
+	return nil
+}
+
+// withGoal gives the engine the goal for the tutor and the area of each skill
+// of each of the modules of the engine pkgs, from skill_areas of its package:
+// in.Modules holds pkgs, in their order.
+func withGoal(in *engine.Input, goal []store.GoalItem, pkgs []*modulepackage.Package) {
 	for _, item := range goal {
 		in.Goal = append(in.Goal, engine.GoalItem{Area: item.Area, Skill: item.Skill})
 	}
@@ -203,7 +225,6 @@ func (s *Service) towardGoal(ctx context.Context, tx pgx.Tx, profileID string, p
 				engine.SkillArea{Skill: model.SkillID(module, string(skill)), Area: string(pkg.View.SkillAreas[skill])})
 		}
 	}
-	return nil
 }
 
 // aiClosed says whether the AI that checks the tasks is admitted on the route

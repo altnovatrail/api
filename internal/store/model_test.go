@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -33,6 +34,14 @@ func TestTheModelsRowsAreWrittenAndRead(t *testing.T) {
 		if _, err := e.attempt(t, "choice_id, close_reason, closed_at, wrong_answers", append([]any{e.choice(t, "task")}, args...)...); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Read as it is, a profile with no row has the cache never written, and no row is made.
+	if read, err := store.SkillStateOf(ctx, e.pool, e.profileID); err != nil || read.State != nil || read.Mark != (store.Mark{}) || read.LastSeq != 0 {
+		t.Errorf("SkillStateOf of a profile with no row = %+v, %v", read, err)
+	}
+	var rows int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM skill_states WHERE profile_id = $1`, e.profileID).Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("SkillStateOf made %d rows, %v", rows, err)
 	}
 	err = pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
 		held, err := store.HoldSkillState(ctx, tx, e.profileID)
@@ -78,6 +87,9 @@ func TestTheModelsRowsAreWrittenAndRead(t *testing.T) {
 		if err != nil || held.LastSeq != 1 || held.Mark != mark || len(held.State) != 1 {
 			t.Errorf("the cache written = %+v, %v", held, err)
 		}
+		if read, err := store.SkillStateOf(ctx, tx, e.profileID); err != nil || read.LastSeq != 1 || read.Mark != mark || len(read.State) != 1 {
+			t.Errorf("SkillStateOf of the cache written = %+v, %v", read, err)
+		}
 		return nil
 	})
 	if err != nil {
@@ -99,6 +111,11 @@ func TestTheModelsRowsAreWrittenAndRead(t *testing.T) {
 	})
 	if !errors.Is(err, store.ErrNoProfile) {
 		t.Errorf("HoldSkillState of no profile = %v, want ErrNoProfile", err)
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := store.SkillStateOf(gone, e.pool, e.profileID); !errors.Is(err, context.Canceled) {
+		t.Errorf("SkillStateOf on a request gone = %v, want its failure", err)
 	}
 
 	page, err := store.ProgressPage(ctx, e.pool, e.profileID, nil, 2)
