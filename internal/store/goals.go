@@ -43,3 +43,27 @@ func WriteGoal(ctx context.Context, tx pgx.Tx, profileID string, goal []GoalItem
 	}
 	return nil
 }
+
+// area is the item's area, empty for no item or an item of a skill.
+func (g *GoalItem) area() string {
+	if g == nil {
+		return ""
+	}
+	return g.Area
+}
+
+// skill is the item's skill, empty for no item or an item of an area.
+func (g *GoalItem) skill() string {
+	if g == nil {
+		return ""
+	}
+	return g.Skill
+}
+
+// goalItemOf is the item of a choice's columns of it, none when both are NULL.
+func goalItemOf(area, skill *string) *GoalItem {
+	if area == nil && skill == nil {
+		return nil
+	}
+	return &GoalItem{Area: deref(area), Skill: deref(skill)}
+}

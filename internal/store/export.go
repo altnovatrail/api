@@ -300,7 +300,7 @@ var reasonCodes = map[int16]exportv8.ChoiceReasonCode{
 	1: exportv8.ChoiceReasonCodeConsolidation, 2: exportv8.ChoiceReasonCodeNewSkill, 3: exportv8.ChoiceReasonCodeQueue,
 	4: exportv8.ChoiceReasonCodeRepetition, 5: exportv8.ChoiceReasonCodeProbe, 6: exportv8.ChoiceReasonCodeSkillChosen,
 	7: exportv8.ChoiceReasonCodeAuthorOrder, 8: exportv8.ChoiceReasonCodeOpenRun, 9: exportv8.ChoiceReasonCodeRotation,
-	10: exportv8.ChoiceReasonCodeLessonChosen,
+	10: exportv8.ChoiceReasonCodeLessonChosen, 11: exportv8.ChoiceReasonCodeToGoal,
 }
 
 // exportChoices is the engine's choices of the profile that gave a task or a
@@ -309,7 +309,7 @@ var reasonCodes = map[int16]exportv8.ChoiceReasonCode{
 func exportChoices(ctx context.Context, tx pgx.Tx, profileID string, out *exportv8.Profile) error {
 	rows, err := tx.Query(ctx, `SELECT id, kind, chosen_at, module_id, task_id, lesson_id, reason_code, engine_version,
 			learner_model_version, coalesce(digests, '{}'), coalesce(engine_digests, '{}'), modules_release, last_seq,
-			grade, coalesce(pool_limited, false), map_skill, age_category, scope_module
+			grade, coalesce(pool_limited, false), map_skill, age_category, scope_module, goal_area, goal_skill
 		FROM engine_choices WHERE profile_id = $1 AND kind IN ('task', 'lesson') AND reason_code IS NOT NULL
 		ORDER BY chosen_at, id`, profileID)
 	if err != nil {
@@ -324,9 +324,12 @@ func exportChoices(ctx context.Context, tx pgx.Tx, profileID string, out *export
 		var release *string
 		var lastSeq *int64
 		var grade *int16
-		var category *string
+		var category, area, skill *string
 		err := r.Scan(&c.ChoiceID, &c.Kind, &at, &module, &task, &lesson, &code, &c.EngineVersion, &c.LearnerModelVersion,
-			&digests, &engineDigests, &release, &lastSeq, &grade, &c.PoolWithoutAi, &c.Skill, &category, &c.ModuleID)
+			&digests, &engineDigests, &release, &lastSeq, &grade, &c.PoolWithoutAi, &c.Skill, &category, &c.ModuleID, &area, &skill)
+		if area != nil || skill != nil {
+			c.GoalItem = &exportv8.GoalItem{Area: area, Skill: skill}
+		}
 		c.ChosenAt, c.ReasonCode = timeOf(at), reasonCodes[code]
 		if module != nil && task != nil {
 			full := *module + "/task/" + *task

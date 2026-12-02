@@ -47,6 +47,13 @@ type NewChoice struct {
 	// of a run that gave the choice as what comes next.
 	AfterAttemptID   *string
 	AfterLessonRunID *string
+	// GoalItem is the item of the goal a choice toward the goal leads to, as the
+	// goal held it: beside the reason code 11 alone.
+	GoalItem *GoalItem
+	// AcrossChoices is the count of the choices across the modules the engine
+	// got with a goal, AcrossChoices of the profile at the choice; none with no
+	// goal, which reads no count.
+	AcrossChoices *int64
 }
 
 // WriteChoice writes the profile's choice c, made at at, and gives its ID.
@@ -55,13 +62,15 @@ func WriteChoice(ctx context.Context, tx pgx.Tx, profileID string, c NewChoice, 
 	err := tx.QueryRow(ctx, `INSERT INTO engine_choices (profile_id, kind, chosen_at, module_id, task_id, lesson_id,
 			reason_code, issued_skills, package_digest, map_skill, age_category, grade, pool_limited, engine_version,
 			learner_model_version, modules_release, format_window, last_seq, digests, engine_digests,
-			after_attempt_id, after_lesson_run_id, not_admitted, nothing_cause, next_family_day, scope_module)
+			after_attempt_id, after_lesson_run_id, not_admitted, nothing_cause, next_family_day, scope_module,
+			goal_area, goal_skill, across_choices)
 		VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), nullif($6, ''), $7, $8, nullif($9, ''), nullif($10, ''), $11, $12,
-			$13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, nullif($24, ''), $25, nullif($26, '')) RETURNING id`,
+			$13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, nullif($24, ''), $25, nullif($26, ''),
+			nullif($27, ''), nullif($28, ''), $29) RETURNING id`,
 		profileID, c.Kind, at, c.ModuleID, c.TaskID, c.LessonID, c.ReasonCode, c.IssuedSkills, c.PackageDigest,
 		c.MapSkill, c.AgeCategory, c.Grade, c.PoolLimited, c.EngineVersion, c.Mark.LearnerModel, c.Mark.Release,
 		c.Mark.Window, c.LastSeq, c.Digests, c.EngineDigests, c.AfterAttemptID, c.AfterLessonRunID, c.NotAdmitted, c.Closed, c.NextDay,
-		c.ScopeModule).Scan(&id)
+		c.ScopeModule, c.GoalItem.area(), c.GoalItem.skill(), c.AcrossChoices).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("store: write the choice: %w", err)
 	}
@@ -70,13 +79,15 @@ func WriteChoice(ctx context.Context, tx pgx.Tx, profileID string, c NewChoice, 
 
 // MadeChoice is a choice written: its ID and kind, and, beside nothing to give,
 // whether its answer said the AI was closed — and why, by a word of
-// NothingCauses, with when the next family day begins beside the quota.
+// NothingCauses, with when the next family day begins beside the quota; beside
+// a choice toward the goal, the item of the goal it leads to.
 type MadeChoice struct {
 	ID          string
 	Kind        string
 	NotAdmitted bool
 	Closed      string
 	NextDay     *time.Time
+	GoalItem    *GoalItem
 }
 
 // The causes of a choice of nothing to give whose pool the closed AI narrowed.
@@ -101,10 +112,11 @@ func ChoiceAfterRun(ctx context.Context, db Querier, profileID, runID string) (M
 
 func madeChoice(ctx context.Context, db Querier, column, profileID, id string) (MadeChoice, bool, error) {
 	var c MadeChoice
-	var closed *string
-	err := db.QueryRow(ctx, `SELECT id, kind, coalesce(not_admitted, false), nothing_cause, next_family_day FROM engine_choices
-		WHERE profile_id = $1 AND `+column+` = $2`, profileID, id).Scan(&c.ID, &c.Kind, &c.NotAdmitted, &closed, &c.NextDay)
-	c.Closed = deref(closed)
+	var closed, area, skill *string
+	err := db.QueryRow(ctx, `SELECT id, kind, coalesce(not_admitted, false), nothing_cause, next_family_day, goal_area, goal_skill
+		FROM engine_choices WHERE profile_id = $1 AND `+column+` = $2`, profileID, id).Scan(&c.ID, &c.Kind, &c.NotAdmitted, &closed,
+		&c.NextDay, &area, &skill)
+	c.Closed, c.GoalItem = deref(closed), goalItemOf(area, skill)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return MadeChoice{}, false, nil
@@ -177,6 +189,29 @@ func ChoicesByModule(ctx context.Context, db Lister, profileID string) ([]Module
 		return nil, fmt.Errorf("store: read the choices of the modules: %w", err)
 	}
 	return counts, nil
+}
+
+// AcrossChoices is how many of the profile's choices across the modules made
+// before the moment before gave a lesson or a task, a lesson once: the choices
+// with a reason code that name neither a module nor a skill, of a task or a
+// lesson. A lesson is counted once a run: a choice of it and the choices that
+// gave the lesson of its open run again, the reason code 8, are one, though the
+// run began by a lesson the learner chose; a choice of a lesson no run began by
+// is one of its own. A choice with no reason code keeps no scope either, and is
+// none of them.
+func AcrossChoices(ctx context.Context, db Querier, profileID string, before time.Time) (int64, error) {
+	var n int64
+	if err := db.QueryRow(ctx, `SELECT count(DISTINCT coalesce(r.id, c.id)) FROM engine_choices c
+		LEFT JOIN LATERAL (SELECT r.id FROM lesson_runs r
+			WHERE c.kind = 'lesson' AND r.profile_id = c.profile_id AND (r.choice_id = c.id OR c.reason_code = 8
+				AND r.lesson_id = c.module_id || '/lesson/' || c.lesson_id AND r.started_at <= c.chosen_at
+				AND (r.ended_at IS NULL OR r.ended_at > c.chosen_at))
+			ORDER BY r.choice_id = c.id DESC, r.started_at DESC LIMIT 1) r ON true
+		WHERE c.profile_id = $1 AND c.chosen_at < $2 AND c.kind IN ('task', 'lesson') AND c.map_skill IS NULL
+			AND c.scope_module IS NULL AND c.reason_code IS NOT NULL`, profileID, before).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: count the choices across the modules: %w", err)
+	}
+	return n, nil
 }
 
 // Solution is when the solution of a task of a module last went to the

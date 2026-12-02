@@ -135,6 +135,11 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		profile, string(choices.View.Manifest.ID), string(choices.Digest)).Scan(&choice); err != nil {
 		t.Fatal(err)
 	}
+	// A choice toward the goal, among all the modules, with the item it led to.
+	exec(`INSERT INTO engine_choices (profile_id, kind, module_id, task_id, reason_code, engine_version, learner_model_version,
+			modules_release, format_window, last_seq, digests, engine_digests, age_category, pool_limited, goal_skill)
+		VALUES ($1, 'task', $2, 'pick', 11, 'v0.1.24', 'v0.1.23', 'v0.1.0', '0.6', 0, ARRAY[$3], ARRAY[$3], 'adult', false,
+			$2 || '/skill/adding')`, profile, string(choices.View.Manifest.ID), string(choices.Digest))
 	if err := pool.QueryRow(ctx, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version, module_format_version,
 			module_kit_version, task_id, seed, choice_id, wrong_answers, step_techniques_at, requested_techniques_at, leading_question_at)
 		VALUES ($1, $2, $3, $4, '0.4', 'v0.3.0', 'pick', 7, $5, 1, now(), now(), now()) RETURNING id`,
@@ -348,6 +353,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	}
 	text := string(files["profiles/"+profile+".json"])
 	for _, has := range []string{`"traps":["` + string(choices.View.Manifest.ID) + `/trap/`, `"reason_code":"new_skill"`,
+		`"reason_code":"to_goal","goal_item":{"skill":"` + string(choices.View.Manifest.ID) + `/skill/adding"}`,
 		`"task_skill":"` + string(choices.View.Manifest.ID) + `/skill/comparing"`,
 		`"problem_reports":[{`, `"storage_consents":[{`, `"evidence":[{`, `"tapped_choices":[{`, `"leading_question_on_request":true`,
 		`"works":[{"attempt_id":"` + gone + `","kind":"handwriting","stored_at":"`, `"size_bytes":50},{"attempt_id":"` + attempt + `"`,
