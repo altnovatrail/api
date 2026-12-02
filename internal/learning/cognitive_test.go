@@ -39,6 +39,8 @@ func TestTheCognitiveMapIsTheSkillMapOfEveryModule(t *testing.T) {
 
 	w := newWorld(t)
 	l := w.learner(t)
+	// One moment for both maps: the retention is read at the request.
+	w.clock.set(time.Now())
 	w.compare(t, l, l.child)
 	got, err := w.cognitiveMap(l, l.child, v1.Action_ACTION_LEARNING, "Europe/Berlin")
 	if err != nil {

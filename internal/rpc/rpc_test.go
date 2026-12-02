@@ -438,8 +438,8 @@ func TestTheFreshSignInIsCheckedLast(t *testing.T) {
 	}
 }
 
-// An open view goes with no token; a method with no handler answers
-// unimplemented, once its checks let it through.
+// An open view goes with no token; a method whose service the server was built
+// without answers unimplemented, once its checks let it through.
 func TestOpenViewsNeedNoTokenAndTheRestIsUnimplemented(t *testing.T) {
 	w := newWorld(t, time.Second)
 	p := w.person(t, "uid-reader")
@@ -450,11 +450,12 @@ func TestOpenViewsNeedNoTokenAndTheRestIsUnimplemented(t *testing.T) {
 	refusedAs(t, err, connect.CodeUnauthenticated, v1.Cause_CAUSE_UNSPECIFIED)
 	_, err = w.client.ExportAccount(as(t, p.token), &v1.ExportAccountRequest{})
 	refusedAs(t, err, connect.CodeUnimplemented, v1.Cause_CAUSE_UNSPECIFIED)
-	// A method with a rule and no handler: its right is checked first.
+	// A method with a rule on a server with no handler of its service — this one
+	// has the account's alone —: its right is checked first.
 	progress := apiv1connect.NewProgressServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, w.url)))
-	_, err = progress.GetIndicators(as(t, p.token), &v1.GetIndicatorsRequest{ProfileId: "00000000-0000-4000-8000-000000000000"})
+	_, err = progress.GetSkillMap(as(t, p.token), &v1.GetSkillMapRequest{ProfileId: "00000000-0000-4000-8000-000000000000"})
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
-	_, err = progress.GetIndicators(as(t, p.token), &v1.GetIndicatorsRequest{ProfileId: p.profileID})
+	_, err = progress.GetSkillMap(as(t, p.token), &v1.GetSkillMapRequest{ProfileId: p.profileID})
 	refusedAs(t, err, connect.CodeUnimplemented, v1.Cause_CAUSE_UNSPECIFIED)
 }
 

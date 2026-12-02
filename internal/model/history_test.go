@@ -353,3 +353,69 @@ func TestAHistoryFailsWithItsStatements(t *testing.T) {
 	}
 	try("the log after the look", func(tx pgx.Tx) pgx.Tx { return secondTx{Tx: tx, failOn: "FROM evidence e LEFT JOIN", seen: new(int)} }, history)
 }
+
+// The states at the moments asked for beside the weeks are replayed from the
+// log as Before replays it, the weeks coming from the cache all the same, and
+// are never kept: with weeks from the cache nothing is to keep, and with no
+// week neither.
+func TestTheMomentsBesideTheWeeksAreReplayedAndNotKept(t *testing.T) {
+	t.Parallel()
+
+	m := base(t)
+	pool := storetest.DB(t)
+	l := newLearner(t, pool, 1)
+	at := time.Now().UTC().Truncate(time.Second).Add(-72 * time.Hour)
+	l.attempt(t, closed{pkg: current, task: "pick", reason: "correct", at: at, answers: right("pick")})
+	l.attempt(t, closed{pkg: current, task: "pairs", reason: "correct", at: at.Add(24 * time.Hour), answers: right("pairs")})
+	l.settle(t, m)
+	ends := []time.Time{at.Add(time.Hour), at.Add(48 * time.Hour)}
+	moment := at.Add(30 * time.Hour)
+	l.keep(t, m, l.history(t, m, ends))
+	cached := l.cachedHistory(t)
+
+	history := func(ends []time.Time) model.History {
+		var out model.History
+		if err := pgx.BeginTxFunc(t.Context(), l.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly},
+			func(tx pgx.Tx) error {
+				var err error
+				out, err = m.History(t.Context(), tx, l.profile, ends, moment)
+				return err
+			}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	replayed, err := m.Before(l.logOf(t, m), moment, []string{"example/choices"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range [][]time.Time{ends, nil} {
+		h := history(e)
+		if len(h.At) != 1 || len(h.Weeks) != len(e) || h.Keeps() {
+			t.Fatalf("by the ends %v: %d moments and %d weeks, kept %v; want one, the ends' and none kept", e, len(h.At), len(h.Weeks), h.Keeps())
+		}
+		read, err := m.Read(h.At[0], moment, []string{"example/choices"})
+		if err != nil || !reflect.DeepEqual(read.Modules, replayed.Modules) {
+			t.Errorf("by the ends %v the moment = %+v, %v; want the replay %+v", e, read.Modules, err, replayed.Modules)
+		}
+		if got := weekCounts(t, m, h, e); len(e) > 0 && !reflect.DeepEqual(got, []map[string]int{
+			{"example/choices/skill/adding": 1}, {"example/choices/skill/adding": 1, "example/choices/skill/comparing": 1}}) {
+			t.Errorf("the weeks from the cache = %v", got)
+		}
+	}
+	if again := l.cachedHistory(t); !reflect.DeepEqual(again, cached) {
+		t.Errorf("the cache changed: %+v, was %+v", again, cached)
+	}
+
+	// New evidence: the weeks are replayed with the moment, and kept without it.
+	l.attempt(t, closed{pkg: current, task: "apples", reason: "correct", at: at.Add(50 * time.Hour), answers: right("apples")})
+	l.settle(t, m)
+	h := history(ends)
+	if !h.Keeps() || len(h.At) != 1 || len(h.Weeks) != 2 {
+		t.Errorf("after new evidence: %d moments and %d weeks, kept %v; want one, two and to keep", len(h.At), len(h.Weeks), h.Keeps())
+	}
+	l.keep(t, m, h)
+	if kept := l.cachedHistory(t); len(kept.States) != 2 || kept.LastSeq != 3 {
+		t.Errorf("the cache after new evidence = %+v, want the two weeks through the third evidence", kept)
+	}
+}

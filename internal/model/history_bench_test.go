@@ -17,7 +17,8 @@ import (
 // BenchmarkTheHistory is the history of a large synthetic journal: 10,000
 // pieces of evidence of three modules over twelve weeks, eleven of them past —
 // replayed every week from the journal, cold, and from the cache of the
-// history. Run it by: go test -run '^$' -bench TheHistory -benchmem ./internal/model
+// history, alone and with the start of the window of the indicators replayed
+// beside it. Run it by: go test -run '^$' -bench TheHistory -benchmem ./internal/model
 func BenchmarkTheHistory(b *testing.B) {
 	built(b)
 	// Two more modules: the module choices under IDs of the same length, so
@@ -73,12 +74,12 @@ func BenchmarkTheHistory(b *testing.B) {
 		ends = append(ends, now.AddDate(0, 0, -7*week))
 	}
 
-	history := func(at []time.Time) model.History {
+	history := func(at []time.Time, moments ...time.Time) model.History {
 		var h model.History
 		if err := pgx.BeginTxFunc(b.Context(), pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly},
 			func(tx pgx.Tx) error {
 				var err error
-				h, err = m.History(b.Context(), tx, l.profile, at)
+				h, err = m.History(b.Context(), tx, l.profile, at, moments...)
 				return err
 			}); err != nil {
 			b.Fatal(err)
@@ -118,6 +119,16 @@ func BenchmarkTheHistory(b *testing.B) {
 		for b.Loop() {
 			if h := history(ends); h.Keeps() {
 				b.Fatal("the cached history replayed")
+			}
+		}
+	})
+	// The indicators: the weeks from the cache, and the start of their window
+	// replayed from the log read whole.
+	windowStart := now.AddDate(0, 0, -27)
+	b.Run("cached with the window", func(b *testing.B) {
+		for b.Loop() {
+			if h := history(ends, windowStart); h.Keeps() || len(h.At) != 1 {
+				b.Fatal("the cached history replayed, or not the window")
 			}
 		}
 	})

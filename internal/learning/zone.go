@@ -66,3 +66,30 @@ func weekBegins(now time.Time, zone *time.Location, created time.Time) []time.Ti
 	}
 	return out
 }
+
+// window is the window of the indicators at a request: from start, midnight
+// of its first day, to end, midnight after the day of the request, by the
+// calendar of the zone; its days, fewer than 28 while the profile is younger,
+// from the day it was created on; and, once the profile is older — created
+// before start —, the 28 days before it, from previous to start.
+type window struct {
+	start, end, previous time.Time
+	days                 int
+	older                bool
+}
+
+// windowOf is the window of the indicators at now by zone, of a profile
+// created at created. Its days are counted by the calendar, so that a change
+// of the clocks in it moves no day.
+func windowOf(now time.Time, zone *time.Location, created time.Time) window {
+	year, month, day := now.In(zone).Date()
+	w := window{start: windowStart(now, zone), end: time.Date(year, month, day+1, 0, 0, 0, 0, zone),
+		previous: time.Date(year, month, day-(2*windowDays-1), 0, 0, 0, 0, zone), days: windowDays}
+	w.older = created.Before(w.start)
+	if !w.older {
+		y, m, d := created.In(zone).Date()
+		since := time.Date(year, month, day, 0, 0, 0, 0, time.UTC).Sub(time.Date(y, m, d, 0, 0, 0, 0, time.UTC))
+		w.days = max(int(since/(24*time.Hour))+1, 1)
+	}
+	return w
+}

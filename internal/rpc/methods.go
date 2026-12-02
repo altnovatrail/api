@@ -45,19 +45,19 @@ var (
 // method the server registers and this table lacks is served by no one: the
 // checks answer it unimplemented, before anything is read, as they do the
 // methods of noLongerHeld; a test holds the table to the server's methods. A
-// method with a rule whose handler api has not yet answers unimplemented once
-// its checks let it through, by the handler of the contract's code it embeds.
+// method with a rule on a server built without its service's handler, as a
+// test builds one, answers unimplemented once its checks let it through.
 //
 // Eleven methods take one of two rights, by who asks: the export of a profile,
 // the storage of works and the listing, reading and erasing of a stored work
 // are the learner's can_learn or the adult's can_manage, and the skill map, the
 // cognitive map, its history, the indicators, the preview of the goal and the
 // share of the quota the learner's can_learn or the adult's can_view. The
-// cognitive map, its history and the preview of the goal are asActed: the
-// checks take the right by the action the request names, so a viewer who holds
-// can_view alone gets through. For the others the table checks can_learn, which the owner
-// holds in the first slice with every other right, and the handler the right
-// its request names.
+// cognitive map, its history, the indicators and the preview of the goal are
+// asActed: the checks take the right by the action the request names, so a
+// viewer who holds can_view alone gets through. For the others the table checks
+// can_learn, which the owner holds in the first slice with every other right,
+// and the handler the right its request names.
 var methods = map[string]rule{
 	apiv1connect.AccountServiceGetAccountProcedure:          ofAccount,
 	apiv1connect.AccountServiceCreateAccountProcedure:       makeAnew,
@@ -127,7 +127,7 @@ var methods = map[string]rule{
 	apiv1connect.ProgressServiceSetModuleLevelProcedure:  toManage,
 	apiv1connect.ProgressServiceGetCognitiveMapProcedure: asActed,
 	apiv1connect.ProgressServiceGetMapHistoryProcedure:   asActed,
-	apiv1connect.ProgressServiceGetIndicatorsProcedure:   toLearn,
+	apiv1connect.ProgressServiceGetIndicatorsProcedure:   asActed,
 
 	apiv1connect.LegalServiceGetLegalTextsProcedure: openView,
 

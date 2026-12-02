@@ -5,7 +5,9 @@ import (
 	"time"
 
 	learnermodel "github.com/altnovatrail/learner-model"
+	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
+	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -46,11 +48,6 @@ func (p *ProgressService) GetMapHistory(ctx context.Context, req *v1.GetMapHisto
 	var history model.History
 	err = pgx.BeginTxFunc(ctx, s.db, snapshot, func(tx pgx.Tx) error {
 		now := s.clock()
-		connected, err := store.ConnectedModules(ctx, tx, profileID)
-		if err != nil {
-			return err
-		}
-		pkgs, ids := s.mapModules(connected, category)
 		created, err := store.ProfileCreated(ctx, tx, profileID)
 		if err != nil {
 			return err
@@ -63,32 +60,29 @@ func (p *ProgressService) GetMapHistory(ctx context.Context, req *v1.GetMapHisto
 			answer.GoalItems = append(answer.GoalItems, &v1.GoalItemSince{Item: goalItemProto(g.Item),
 				SetAt: timestamppb.New(time.Unix(g.SetAt, 0))})
 		}
-		begins := weekBegins(now, zone, created)
-		for _, begin := range begins {
+		weeks, err := s.weeksOf(ctx, tx, profileID, category, now, zone, created)
+		if err != nil {
+			return err
+		}
+		history = weeks.history
+		for _, begin := range weeks.begins {
 			answer.Weeks = append(answer.Weeks, &v1.HistoryWeek{BeginsAt: timestamppb.New(begin)})
 		}
-		if len(pkgs) == 0 {
+		if len(weeks.pkgs) == 0 {
 			return nil
-		}
-		if history, err = s.model.History(ctx, tx, profileID, begins[1:]); err != nil {
-			return err
 		}
 		closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
 		if err != nil {
 			return err
 		}
 		closed = history.Now.Closed(closed)
-		graphs := s.model.Graphs(ids)
+		graphs := s.model.Graphs(weeks.ids)
 		for i, week := range answer.Weeks {
-			state, at, attempts := history.Now, now, closed
+			attempts := closed
 			if i < len(history.Weeks) {
-				state, at, attempts = history.Weeks[i], begins[i+1], closedBefore(closed, begins[i+1])
+				attempts = closedBefore(closed, weeks.begins[i+1])
 			}
-			read, err := s.model.Read(state, at, ids)
-			if err != nil {
-				return err
-			}
-			week.Modules = moduleSkills(pkgs, read, s.tasksPassed(pkgs, category, firstTriesOf(attempts, graphs)))
+			week.Modules = moduleSkills(weeks.pkgs, weeks.reads[i], s.tasksPassed(weeks.pkgs, category, firstTriesOf(attempts, graphs)))
 		}
 		return nil
 	})
@@ -103,6 +97,53 @@ func (p *ProgressService) GetMapHistory(ctx context.Context, req *v1.GetMapHisto
 		}
 	}
 	return answer, nil
+}
+
+// mapWeeks is the cognitive map week by week, as the history and the
+// indicators read it: the modules of the map with their IDs, the moments the
+// weeks begin at, the learner model of the history, and the map of each week
+// read at its end — midnight on the Monday after it, and of the current week
+// now —, none with no module of the map.
+type mapWeeks struct {
+	pkgs    []*modulepackage.Package
+	ids     []string
+	begins  []time.Time
+	history model.History
+	reads   []learnermodel.Readout
+}
+
+// weeksOf reads, in tx, the cognitive map of the profile, created at created,
+// for a learner of category, week by week at now by zone: each past week the
+// learner model replayed up to its end, read at that moment through the
+// modules' current versions with the learner's grade now, and the current
+// week the map now; and the state at each moment of at, replayed and never
+// kept. With no module of the map it reads no learner model.
+func (s *Service) weeksOf(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, now time.Time,
+	zone *time.Location, created time.Time, at ...time.Time) (mapWeeks, error) {
+	connected, err := store.ConnectedModules(ctx, tx, profileID)
+	if err != nil {
+		return mapWeeks{}, err
+	}
+	out := mapWeeks{begins: weekBegins(now, zone, created)}
+	out.pkgs, out.ids = s.mapModules(connected, category)
+	if len(out.pkgs) == 0 {
+		return out, nil
+	}
+	if out.history, err = s.model.History(ctx, tx, profileID, out.begins[1:], at...); err != nil {
+		return mapWeeks{}, err
+	}
+	for i := range out.begins {
+		state, end := out.history.Now, now
+		if i < len(out.history.Weeks) {
+			state, end = out.history.Weeks[i], out.begins[i+1]
+		}
+		read, err := s.model.Read(state, end, out.ids)
+		if err != nil {
+			return mapWeeks{}, err
+		}
+		out.reads = append(out.reads, read)
+	}
+	return out, nil
 }
 
 // closedBefore is, of the closed attempts, the last closed first, those closed

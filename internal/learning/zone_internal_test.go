@@ -97,3 +97,39 @@ func FuzzTimeZone(f *testing.F) {
 		windowStart(time.Unix(1_800_000_000, 0), zone)
 	})
 }
+
+// The window of the indicators is 28 days, and the 28 before it, by the
+// calendar of the zone, a change of the clocks moving no midnight; a profile
+// created inside it has the days from the one it was created on, by the zone,
+// and none before.
+func TestTheWindowOfTheIndicatorsIsDaysOfTheZone(t *testing.T) {
+	t.Parallel()
+
+	berlin, tokyo := location(t, "Europe/Berlin"), location(t, "Asia/Tokyo")
+	now := time.Date(2026, 4, 10, 12, 0, 0, 0, berlin)
+	old := windowOf(now, berlin, now.AddDate(0, 0, -100))
+	if !old.older || old.days != 28 || !old.start.Equal(time.Date(2026, 3, 14, 0, 0, 0, 0, berlin)) ||
+		!old.end.Equal(time.Date(2026, 4, 11, 0, 0, 0, 0, berlin)) || !old.previous.Equal(time.Date(2026, 2, 14, 0, 0, 0, 0, berlin)) {
+		t.Errorf("the window of an old profile = %+v", old)
+	}
+	for _, c := range []struct {
+		created time.Time
+		zone    *time.Location
+		days    int
+		older   bool
+	}{
+		{time.Date(2026, 3, 14, 0, 0, 0, 0, berlin), berlin, 28, false},
+		{time.Date(2026, 3, 13, 23, 59, 0, 0, berlin), berlin, 28, true},
+		{time.Date(2026, 4, 10, 0, 0, 0, 0, berlin), berlin, 1, false},
+		{time.Date(2026, 4, 9, 23, 59, 0, 0, berlin), berlin, 2, false},
+		// 23:59 in Berlin on the 9th is the 10th in Tokyo, as the request is.
+		{time.Date(2026, 4, 9, 23, 59, 0, 0, berlin), tokyo, 1, false},
+		// A clock running behind the creation still gives one day.
+		{now.Add(time.Hour), berlin, 1, false},
+	} {
+		w := windowOf(now, c.zone, c.created)
+		if w.days != c.days || w.older != c.older {
+			t.Errorf("created %v, in %s: %d days, older %v; want %d and %v", c.created, c.zone, w.days, w.older, c.days, c.older)
+		}
+	}
+}

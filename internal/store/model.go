@@ -113,15 +113,19 @@ type Owed struct {
 	Answers             [][]byte
 }
 
-// owedWhere is the closed attempts that owe their evidence, on the packages of
-// the parameter digests: closed correct, with the solution shown or unchecked;
-// or left, abandoned or not suitable with wrong answers, since one with none
-// gives no evidence. "Done" gives none (О-17), nor does an attempt that
-// grown-up mode acted on, whose work may be the grown-up's.
-func owedWhere(digests string) string {
-	return `a.closed_at IS NOT NULL AND a.grown_up_at IS NULL AND a.package_digest = ANY(` + digests + `::text[])
+// givesEvidence is the attempts a of a module that give evidence: closed
+// correct, with the solution shown or unchecked; or left, abandoned or not
+// suitable with wrong answers, since one with none gives no evidence. "Done",
+// the close of a task with a rubric, gives none (О-17), nor does an attempt
+// that grown-up mode acted on, whose work may be the grown-up's.
+const givesEvidence = `a.closed_at IS NOT NULL AND a.grown_up_at IS NULL
 	AND (a.close_reason IN ('correct', 'solution_shown', 'unchecked')
-		OR (a.close_reason IN ('left', 'abandoned', 'not_suitable') AND a.wrong_answers > 0))
+		OR (a.close_reason IN ('left', 'abandoned', 'not_suitable') AND a.wrong_answers > 0))`
+
+// owedWhere is the closed attempts that owe their evidence, on the packages of
+// the parameter digests: those that give evidence and have none in the journal.
+func owedWhere(digests string) string {
+	return givesEvidence + ` AND a.package_digest = ANY(` + digests + `::text[])
 	AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.attempt_id = a.id)`
 }
 

@@ -304,3 +304,16 @@ For the cache of the history: what a history costs replayed from the log and tak
 
 - **The replay** is eleven `ReplayBefore` of the whole log, each anew, and so grows with the weeks and the log; the cache takes it away until the log, the stamp or the ends change — a new piece of evidence, a new release, another zone or a new week.
 - **Not measured:** the reading of each week by `Read`, the tasks passed and the answer, the same in both runs, and the database on Neon.
+
+## 17. The indicators on a large log, 2026-12-02
+
+For the indicators of the portrait: what the start of their window costs beside the history taken from its cache. `BenchmarkTheHistory` of `internal/model`, `go test -run '^$' -bench TheHistory -benchmem -count 3`, in the devcontainer on an AMD Ryzen AI 9 365, on the test's PostgreSQL 17 of `embedded-postgres`, on the journal of measurement 16 — 10,003 pieces of evidence of three modules over twelve weeks. "Cached with the window" is `Model.History` of the eleven past weeks with the window's start, 27 days back, beside them: the weeks come from the row of `map_history`, and the journal is read whole and replayed up to the window's start, which nothing keeps. `learner-model` v0.1.23.
+
+| Run | Time | Memory | Allocations |
+|---|---|---|---|
+| cold: the journal read whole, eleven weeks replayed | 231–283 ms | 162 MB | 2.16 million |
+| cached: the look and eleven states decoded | 2.0–2.2 ms | 130 KB | 2,573 |
+| cached with the window: the journal read whole, one replay | 65–72 ms | 75 MB | 1.31 million |
+
+- **The window's start** costs some 30 times the cached history and a quarter of the cold one: the journal decoded whole and one `ReplayBefore`, at every request of the indicators of a profile older than the window, as at every such request of the cognitive map.
+- **Not measured:** the reading of the weeks by `Read`, the attempts of the period and the answer, and the database on Neon.

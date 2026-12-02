@@ -333,6 +333,18 @@ func (m *Model) Owing(ctx context.Context, db store.Lister, after string, n int)
 	return store.ProfilesOwingEvidence(ctx, db, m.digests, after, n)
 }
 
+// Reads says whether the state reads the evidence of an attempt on the package
+// of digest that gives evidence, journaled when the journal holds it: none of a
+// package the index withdrew for a wrong key, and none owed on a package the
+// image no longer holds, of which it would be built.
+func (m *Model) Reads(digest string, journaled bool) bool {
+	if m.wrongKey[digest] {
+		return false
+	}
+	_, held := m.set.Packages[formatv0.Digest(digest)]
+	return journaled || held
+}
+
 // Graphs gives each of the modules the graph of its current version, or no
 // current version, whose evidence then waits in the journal.
 func (m *Model) Graphs(modules []string) learnermodel.Graphs {

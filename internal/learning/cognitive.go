@@ -55,12 +55,12 @@ func (p *ProgressService) GetCognitiveMap(ctx context.Context, req *v1.GetCognit
 			return err
 		}
 		pkgs, ids := s.mapModules(connected, category)
-		start := windowStart(now, zone)
 		created, err := store.ProfileCreated(ctx, tx, profileID)
 		if err != nil {
 			return err
 		}
-		older := created.Before(start)
+		win := windowOf(now, zone, created)
+		older := win.older
 		if older {
 			answer.WindowStart = &v1.WindowStart{}
 		}
@@ -90,7 +90,7 @@ func (p *ProgressService) GetCognitiveMap(ctx context.Context, req *v1.GetCognit
 		if !older {
 			return nil
 		}
-		then, err := s.model.Before(log, start, ids)
+		then, err := s.model.Before(log, win.start, ids)
 		if err != nil {
 			return err
 		}
@@ -150,18 +150,10 @@ func (s *Service) viewer(ctx context.Context, action v1.Action, profileID string
 // assessability is a verdict that read gives mastered, in the order of their
 // bytes: of IDs of lowercase ASCII, that of their UTF-16 code units.
 func mastered(pkgs []*modulepackage.Package, read learnermodel.Readout) []string {
-	held := map[string]bool{}
-	for _, m := range read.Modules {
-		for _, sk := range m.Skills {
-			held[sk.Skill] = sk.Mastered
-		}
-	}
 	var out []string
-	for _, pkg := range pkgs {
-		for _, id := range verdictSkills(pkg.View) {
-			if full := model.SkillID(pkg.View.Manifest.ID, id); held[full] {
-				out = append(out, full)
-			}
+	for _, sk := range mapSkills(pkgs, read) {
+		if sk.Mastered {
+			out = append(out, sk.Skill)
 		}
 	}
 	slices.Sort(out)
