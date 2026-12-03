@@ -3,6 +3,7 @@ package learning
 import (
 	"context"
 
+	"github.com/altnovatrail/engine"
 	learnermodel "github.com/altnovatrail/learner-model"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/spec/types/formatv0"
@@ -10,6 +11,12 @@ import (
 
 	"github.com/altnovatrail/api/internal/admission"
 )
+
+// WithChosen sees each input the engine chooses on and what it chose, for a
+// test that replays a choice.
+func WithChosen(see func(engine.Input, engine.Choice)) Option {
+	return func(s *Service) { s.chosen = see }
+}
 
 // WithModuleKit is the version of module-kit a Service says it is built with,
 // for a test of a build that recorded none.
@@ -175,3 +182,6 @@ type drawerFunc func(ctx context.Context, g tutor.GrownUpRequest) tutor.GrownUpA
 func (f drawerFunc) GrownUp(ctx context.Context, g tutor.GrownUpRequest, _ string) tutor.GrownUpAnswer {
 	return f(ctx, g)
 }
+
+// WindowStart is the start of the window of the indicators at now by zone.
+var WindowStart = windowStart

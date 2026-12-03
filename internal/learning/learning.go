@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/altnovatrail/engine"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
@@ -105,6 +106,9 @@ type Service struct {
 	// debug is the debug mode, nil without it: the models of a task from paper,
 	// and the record of every call of a model of an account with its right.
 	debug *debug.Store
+	// chosen sees each input the engine chooses on and what it chose, nil but in
+	// a test.
+	chosen func(engine.Input, engine.Choice)
 }
 
 // Option sets what a Service runs on: for the tests, and the dev mode's stub.

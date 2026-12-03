@@ -30,9 +30,10 @@ var _ apiv1connect.ProgressServiceHandler = (*ProgressService)(nil)
 const progressPage = 50
 
 // ProgressService is what the learner model and the history of a profile show:
-// the skill map and the adult's progress, and the adult's correction of a
-// module's level. Each writes first the evidence the profile's closed attempts
-// owe, so that it reads the journal whole.
+// the skill map, the cognitive map and the adult's progress, and the adult's
+// correction of a module's level. Each but the cognitive map writes first the
+// evidence the profile's closed attempts owe, so that it reads the journal
+// whole; the cognitive map reads it in memory and writes nothing.
 type ProgressService struct {
 	apiv1connect.UnimplementedProgressServiceHandler
 	s      *Service
@@ -56,14 +57,8 @@ func (s *Service) Progress(db rpc.DB, rights canner) *ProgressService {
 func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRequest) (*v1.GetSkillMapResponse, error) {
 	s := p.s
 	profileID := req.GetProfileId()
-	var category formatv0.AgeCategory
 	switch req.GetAction() {
 	case v1.Action_ACTION_LEARNING:
-		c, err := s.learner(ctx, profileID)
-		if err != nil {
-			return nil, err
-		}
-		category = c
 	case v1.Action_ACTION_ADULT:
 		caller, _ := rpc.CallerFrom(ctx)
 		can, err := p.rights.Can(ctx, caller.AccountID, authz.CanView, profileID)
@@ -73,18 +68,17 @@ func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRe
 		case !can:
 			return nil, connect.NewError(connect.CodePermissionDenied, "")
 		}
-		l, err := store.LearnerOf(ctx, s.db, caller.AccountID, profileID)
-		if err != nil {
-			return nil, refused(ctx, err)
-		}
-		category = formatv0.AgeCategory(l.AgeCategory)
 	default:
 		return nil, rpc.Malformed("action")
+	}
+	category, err := s.viewer(ctx, req.GetAction(), profileID)
+	if err != nil {
+		return nil, err
 	}
 	// The index does not change while serve runs: no need to read it in the transaction.
 	teachers := s.set.Teachers(category)
 	var answer *v1.GetSkillMapResponse
-	err := s.write(ctx, func(tx pgx.Tx, now time.Time) error {
+	err = s.write(ctx, func(tx pgx.Tx, now time.Time) error {
 		connected, err := store.ConnectedModules(ctx, tx, profileID)
 		if err != nil {
 			return err
@@ -153,19 +147,9 @@ func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Read
 	if graph == nil {
 		return out
 	}
-	module := string(view.Manifest.ID)
-	practised := map[string]learnermodel.SkillReadout{}
-	for _, m := range read.Modules {
-		if m.Module != module {
-			continue
-		}
-		for _, sk := range m.Skills {
-			practised[sk.Skill] = sk
-		}
-	}
+	out.Skills = skillStates(view, read, pass)
 	anchors := map[string]bool{}
-	var ids []string
-	for id, skill := range graph.Skills {
+	for _, skill := range graph.Skills {
 		for _, a := range skill.Teaches {
 			anchors[string(a)] = true
 		}
@@ -174,16 +158,6 @@ func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Read
 				anchors[a] = true
 			}
 		}
-		if skill.Assessability == formatv0.SkillAssessabilityVerdict {
-			ids = append(ids, string(id))
-		}
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		full := model.SkillID(view.Manifest.ID, id)
-		state := skillState(id, practised[full])
-		state.TasksPassed, state.NoTasks = pass.passed[full], pass.noTasks[full]
-		out.Skills = append(out.Skills, state)
 	}
 	for _, a := range read.Anchors {
 		if anchors[a.Anchor] {
@@ -191,6 +165,49 @@ func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Read
 		}
 	}
 	return out
+}
+
+// skillStates is the state of each skill of the graph of view whose
+// assessability is a verdict, by local ID — with no practice, the count of its
+// evidence alone —, as read gives it, with whether its tasks are passed and
+// whether it has no tasks, by full ID in pass; a skill with a rubric or without
+// assessment has none. It is the step of a module that the skill map and the
+// cognitive map share.
+func skillStates(view formatv0.CanonicalView, read learnermodel.Readout, pass passing) []*v1.SkillState {
+	practised := map[string]learnermodel.SkillReadout{}
+	for _, m := range read.Modules {
+		if m.Module != string(view.Manifest.ID) {
+			continue
+		}
+		for _, sk := range m.Skills {
+			practised[sk.Skill] = sk
+		}
+	}
+	var out []*v1.SkillState
+	for _, id := range verdictSkills(view) {
+		full := model.SkillID(view.Manifest.ID, id)
+		state := skillState(id, practised[full])
+		state.TasksPassed, state.NoTasks = pass.passed[full], pass.noTasks[full]
+		out = append(out, state)
+	}
+	return out
+}
+
+// verdictSkills is the local IDs of the skills of the graph of view whose
+// assessability is a verdict, in the order of their bytes: of IDs of lowercase
+// ASCII, that of their UTF-16 code units.
+func verdictSkills(view formatv0.CanonicalView) []string {
+	if view.SkillGraph == nil {
+		return nil
+	}
+	var ids []string
+	for id, skill := range view.SkillGraph.Skills {
+		if skill.Assessability == formatv0.SkillAssessabilityVerdict {
+			ids = append(ids, string(id))
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // skillState is the state of the skill id, by what reading gave of it: the
@@ -295,11 +312,7 @@ func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRe
 		if err != nil {
 			return err
 		}
-		traps, err := s.model.RepeatingTraps(journal)
-		if err != nil {
-			return err
-		}
-		for _, t := range traps {
+		for _, t := range s.model.RepeatingTraps(journal) {
 			answer.RepeatingTraps = append(answer.RepeatingTraps, &v1.RepeatingTrap{
 				Trap: t.ID, Description: t.Description, TrapAdvice: t.Advice,
 				AttemptCount: int32(t.Attempts), LastClosedAt: timestamppb.New(t.LastClosedAt),

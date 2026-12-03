@@ -180,6 +180,10 @@ type checked struct {
 // right does, as a test holds.
 type profiled interface{ GetProfileId() string }
 
+// acted is a request that names whose action it is: every request of a method
+// whose right goes by the action does, as a test holds.
+type acted interface{ GetAction() v1.Action }
+
 func (s *checked) Receive(msg any) error {
 	if err := s.ServerStream.Receive(msg); err != nil {
 		return err
@@ -194,11 +198,38 @@ func (s *checked) Receive(msg any) error {
 	if !store.CanonicalID(profileID) {
 		return noProfile(s.ctx)
 	}
-	allowed, err := s.checks.rights.Can(s.ctx, s.caller.AccountID, s.rule.right, profileID)
+	right := s.rule.right
+	if s.rule.byAction {
+		action := v1.Action_ACTION_UNSPECIFIED
+		if a, ok := msg.(acted); ok {
+			action = a.GetAction()
+		}
+		switch action {
+		case v1.Action_ACTION_LEARNING:
+		case v1.Action_ACTION_ADULT:
+			right = authz.CanView
+		default:
+			return Malformed("action")
+		}
+	}
+	allowed, err := s.checks.rights.Can(s.ctx, s.caller.AccountID, right, profileID)
 	if err != nil {
 		return Failed(s.ctx, err)
 	}
-	if !allowed {
+	// A caller who holds the other action's right — a viewer with can_view alone
+	// asking as the learner — sees the profile and is denied this action; with
+	// neither there is no profile to see.
+	denied := false
+	if !allowed && s.rule.byAction {
+		other := authz.CanView
+		if right == authz.CanView {
+			other = s.rule.right
+		}
+		if denied, err = s.checks.rights.Can(s.ctx, s.caller.AccountID, other, profileID); err != nil {
+			return Failed(s.ctx, err)
+		}
+	}
+	if !allowed && !denied {
 		return noProfile(s.ctx)
 	}
 	// Read after the right, never before: a tuple whose profile is gone — a
@@ -215,6 +246,9 @@ func (s *checked) Receive(msg any) error {
 			}
 		}
 		return noProfile(s.ctx)
+	}
+	if denied {
+		return connect.NewError(connect.CodePermissionDenied, "")
 	}
 	if s.rule.fresh && !authn.Fresh(s.caller.AuthTime, s.checks.now()) {
 		return freshSignInNeeded(s.ctx)

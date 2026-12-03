@@ -47,12 +47,34 @@ func HoldSkillState(ctx context.Context, tx pgx.Tx, profileID string) (SkillStat
 	if _, err := tx.Exec(ctx, `INSERT INTO skill_states (profile_id) VALUES ($1) ON CONFLICT DO NOTHING`, profileID); err != nil {
 		return SkillState{}, fmt.Errorf("store: start the skill state: %w", err)
 	}
+	s, err := scanSkillState(tx.QueryRow(ctx, `SELECT state, learner_model_version, modules_release, format_window, last_seq
+		FROM skill_states WHERE profile_id = $1 FOR UPDATE`, profileID))
+	if err != nil {
+		return SkillState{}, fmt.Errorf("store: hold the skill state: %w", err)
+	}
+	return s, nil
+}
+
+// SkillStateOf reads the profile's row of the cache as it is, with no lock and
+// no row made: a profile with none has the cache never written. A look that
+// writes nothing reads it so, in a snapshot.
+func SkillStateOf(ctx context.Context, db Querier, profileID string) (SkillState, error) {
+	s, err := scanSkillState(db.QueryRow(ctx, `SELECT state, learner_model_version, modules_release, format_window, last_seq
+		FROM skill_states WHERE profile_id = $1`, profileID))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return SkillState{}, nil
+	case err != nil:
+		return SkillState{}, fmt.Errorf("store: read the skill state: %w", err)
+	}
+	return s, nil
+}
+
+func scanSkillState(row pgx.Row) (SkillState, error) {
 	var s SkillState
 	var learnerModel, release, window *string
-	if err := tx.QueryRow(ctx, `SELECT state, learner_model_version, modules_release, format_window, last_seq
-		FROM skill_states WHERE profile_id = $1 FOR UPDATE`, profileID).
-		Scan(&s.State, &learnerModel, &release, &window, &s.LastSeq); err != nil {
-		return SkillState{}, fmt.Errorf("store: hold the skill state: %w", err)
+	if err := row.Scan(&s.State, &learnerModel, &release, &window, &s.LastSeq); err != nil {
+		return SkillState{}, err
 	}
 	s.Mark = Mark{LearnerModel: deref(learnerModel), Release: deref(release), Window: deref(window)}
 	return s, nil
@@ -91,15 +113,19 @@ type Owed struct {
 	Answers             [][]byte
 }
 
-// owedWhere is the closed attempts that owe their evidence, on the packages of
-// the parameter digests: closed correct, with the solution shown or unchecked;
-// or left, abandoned or not suitable with wrong answers, since one with none
-// gives no evidence. "Done" gives none (О-17), nor does an attempt that
-// grown-up mode acted on, whose work may be the grown-up's.
-func owedWhere(digests string) string {
-	return `a.closed_at IS NOT NULL AND a.grown_up_at IS NULL AND a.package_digest = ANY(` + digests + `::text[])
+// givesEvidence is the attempts a of a module that give evidence: closed
+// correct, with the solution shown or unchecked; or left, abandoned or not
+// suitable with wrong answers, since one with none gives no evidence. "Done",
+// the close of a task with a rubric, gives none (О-17), nor does an attempt
+// that grown-up mode acted on, whose work may be the grown-up's.
+const givesEvidence = `a.closed_at IS NOT NULL AND a.grown_up_at IS NULL
 	AND (a.close_reason IN ('correct', 'solution_shown', 'unchecked')
-		OR (a.close_reason IN ('left', 'abandoned', 'not_suitable') AND a.wrong_answers > 0))
+		OR (a.close_reason IN ('left', 'abandoned', 'not_suitable') AND a.wrong_answers > 0))`
+
+// owedWhere is the closed attempts that owe their evidence, on the packages of
+// the parameter digests: those that give evidence and have none in the journal.
+func owedWhere(digests string) string {
+	return givesEvidence + ` AND a.package_digest = ANY(` + digests + `::text[])
 	AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.attempt_id = a.id)`
 }
 
@@ -154,22 +180,26 @@ func ProfilesOwingEvidence(ctx context.Context, db Lister, digests []string, aft
 }
 
 // Entry is a row of a profile's journal of evidence: its number, its attempt,
-// the package and the module of the attempt, when the attempt closed, and the
-// evidence as learner-model's codec gives it. A row of an adult's correction of
-// a module's level has no attempt, AttemptID empty and ClosedAt zero, and its
-// package is that of the module's current version when the level was set.
+// the package and the module of the attempt, when the attempt closed, whether it
+// is a goal set, and the evidence as learner-model's codec gives it. A row of an
+// adult's correction of a module's level has no attempt, AttemptID empty and
+// ClosedAt zero, and its package is that of the module's current version when
+// the level was set. A goal set has no attempt, no package and no module, all
+// three empty, and GoalSet true.
 type Entry struct {
 	Seq           int64
 	AttemptID     string
 	PackageDigest string
 	ModuleID      string
 	ClosedAt      time.Time
+	GoalSet       bool
 	Evidence      []byte
 }
 
 // Journal is the profile's journal of evidence after the number after, in order.
 func Journal(ctx context.Context, db Lister, profileID string, after int64) ([]Entry, error) {
-	rows, err := db.Query(ctx, `SELECT e.seq, coalesce(e.attempt_id::text, ''), e.package_digest, e.module_id, a.closed_at, e.evidence
+	rows, err := db.Query(ctx, `SELECT e.seq, coalesce(e.attempt_id::text, ''), coalesce(e.package_digest, ''),
+			coalesce(e.module_id, ''), a.closed_at, e.goal_set_id IS NOT NULL, e.evidence
 		FROM evidence e LEFT JOIN attempts a ON a.profile_id = e.profile_id AND a.id = e.attempt_id
 		WHERE e.profile_id = $1 AND e.seq > $2 ORDER BY e.seq`, profileID, after)
 	if err != nil {
@@ -178,7 +208,7 @@ func Journal(ctx context.Context, db Lister, profileID string, after int64) ([]E
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
 		var closed *time.Time
-		err := row.Scan(&e.Seq, &e.AttemptID, &e.PackageDigest, &e.ModuleID, &closed, &e.Evidence)
+		err := row.Scan(&e.Seq, &e.AttemptID, &e.PackageDigest, &e.ModuleID, &closed, &e.GoalSet, &e.Evidence)
 		if closed != nil {
 			e.ClosedAt = *closed
 		}
@@ -190,9 +220,11 @@ func Journal(ctx context.Context, db Lister, profileID string, after int64) ([]E
 	return entries, nil
 }
 
-// JournalModules is the modules of the profile's journal, by ID.
+// JournalModules is the modules of the profile's journal, by ID; a goal set is
+// of none.
 func JournalModules(ctx context.Context, tx pgx.Tx, profileID string) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT DISTINCT module_id FROM evidence WHERE profile_id = $1 ORDER BY module_id`, profileID)
+	rows, err := tx.Query(ctx, `SELECT DISTINCT module_id FROM evidence WHERE profile_id = $1 AND module_id IS NOT NULL
+		ORDER BY module_id`, profileID)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the modules of the journal: %w", err)
 	}
@@ -227,6 +259,21 @@ func AppendCorrection(ctx context.Context, tx pgx.Tx, profileID, packageDigest, 
 		SELECT $1, coalesce(max(seq), 0) + 1, gen_random_uuid(), $2, $3, $4, $5 FROM evidence WHERE profile_id = $1
 		RETURNING seq`, profileID, packageDigest, moduleID, at, evidence).Scan(&seq); err != nil {
 		return 0, fmt.Errorf("store: append the correction: %w", err)
+	}
+	return seq, nil
+}
+
+// AppendGoalSet adds a goal for the tutor set to the profile's journal at at,
+// under an ID of its own and the number after the journal's last, and gives the
+// number: evidence, as learner-model's codec gives its GoalSet, of no attempt,
+// no module and no package. The caller holds the profile's row of the cache, as
+// for AppendEvidence.
+func AppendGoalSet(ctx context.Context, tx pgx.Tx, profileID string, evidence []byte, at time.Time) (int64, error) {
+	var seq int64
+	if err := tx.QueryRow(ctx, `INSERT INTO evidence (profile_id, seq, goal_set_id, recorded_at, evidence)
+		SELECT $1, coalesce(max(seq), 0) + 1, gen_random_uuid(), $2, $3 FROM evidence WHERE profile_id = $1
+		RETURNING seq`, profileID, at, evidence).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("store: append the goal set: %w", err)
 	}
 	return seq, nil
 }
@@ -270,4 +317,17 @@ func ProfileGrade(ctx context.Context, db Querier, profileID string) (*int, erro
 		return nil, fmt.Errorf("store: read the grade: %w", err)
 	}
 	return grade, nil
+}
+
+// ProfileCreated is when the profile was created.
+func ProfileCreated(ctx context.Context, db Querier, profileID string) (time.Time, error) {
+	var at time.Time
+	err := db.QueryRow(ctx, `SELECT created_at FROM profiles WHERE id = $1`, profileID).Scan(&at)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return time.Time{}, ErrNoProfile
+	case err != nil:
+		return time.Time{}, fmt.Errorf("store: read when the profile was created: %w", err)
+	}
+	return at, nil
 }

@@ -102,8 +102,27 @@ type world struct {
 	// action of an adult; the checks before a handler still see the rights.
 	denyManage atomic.Bool
 	// denyView takes the right can_view away the same way, for the skill map
-	// an adult views.
-	denyView atomic.Bool
+	// an adult views, and from the checks too; viewFails makes the asking of
+	// can_view fail. denyLearn takes can_learn away from the checks alone, as a
+	// viewer who holds can_view alone has it.
+	denyView, viewFails, denyLearn atomic.Bool
+}
+
+// checkRights is the rights the checks before a handler ask: the world's,
+// unless the test takes can_learn or can_view away or makes can_view fail.
+type checkRights struct {
+	*authz.Rights
+	w *world
+}
+
+func (r checkRights) Can(ctx context.Context, accountID string, right authz.Right, profileID string) (bool, error) {
+	switch {
+	case right == authz.CanLearn && r.w.denyLearn.Load(), right == authz.CanView && r.w.denyView.Load():
+		return false, nil
+	case right == authz.CanView && r.w.viewFails.Load():
+		return false, errDown
+	}
+	return r.Rights.Can(ctx, accountID, right, profileID)
 }
 
 // adultRights is the rights the action of an adult is asked of: the world's,
@@ -114,19 +133,34 @@ func (r adultRights) Can(ctx context.Context, accountID string, right authz.Righ
 	if right == authz.CanManage && r.w.denyManage.Load() || right == authz.CanView && r.w.denyView.Load() {
 		return false, nil
 	}
+	if right == authz.CanView && r.w.viewFails.Load() {
+		return false, errDown
+	}
 	return r.w.rights.Can(ctx, accountID, right, profileID)
 }
 
-// clock is the service's clock: now, moved on by the test.
+// clock is the service's clock: now, moved on by the test, or once set the
+// moment it stands at, moved on the same way.
 type clock struct {
 	mu    sync.Mutex
 	ahead time.Duration
+	at    time.Time
 }
 
 func (c *clock) now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.at.IsZero() {
+		return c.at.Add(c.ahead)
+	}
 	return time.Now().Add(c.ahead)
+}
+
+// set stops the clock at the moment.
+func (c *clock) set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at, c.ahead = at, 0
 }
 
 func (c *clock) move(by time.Duration) {
@@ -215,8 +249,8 @@ func worldOn(t *testing.T, set *packages.Set, g *admission.Gate, opts []learning
 	}
 	w.service, w.set = s, set
 	log := logging.New(w.log, slog.LevelInfo)
-	srv := rpc.NewServer(rpc.Deps{Signin: w.signin, DB: w.pool, Rights: rights, Log: log, RequestTimeout: 10 * time.Second},
-		rpc.Handlers{Account: account.New(w.pool, rights, w.signin), Module: cat.Modules(w.pool), Learning: s.Learning(db),
+	srv := rpc.NewServer(rpc.Deps{Signin: w.signin, DB: w.pool, Rights: checkRights{rights, w}, Log: log, RequestTimeout: 10 * time.Second},
+		rpc.Handlers{Account: account.New(w.pool, rights, w.signin, account.WithGoals(s.Goals(db))), Module: cat.Modules(w.pool), Learning: s.Learning(db),
 			Attempt: s.Attempts(db), Progress: s.Progress(db, adultRights{w}), Work: s.Works(db, adultRights{w}),
 			Paper: s.Paper(db)})
 	httpServer := httptest.NewServer(server.Routes(log, "", func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
@@ -945,6 +979,14 @@ func (f *failing) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 
 func (f *failing) Begin(ctx context.Context) (pgx.Tx, error) {
 	tx, err := f.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &failingTx{Tx: tx, failOn: f.failOn}, nil
+}
+
+func (f *failing) BeginTx(ctx context.Context, options pgx.TxOptions) (pgx.Tx, error) {
+	tx, err := f.Pool.BeginTx(ctx, options)
 	if err != nil {
 		return nil, err
 	}

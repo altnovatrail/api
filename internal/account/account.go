@@ -35,6 +35,7 @@ type Service struct {
 	forms   forms.Store
 	export  *export.Exporter
 	ownKeys OwnKeys
+	goals   Goals
 	// unlimitedChecks lifts the limit of the checks of a key.
 	unlimitedChecks bool
 	// offDeployment says api runs off a deployment, where alone a tariff of the
@@ -69,6 +70,16 @@ func WithForms(store forms.Store) Option { return func(s *Service) { s.forms = s
 // WithExport is the exporter of the profiles and the account; with none, the
 // export is refused unimplemented.
 func WithExport(x *export.Exporter) Option { return func(s *Service) { s.export = x } }
+
+// Goals sets the goal for the tutor of a profile, checked against the
+// packages the image holds: learning.Goals.
+type Goals interface {
+	SetGoal(ctx context.Context, profileID string, goal *v1.Goal) (store.Profile, error)
+}
+
+// WithGoals is what sets the goals for the tutor; with none, SetGoal is refused
+// unimplemented.
+func WithGoals(g Goals) Option { return func(s *Service) { s.goals = g } }
 
 // OffDeployment says api runs off a deployment, as serve does on the dev
 // projects: a tariff of the dev projects alone has its caps there alone
@@ -196,6 +207,16 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 		InterfaceLanguage: p.InterfaceLanguage,
 		WorkStorage:       p.WorkStorage,
 		HintMode:          hintModes[p.HintMode],
+	}
+	if len(p.Goal) > 0 {
+		out.Goal = &v1.Goal{}
+		for _, item := range p.Goal {
+			if item.Area != "" {
+				out.Goal.Items = append(out.Goal.Items, &v1.GoalItem{Item: &v1.GoalItem_Area{Area: item.Area}})
+			} else {
+				out.Goal.Items = append(out.Goal.Items, &v1.GoalItem{Item: &v1.GoalItem_Skill{Skill: item.Skill}})
+			}
+		}
 	}
 	if p.Grade != nil {
 		grade := int32(*p.Grade)

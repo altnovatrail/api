@@ -278,13 +278,15 @@ func TestAChoiceOnADatabaseThatFailsIsUnavailable(t *testing.T) {
 	for _, failOn := range []string{
 		"INSERT INTO engine_choices", "unnest(c.issued_skills)", "GROUP BY module_id ORDER BY", "GROUP BY module_id, task_id",
 		"LEFT JOIN evidence e", "WHERE profile_id = $1 ORDER BY started_at, id", "SELECT map_skill", "FROM connected_modules",
-		"SET close_reason", "SELECT DISTINCT segment",
+		"SET close_reason", "SELECT DISTINCT segment", "FROM goal_items g WHERE g.profile_id = $1", "count(DISTINCT",
 	} {
 		t.Run(failOn, func(t *testing.T) {
 			t.Parallel()
 
 			w := newWorld(t, func(p *pgxpool.Pool) rpc.DB { return &failing{Pool: p, failOn: failOn} })
 			l := w.learner(t)
+			// A goal, whose choice across the modules counts the choices before it.
+			w.exec(t, `INSERT INTO goal_items (profile_id, place, area) VALUES ($1, 1, 'numbers')`, l.adult)
 			// An open run of a lesson whose task with a rubric does not begin, whose
 			// ended segments the choice reads.
 			w.exec(t, `INSERT INTO lesson_runs (profile_id, lesson_id, module_id, module_version, package_digest, choice_id)

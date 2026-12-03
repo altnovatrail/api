@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -437,8 +438,8 @@ func TestTheFreshSignInIsCheckedLast(t *testing.T) {
 	}
 }
 
-// An open view goes with no token; a method with no handler answers
-// unimplemented, once its checks let it through.
+// An open view goes with no token; a method whose service the server was built
+// without answers unimplemented, once its checks let it through.
 func TestOpenViewsNeedNoTokenAndTheRestIsUnimplemented(t *testing.T) {
 	w := newWorld(t, time.Second)
 	p := w.person(t, "uid-reader")
@@ -448,6 +449,13 @@ func TestOpenViewsNeedNoTokenAndTheRestIsUnimplemented(t *testing.T) {
 	_, err = w.packages.CheckPackages(as(t, ""), &v1.CheckPackagesRequest{})
 	refusedAs(t, err, connect.CodeUnauthenticated, v1.Cause_CAUSE_UNSPECIFIED)
 	_, err = w.client.ExportAccount(as(t, p.token), &v1.ExportAccountRequest{})
+	refusedAs(t, err, connect.CodeUnimplemented, v1.Cause_CAUSE_UNSPECIFIED)
+	// A method with a rule on a server with no handler of its service — this one
+	// has the account's alone —: its right is checked first.
+	progress := apiv1connect.NewProgressServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, w.url)))
+	_, err = progress.GetSkillMap(as(t, p.token), &v1.GetSkillMapRequest{ProfileId: "00000000-0000-4000-8000-000000000000"})
+	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
+	_, err = progress.GetSkillMap(as(t, p.token), &v1.GetSkillMapRequest{ProfileId: p.profileID})
 	refusedAs(t, err, connect.CodeUnimplemented, v1.Cause_CAUSE_UNSPECIFIED)
 }
 
@@ -747,4 +755,55 @@ func TestTheCallsOfAIAreLoggedBesideTheirRequest(t *testing.T) {
 			t.Errorf("the log has no %s:\n%s", want, log)
 		}
 	}
+}
+
+// viewerRights is a store of rights by which the account holds can_view on its
+// profiles and never can_learn, as a viewer does; viewFails makes the asking of
+// can_view fail.
+type viewerRights struct {
+	*authz.Rights
+	viewFails atomic.Bool
+}
+
+func (r *viewerRights) Can(ctx context.Context, accountID string, right authz.Right, profileID string) (bool, error) {
+	switch {
+	case right == authz.CanLearn:
+		return false, nil
+	case right == authz.CanView && r.viewFails.Load():
+		return false, errDown
+	}
+	return r.Rights.Can(ctx, accountID, right, profileID)
+}
+
+// The cognitive map takes its right by the action its request names: a viewer
+// who holds can_view alone gets through as an adult, and is denied the
+// learner's action; an action of neither is malformed, and with no right at
+// all there is no profile to see.
+func TestARightByTheActionIsTheActions(t *testing.T) {
+	var viewer viewerRights
+	w := newWorld(t, time.Second, func(d *rpc.Deps) {
+		viewer.Rights = d.Rights.(*authz.Rights)
+		d.Rights = &viewer
+	})
+	p := w.person(t, "uid-viewer")
+	other := w.person(t, "uid-not-viewed")
+	progress := apiv1connect.NewProgressServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, w.url)))
+	mapOf := func(profile string, action v1.Action) error {
+		_, err := progress.GetCognitiveMap(as(t, p.token), &v1.GetCognitiveMapRequest{ProfileId: profile, Action: action})
+		return err
+	}
+
+	// Let through, the handler of the test's server answers unimplemented.
+	refusedAs(t, mapOf(p.profileID, v1.Action_ACTION_ADULT), connect.CodeUnimplemented, v1.Cause_CAUSE_UNSPECIFIED)
+	refusedAs(t, mapOf(p.profileID, v1.Action_ACTION_LEARNING), connect.CodePermissionDenied, v1.Cause_CAUSE_UNSPECIFIED)
+	refusedAs(t, mapOf(p.profileID, v1.Action_ACTION_UNSPECIFIED), connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	for _, action := range []v1.Action{v1.Action_ACTION_ADULT, v1.Action_ACTION_LEARNING} {
+		refusedAs(t, mapOf(other.profileID, action), connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
+	}
+	if _, err := w.pool.Exec(t.Context(), `DELETE FROM profiles WHERE id = $1`, p.profileID); err != nil {
+		t.Fatal(err)
+	}
+	refusedAs(t, mapOf(p.profileID, v1.Action_ACTION_LEARNING), connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
+	viewer.viewFails.Store(true)
+	refusedAs(t, mapOf(other.profileID, v1.Action_ACTION_LEARNING), connect.CodeUnavailable, v1.Cause_CAUSE_UNSPECIFIED)
 }

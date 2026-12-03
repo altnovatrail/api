@@ -279,6 +279,10 @@ func TestAFailedStatementOfAnAttemptIsAFailure(t *testing.T) {
 			_, err := store.BeginAttempt(t.Context(), tx, profile, store.NewAttempt{}, time.Now())
 			return err
 		}},
+		{"a.started_at >= $2", func(tx pgx.Tx) error {
+			_, err := store.PracticeOf(t.Context(), tx, profile, time.Now(), time.Now())
+			return err
+		}},
 		{"paper_page IS DISTINCT FROM", func(tx pgx.Tx) error {
 			_, err := store.BeginPaperAttempts(t.Context(), tx, profile, "page-1", make([]store.SheetTask, 1), "", time.Now())
 			return err

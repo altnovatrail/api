@@ -2,8 +2,11 @@ package account_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -140,9 +143,48 @@ func TestTheAgeInYearsIsKeptNowhere(t *testing.T) {
 	if err := w.pool.QueryRow(t.Context(), `SELECT fingerprint FROM idempotency_keys`).Scan(&fingerprint); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(consent, "11") || !strings.HasPrefix(fingerprint, "$argon2id$") {
-		t.Errorf("consent %s, fingerprint %s; want no age and a slow fingerprint", consent, fingerprint)
+	// Each value of each column, to its leaves, and not the text of the row: a
+	// random code of the row may hold the digits of the age.
+	var columns map[string]any
+	if err := json.Unmarshal([]byte(consent), &columns); err != nil {
+		t.Fatal(err)
 	}
+	for _, held := range []any{11.0, "11", []any{"x", 11.0}, map[string]any{"age": "11"}} {
+		if !holdsAge(held, 11) {
+			t.Errorf("the check misses the age in %v", held)
+		}
+	}
+	if holdsAge("k11q", 11) || holdsAge(111.0, 11) {
+		t.Error("the check takes digits of a code or another number for the age")
+	}
+	for column, value := range columns {
+		if holdsAge(value, 11) {
+			t.Errorf("the consent's %s = %v holds the age", column, value)
+		}
+	}
+	if !strings.HasPrefix(fingerprint, "$argon2id$") {
+		t.Errorf("fingerprint %s; want a slow one", fingerprint)
+	}
+}
+
+// holdsAge says whether a value of JSON is the age, as a number or as its
+// digits, or holds it among its values.
+func holdsAge(value any, age int) bool {
+	switch v := value.(type) {
+	case float64:
+		return v == float64(age)
+	case string:
+		return v == strconv.Itoa(age)
+	case []any:
+		return slices.ContainsFunc(v, func(e any) bool { return holdsAge(e, age) })
+	case map[string]any:
+		for _, e := range v {
+			if holdsAge(e, age) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func TestAChildsProfileIsMadeByItsConfirmedConsent(t *testing.T) {

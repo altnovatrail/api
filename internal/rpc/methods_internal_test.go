@@ -49,6 +49,9 @@ func TestTheTableIsTheContracts(t *testing.T) {
 		if names != (r.right != "") {
 			t.Errorf("%s: request names a profile = %v, rule's right = %q", spec.Procedure, names, r.right)
 		}
+		if r.byAction && (method.Input().Fields().ByName("action") == nil || r.right != authz.CanLearn) {
+			t.Errorf("%s goes by the action, but its request names none or its right is %q", spec.Procedure, r.right)
+		}
 		if r.open != (spec.IdempotencyLevel == connect.IdempotencyNoSideEffects) {
 			t.Errorf("%s: open = %v, but its idempotency is %v", spec.Procedure, r.open, spec.IdempotencyLevel)
 		}
@@ -103,6 +106,20 @@ func TestEveryValueOfARequestsLineIsLogged(t *testing.T) {
 	var line map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &line); err != nil || line["dropped_fields"] == nil {
 		t.Errorf("a method of no contract's shape was logged: %s", buf.String())
+	}
+}
+
+// The cognitive map, its history, the indicators and the preview of the goal
+// take their right by the action their request names, in the checks: their
+// handlers ask no right.
+func TestTheMapAndThePreviewGoByTheAction(t *testing.T) {
+	t.Parallel()
+
+	for _, procedure := range []string{apiv1connect.ProgressServiceGetCognitiveMapProcedure, apiv1connect.ProgressServiceGetMapHistoryProcedure,
+		apiv1connect.ProgressServiceGetIndicatorsProcedure, apiv1connect.LearningServicePreviewGoalProcedure} {
+		if r := methods[procedure]; !r.byAction {
+			t.Errorf("%s's rule = %+v, want the right by the action", procedure, r)
+		}
 	}
 }
 

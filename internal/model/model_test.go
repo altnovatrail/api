@@ -41,7 +41,7 @@ var (
 	current, earlier, major *modulepackage.Package
 )
 
-func built(t *testing.T) {
+func built(t testing.TB) {
 	t.Helper()
 	builtOnce.Do(func() {
 		current, earlier = packagestest.Own(t, "choices"), packagestest.Own(t, "choices", "0.9.0")
@@ -82,7 +82,7 @@ type learner struct {
 	profile string
 }
 
-func newLearner(t *testing.T, pool *pgxpool.Pool, grade any) learner {
+func newLearner(t testing.TB, pool *pgxpool.Pool, grade any) learner {
 	t.Helper()
 	var account, profile string
 	ctx := t.Context()
@@ -143,7 +143,7 @@ type closed struct {
 
 // attempt makes the closed attempt c of the learner, begun a minute before it
 // closed, and gives its ID.
-func (l learner) attempt(t *testing.T, c closed) string {
+func (l learner) attempt(t testing.TB, c closed) string {
 	t.Helper()
 	ctx := t.Context()
 	digest, version := c.digest, "1.0.0"
@@ -187,7 +187,7 @@ func (l learner) attempt(t *testing.T, c closed) string {
 }
 
 // settle settles the learner's evidence on m, in a transaction of its own.
-func (l learner) settle(t *testing.T, m *model.Model) model.Settled {
+func (l learner) settle(t testing.TB, m *model.Model) model.Settled {
 	t.Helper()
 	var s model.Settled
 	if err := pgx.BeginFunc(t.Context(), l.pool, func(tx pgx.Tx) error {
@@ -201,7 +201,7 @@ func (l learner) settle(t *testing.T, m *model.Model) model.Settled {
 }
 
 // journal is the learner's journal, by attempt, and its rows in order.
-func (l learner) journal(t *testing.T) (map[string]learnermodel.Evidence, []store.Entry) {
+func (l learner) journal(t testing.TB) (map[string]learnermodel.Evidence, []store.Entry) {
 	t.Helper()
 	entries, err := store.Journal(t.Context(), l.pool, l.profile, 0)
 	if err != nil {
@@ -453,6 +453,11 @@ func TestAWrongKeyIsLeftOutAndAModuleGoneWaits(t *testing.T) {
 	if journal, _ := l.journal(t); len(journal) != 1 || len(settled.State.Modules) != 0 {
 		t.Errorf("the journal holds %d and the state %+v, want the evidence kept and left out", len(journal), settled.State)
 	}
+	gone := "sha256:" + strings.Repeat("0", 64)
+	if m.Reads(string(earlier.Digest), true) || !m.Reads(string(current.Digest), false) || m.Reads(gone, false) || !m.Reads(gone, true) {
+		t.Errorf("the state reads the evidence of a wrong key %v, of the current version %v, owed of a package gone %v, kept of it %v",
+			m.Reads(string(earlier.Digest), true), m.Reads(string(current.Digest), false), m.Reads(gone, false), m.Reads(gone, true))
+	}
 	if _, err := pool.Exec(t.Context(), `UPDATE skill_states SET learner_model_version = 'v0.1.3' WHERE profile_id = $1`, l.profile); err != nil {
 		t.Fatal(err)
 	}
@@ -532,10 +537,7 @@ func TestATrapRepeatsInTwoAttempts(t *testing.T) {
 	}
 	l.settle(t, m)
 	_, journal := l.journal(t)
-	traps, err := m.RepeatingTraps(journal)
-	if err != nil {
-		t.Fatal(err)
-	}
+	traps := m.RepeatingTraps(journal)
 	if len(traps) != 1 || traps[0].ID != "example/choices/trap/first-seen" || traps[0].Attempts != 2 ||
 		!traps[0].LastClosedAt.Equal(at.Add(2*time.Minute)) || traps[0].Advice != "Look at both numbers before you choose." ||
 		!strings.HasPrefix(traps[0].Description, "Chose the first number") {
@@ -543,11 +545,20 @@ func TestATrapRepeatsInTwoAttempts(t *testing.T) {
 	}
 
 	moved, _ := modelOf(t, packagestest.Entry{Pkg: major, Release: "v0.3.0"})
-	if gone, err := moved.RepeatingTraps(journal); err != nil || len(gone) != 0 {
-		t.Errorf("the traps of versions gone from the image = %+v, %v; want none", gone, err)
+	if gone := moved.RepeatingTraps(journal); len(gone) != 0 {
+		t.Errorf("the traps of versions gone from the image = %+v; want none", gone)
 	}
-	if _, err := m.RepeatingTraps([]store.Entry{{Seq: 1, Evidence: []byte{0xff}}}); err == nil {
-		t.Error("evidence that does not decode gave traps")
+	// A row that does not decode and a goal set, which names the trap's
+	// package, count none.
+	goal, err := learnermodel.EncodeEvidence(learnermodel.GoalSet(nil, at.Unix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unread := append(slices.Clone(journal), store.Entry{Seq: 4, PackageDigest: string(current.Digest), Evidence: []byte{0xff}},
+		store.Entry{Seq: 5, PackageDigest: string(current.Digest), GoalSet: true, Evidence: goal}, journal[0])
+	unread[len(unread)-1].GoalSet, unread[len(unread)-1].Seq = true, 6
+	if got := m.RepeatingTraps(unread); !slices.Equal(got, traps) {
+		t.Errorf("the traps of a journal with a row that does not decode and goal sets = %+v, want %+v", got, traps)
 	}
 }
 
@@ -719,5 +730,108 @@ func TestAnItemWithNoVerdictKeepsItsReasons(t *testing.T) {
 		item.Unverdicted[1] != learnermodel.UnverdictedUnreadableOther || item.FirstVerdict != learnermodel.VerdictNotYet ||
 		item.WrongBeforeFirst != 0 || len(journal[id].Traps) != 0 {
 		t.Errorf("the evidence = %+v", journal[id])
+	}
+}
+
+// look looks at the learner's state on m in a read-only snapshot, as a request
+// that writes nothing does: a write would fail it.
+func (l learner) look(t *testing.T, m *model.Model) model.Settled {
+	t.Helper()
+	var s model.Settled
+	if err := pgx.BeginTxFunc(t.Context(), l.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly},
+		func(tx pgx.Tx) error {
+			var err error
+			s, err = m.Look(t.Context(), tx, l.profile)
+			return err
+		}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A look gives the state the settling then gives, the evidence owed folded in,
+// and writes nothing: neither the evidence, nor the cache, nor its row when the
+// profile has none. On a cache under the image's mark it takes the tail; on a
+// cache of another mark it recomputes.
+func TestALookIsTheSettlingWrittenNowhere(t *testing.T) {
+	t.Parallel()
+
+	m := base(t)
+	pool := storetest.DB(t)
+	l := newLearner(t, pool, 1)
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	rows := func() (journal, cache int) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM evidence WHERE profile_id = $1),
+			(SELECT count(*) FROM skill_states WHERE profile_id = $1)`, l.profile).Scan(&journal, &cache); err != nil {
+			t.Fatal(err)
+		}
+		return journal, cache
+	}
+	encoded := func(s model.Settled) []byte {
+		t.Helper()
+		data, err := learnermodel.EncodeState(s.State)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+
+	l.attempt(t, closed{pkg: current, task: "pick", reason: "correct", at: at, answers: right("pick")})
+	looked := l.look(t, m)
+	if journal, cache := rows(); journal != 0 || cache != 0 || looked.Written != 0 || looked.LastSeq != 0 || len(looked.State.Modules) != 1 {
+		t.Errorf("the look wrote %d pieces of evidence and %d rows of the cache, or gave %+v", journal, cache, looked)
+	}
+	if settled := l.settle(t, m); !bytes.Equal(encoded(looked), encoded(settled)) {
+		t.Error("the look gives another state than the settling")
+	}
+
+	// On the cache: a tail of the journal it has not taken, and evidence owed.
+	cached := l.cache(t)
+	l.attempt(t, closed{pkg: current, task: "pairs", reason: "correct", wrong: 1, at: at.Add(time.Minute), answers: right("pairs")})
+	l.settle(t, m)
+	if _, err := pool.Exec(t.Context(), `UPDATE skill_states SET state = $2, last_seq = $3 WHERE profile_id = $1`,
+		l.profile, cached.State, cached.LastSeq); err != nil {
+		t.Fatal(err)
+	}
+	l.attempt(t, closed{pkg: current, task: "apples", reason: "left", wrong: 1, at: at.Add(2 * time.Minute)})
+	before := l.cache(t)
+	looked = l.look(t, m)
+	if after := l.cache(t); !bytes.Equal(after.State, before.State) || after.LastSeq != before.LastSeq {
+		t.Error("the look wrote the cache")
+	}
+	if journal, _ := rows(); journal != 2 || looked.LastSeq != 2 {
+		t.Errorf("the journal holds %d after the look, which read through %d; want 2", journal, looked.LastSeq)
+	}
+	if settled := l.settle(t, m); settled.Written != 1 || !bytes.Equal(encoded(looked), encoded(settled)) {
+		t.Errorf("the look gives another state than the settling that wrote %d", settled.Written)
+	}
+
+	// A cache of another mark is recomputed of the journal, as the settling does.
+	if _, err := pool.Exec(t.Context(), `UPDATE skill_states SET learner_model_version = 'v0.1.3' WHERE profile_id = $1`, l.profile); err != nil {
+		t.Fatal(err)
+	}
+	if recomputed := l.look(t, m); !bytes.Equal(encoded(recomputed), encoded(looked)) {
+		t.Error("the look of a cache of another mark gives another state")
+	}
+}
+
+// A statement of the look that fails is its failure, at each step.
+func TestALookFailsWithItsStatements(t *testing.T) {
+	t.Parallel()
+
+	m := base(t)
+	pool := storetest.DB(t)
+	l := newLearner(t, pool, nil)
+	l.attempt(t, closed{pkg: current, task: "pick", reason: "correct", at: time.Now().Add(-time.Hour), answers: right("pick")})
+	for _, failOn := range []string{"FROM skill_states WHERE", "SELECT grade", "FROM attempts a WHERE", "DISTINCT module_id", "FROM evidence e LEFT JOIN"} {
+		tx, err := pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Look(t.Context(), failingTx{Tx: tx, failOn: failOn}, l.profile); !errors.Is(err, errDown) {
+			t.Errorf("on %q: %v, want the failure", failOn, err)
+		}
+		_ = tx.Rollback(t.Context())
 	}
 }

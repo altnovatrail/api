@@ -82,7 +82,8 @@ var choices *modulepackage.Package
 // The export of a profile with an attempt, its submissions, its evidence and
 // its state, an essay with the marks of its feedback by number, a lesson run, a
 // choice, the storage of works, two stored works, a problem report, an adult's
-// correction of a level — named by its correction_id —, the open attempts of a
+// correction of a level — named by its correction_id —, a goal for the tutor
+// and its goal set — by its goal_set_id, of no module and no package —, the open attempts of a
 // page from paper, with its verdicts but none of its Check, and a closed one, which api keeps nothing of, and of its account, is api.zip whose
 // every file passes its schema of spec's part export/ and keeps its rules of
 // the layout and the .proto files. A stored work is written newest first, named
@@ -134,6 +135,11 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		profile, string(choices.View.Manifest.ID), string(choices.Digest)).Scan(&choice); err != nil {
 		t.Fatal(err)
 	}
+	// A choice toward the goal, among all the modules, with the item it led to.
+	exec(`INSERT INTO engine_choices (profile_id, kind, module_id, task_id, reason_code, engine_version, learner_model_version,
+			modules_release, format_window, last_seq, digests, engine_digests, age_category, pool_limited, goal_skill)
+		VALUES ($1, 'task', $2, 'pick', 11, 'v0.1.24', 'v0.1.23', 'v0.1.0', '0.6', 0, ARRAY[$3], ARRAY[$3], 'adult', false,
+			$2 || '/skill/adding')`, profile, string(choices.View.Manifest.ID), string(choices.Digest))
 	if err := pool.QueryRow(ctx, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version, module_format_version,
 			module_kit_version, task_id, seed, choice_id, wrong_answers, step_techniques_at, requested_techniques_at, leading_question_at)
 		VALUES ($1, $2, $3, $4, '0.4', 'v0.3.0', 'pick', 7, $5, 1, now(), now(), now()) RETURNING id`,
@@ -213,7 +219,24 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	var correction string
-	if err := pool.QueryRow(ctx, `SELECT correction_id FROM evidence WHERE profile_id = $1 AND attempt_id IS NULL`, profile).Scan(&correction); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT correction_id FROM evidence WHERE profile_id = $1 AND correction_id IS NOT NULL`, profile).Scan(&correction); err != nil {
+		t.Fatal(err)
+	}
+	// A goal for the tutor set, a fact of the journal of no attempt and no module.
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		s, err := m.Settle(ctx, tx, profile, time.Now())
+		if err != nil {
+			return err
+		}
+		if _, err = m.SetGoal(ctx, tx, profile, s, []learnermodel.GoalItem{{Skill: string(choices.View.Manifest.ID) + "/skill/adding"}, {Area: "numbers"}}, time.Now()); err != nil {
+			return err
+		}
+		return store.WriteGoal(ctx, tx, profile, []store.GoalItem{{Skill: string(choices.View.Manifest.ID) + "/skill/adding"}, {Area: "numbers"}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var goalSet string
+	if err := pool.QueryRow(ctx, `SELECT goal_set_id FROM evidence WHERE profile_id = $1 AND goal_set_id IS NOT NULL`, profile).Scan(&goalSet); err != nil {
 		t.Fatal(err)
 	}
 	// A page of three tasks: the first checked twice, a wrong answer and then a
@@ -294,16 +317,50 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	if err := checks["profile.schema.json"].Validate(got); err != nil {
 		t.Errorf("the profile's file breaks its schema: %v\n%s", err, files["profiles/"+profile+".json"])
 	}
-	if c := got["choices"].([]any)[0].(map[string]any); c["module_id"] != string(choices.View.Manifest.ID) {
-		t.Errorf("the choice = %v, want the module it was among", c)
+	if c := got["choices"].([]any)[0].(map[string]any); c["module_id"] != string(choices.View.Manifest.ID) || c["goal_item"] != nil {
+		t.Errorf("the choice = %v, want the module it was among and no item of a goal", c)
+	}
+	// The profile's goal is the one in force, its items in order; the goal set is an
+	// entry of the log with neither module nor package, and every other entry
+	// names both. The state names the module of the log, not the goal set's.
+	if g, ok := got["format"].(float64); !ok || g != 8 {
+		t.Errorf("the profile's format = %v, want 8", got["format"])
+	}
+	if g, ok := got["goal"].([]any); !ok || len(g) != 2 || g[0].(map[string]any)["skill"] != string(choices.View.Manifest.ID)+"/skill/adding" ||
+		g[1].(map[string]any)["area"] != "numbers" || len(g[0].(map[string]any)) != 1 || len(g[1].(map[string]any)) != 1 {
+		t.Errorf("the profile's goal = %v, want the skill adding and the area numbers", got["goal"])
+	}
+	goalSets := 0
+	for _, e := range got["evidence"].([]any) {
+		e := e.(map[string]any)
+		if e["goal_set_id"] != nil {
+			goalSets++
+			if e["goal_set_id"] != goalSet || e["module_id"] != nil || e["package_digest"] != nil || e["attempt_id"] != nil || e["correction_id"] != nil {
+				t.Errorf("the goal set of the log %v, want its ID alone", e)
+			}
+			continue
+		}
+		if e["module_id"] != string(choices.View.Manifest.ID) || e["package_digest"] != string(choices.Digest) {
+			t.Errorf("the entry of the log %v, want its module and package", e)
+		}
+	}
+	if goalSets != 1 {
+		t.Errorf("the log holds %d goal sets, want 1", goalSets)
+	}
+	if modules := got["state"].(map[string]any)["modules"].([]any); len(modules) != 1 ||
+		modules[0].(map[string]any)["module_id"] != string(choices.View.Manifest.ID) {
+		t.Errorf("the modules of the state = %v, want the module of the log alone", modules)
 	}
 	text := string(files["profiles/"+profile+".json"])
 	for _, has := range []string{`"traps":["` + string(choices.View.Manifest.ID) + `/trap/`, `"reason_code":"new_skill"`,
+		`"reason_code":"to_goal","goal_item":{"skill":"` + string(choices.View.Manifest.ID) + `/skill/adding"}`,
 		`"task_skill":"` + string(choices.View.Manifest.ID) + `/skill/comparing"`,
 		`"problem_reports":[{`, `"storage_consents":[{`, `"evidence":[{`, `"tapped_choices":[{`, `"leading_question_on_request":true`,
 		`"works":[{"attempt_id":"` + gone + `","kind":"handwriting","stored_at":"`, `"size_bytes":50},{"attempt_id":"` + attempt + `"`,
 		`"criterion_marks":["met","not_met"],"feedback_source":"model"}`, `"end":"unreadable"}]`,
 		`{"seq":2,"correction_id":"` + correction + `","package_digest":"` + string(choices.Digest) + `"`, `"level_set_by_adult":true`,
+		`{"seq":3,"goal_set_id":"` + goalSet + `","recorded_at":"`,
+		`"goal_set":{"items":[{"skill":"` + string(choices.View.Manifest.ID) + `/skill/adding"},{"area":"numbers"}]}`,
 		`{"attempt_id":"` + page[0] + `"`, `"wrong_answers":1,"rungs":[{"rung":1,"source":"model","words":"Count again."`, `"verdict":"so_far_correct"`,
 		`{"attempt_id":"` + page[1] + `","begun_at":"`,
 		`"sheet_attempts":[{`, `{"attempt_id":"` + sheet[0] + `","module_id":"example/board","task":"example/board/task/one","begun_at":"`, `{"attempt_id":"` + sheet[1] + `","module_id":"example/board","task":"example/board/task/two","begun_at":"`} {
@@ -425,6 +482,7 @@ func TestARecordThatIsNoMessageFailsTheExport(t *testing.T) {
 	ctx := t.Context()
 	for name, spoil := range map[string]string{
 		"evidence":    `INSERT INTO evidence (profile_id, seq, attempt_id, package_digest, module_id, evidence) SELECT $1, 1, id, $2, 'example/m', '\xff' FROM attempts WHERE profile_id = $1`,
+		"goal set":    `INSERT INTO evidence (profile_id, seq, goal_set_id, evidence) SELECT $1, 1, gen_random_uuid(), '\xff' WHERE $2 <> ''`,
 		"state":       `UPDATE skill_states SET state = '\xff' WHERE profile_id = $1 AND $2 <> ''`,
 		"answer":      `INSERT INTO submissions (profile_id, attempt_id, number, answer) SELECT $1, id, 1, '\xff' FROM attempts WHERE profile_id = $1 AND $2 <> ''`,
 		"observation": `INSERT INTO submissions (profile_id, attempt_id, number, answer, observation) SELECT $1, id, 1, '', '\xff' FROM attempts WHERE profile_id = $1 AND $2 <> ''`,

@@ -57,6 +57,26 @@ func (m *Model) Correct(ctx context.Context, tx pgx.Tx, profileID string, s Sett
 	return s, m.writeCache(ctx, tx, profileID, s)
 }
 
+// SetGoal appends a goal for the tutor set — its items in order, none when the
+// goal is removed — at at, after the settled state s, to the profile's journal
+// in tx, and writes the cache, as Correct does: the evidence learner-model's
+// GoalSet gives, which moves no state, so the state after it is s with the
+// number of its row. learner-model refuses more than three items, an item twice
+// and an item that is no area or no full skill ID; whether an area is on the
+// format's list, and a skill in a graph, is the caller's to check.
+func (m *Model) SetGoal(ctx context.Context, tx pgx.Tx, profileID string, s Settled, items []learnermodel.GoalItem, at time.Time) (Settled, error) {
+	data, err := learnermodel.EncodeEvidence(learnermodel.GoalSet(items, at.Unix()))
+	if err != nil {
+		return Settled{}, fmt.Errorf("model: write the goal set: %w", err)
+	}
+	seq, err := store.AppendGoalSet(ctx, tx, profileID, data, at)
+	if err != nil {
+		return Settled{}, err
+	}
+	s.LastSeq = seq
+	return s, m.writeCache(ctx, tx, profileID, s)
+}
+
 // Levels is the adult's last correction of the level of the module of the
 // profile's journal, or with module empty of each module that has one,
 // connected or not since, in the order of the modules' IDs byte by byte.
@@ -68,11 +88,12 @@ func Levels(ctx context.Context, db store.Lister, profileID, module string) ([]L
 	return lastLevels(corrections), nil
 }
 
-// LevelsOf is Levels of a journal already read, whole, in its order.
+// LevelsOf is Levels of a journal already read, whole, in its order: of its
+// corrections, rows of no attempt that are no goal set.
 func LevelsOf(journal []store.Entry) []Level {
 	var corrections []store.Correction
 	for _, e := range journal {
-		if e.AttemptID == "" {
+		if e.AttemptID == "" && !e.GoalSet {
 			corrections = append(corrections, store.Correction{ModuleID: e.ModuleID, Evidence: e.Evidence})
 		}
 	}

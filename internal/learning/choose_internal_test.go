@@ -261,3 +261,23 @@ func TestTheLessonOfARunThatWaitsLeavesTheEngine(t *testing.T) {
 		t.Errorf("the lessons = %+v, want all but example/a/lesson/one", in.Modules)
 	}
 }
+
+// A choice toward the goal leads to the item the engine names, as the goal it
+// got held it; an item the goal has not is no choice, and a choice of any other
+// reason leads to none.
+func TestAChoiceTowardTheGoalNamesItsItem(t *testing.T) {
+	t.Parallel()
+
+	goal := []engine.GoalItem{{Skill: "example/m/skill/a"}, {Area: "numbers"}}
+	if got, err := goalItemOf(engine.Choice{Reason: engine.ReasonToGoal, Item: 2}, goal); err != nil || got == nil || *got != (store.GoalItem{Area: "numbers"}) {
+		t.Errorf("the item of a choice toward item 2 = %+v, %v", got, err)
+	}
+	for _, item := range []int32{0, 3} {
+		if got, err := goalItemOf(engine.Choice{Reason: engine.ReasonToGoal, Item: item}, goal); err == nil {
+			t.Errorf("a choice toward item %d of a goal of two = %+v, want an error", item, got)
+		}
+	}
+	if got, err := goalItemOf(engine.Choice{Reason: engine.ReasonQueue}, goal); err != nil || got != nil {
+		t.Errorf("the item of a choice of the queue = %+v, %v; want none", got, err)
+	}
+}

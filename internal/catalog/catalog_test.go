@@ -305,6 +305,14 @@ func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 			t.Errorf("the tier of %s = %d, want %d", skill, graph.GetSkillTiers()[string(skill)], tier)
 		}
 	}
+	if len(graph.GetSkillAreas()) == 0 || len(graph.GetSkillAreas()) != len(w.solver.View.SkillAreas) {
+		t.Errorf("GetSkillGraph's areas = %v, want an area of each of the %d skills", graph.GetSkillAreas(), len(w.solver.View.SkillAreas))
+	}
+	for skill, area := range w.solver.View.SkillAreas {
+		if graph.GetSkillAreas()[string(skill)] != string(area) {
+			t.Errorf("the area of %s = %q, want %q", skill, graph.GetSkillAreas()[string(skill)], area)
+		}
+	}
 	for _, closed := range []string{"traps", "trap_values", "check"} {
 		if strings.Contains(string(graph.GetSkillGraph().GetJson()), closed) {
 			t.Errorf("the open view of the graph holds %q", closed)
@@ -312,7 +320,7 @@ func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 	}
 
 	none, err := w.packages.GetSkillGraph(ctx, &v1.GetSkillGraphRequest{PackageDigest: string(w.older.Digest)})
-	if err != nil || none.GetSkillGraph() != nil || len(none.GetSkillTiers()) != 0 {
+	if err != nil || none.GetSkillGraph() != nil || len(none.GetSkillTiers()) != 0 || len(none.GetSkillAreas()) != 0 {
 		t.Errorf("GetSkillGraph of a module with no graph = %v, %v", none, err)
 	}
 	techniques, err := w.packages.GetTechniques(ctx, &v1.GetTechniquesRequest{PackageDigest: string(w.older.Digest)})

@@ -45,6 +45,9 @@ type Profile struct {
 	// AgeStatedOn is the day the age was last given, by UTC: a year after it, the
 	// category is refined.
 	AgeStatedOn *time.Time
+	// Goal is the goal for the tutor, its items in order, none while the profile
+	// has no goal.
+	Goal []GoalItem
 	// Consent is the profile's consent, which AccountView and ProfileWithConsent
 	// read.
 	Consent Consent

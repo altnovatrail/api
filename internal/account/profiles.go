@@ -169,3 +169,17 @@ func refusedProfile(ctx context.Context, err error) error {
 	}
 	return refused(ctx, err)
 }
+
+// SetGoal sets the goal for the tutor of a profile, the whole goal, and gives
+// the profile with it: the checks have held the right can_manage, and the
+// goals checks and writes the rest.
+func (s *Service) SetGoal(ctx context.Context, req *v1.SetGoalRequest) (*v1.SetGoalResponse, error) {
+	if s.goals == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, "no goals are configured")
+	}
+	p, err := s.goals.SetGoal(ctx, req.GetProfileId(), req.GetGoal())
+	if err != nil {
+		return nil, err
+	}
+	return &v1.SetGoalResponse{Profile: s.profile(p)}, nil
+}
