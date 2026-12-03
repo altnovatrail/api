@@ -158,6 +158,10 @@ func grownUpTaken(req *v1.AskGrownUpRequest) error {
 	if ppm := req.GetPixelsPerMm(); notFinite(ppm) || ppm < 0 || ppm > maxPixelsPerMM {
 		return rpc.Malformed("pixels_per_mm")
 	}
+	if req.GetFreeBelow() == nil && req.GetFreeRight() == nil {
+		return nil
+	}
+	// A band begins past the crop's edge: its size is the PNG's own.
 	crop, err := png.DecodeConfig(bytes.NewReader(req.GetWork().GetPaper().GetCrop()))
 	if err != nil {
 		return rpc.Malformed("work")
@@ -173,13 +177,17 @@ func grownUpTaken(req *v1.AskGrownUpRequest) error {
 
 // bandTaken says whether a band of free sheet beyond the crop is one the
 // contract takes: none, or one of finite ends that begins past the crop's
-// edge, ends past its beginning, at most maxBand on and maxBandEnd at most.
+// edge, ends a pixel or more past its beginning, at most maxBand on and
+// maxBandEnd at most.
 func bandTaken(b *v1.FreeBand, edge int) bool {
 	if b == nil {
 		return true
 	}
-	from, to := b.GetFrom(), b.GetTo()
-	return !notFinite(from) && !notFinite(to) && from >= float32(edge) && to > from && to-from <= maxBand && to <= maxBandEnd
+	if notFinite(b.GetFrom()) || notFinite(b.GetTo()) {
+		return false
+	}
+	from, to := float64(b.GetFrom()), float64(b.GetTo())
+	return from >= float64(edge) && to-from >= 1 && to-from <= maxBand && to <= maxBandEnd
 }
 
 // bandOf is a band of free sheet as tutor takes it: the zero band for none.
