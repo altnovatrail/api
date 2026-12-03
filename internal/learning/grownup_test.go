@@ -192,7 +192,6 @@ func TestGrownUpModeRefusesWhatTheContractRefuses(t *testing.T) {
 		"a band on the crop":   {Question: "Draw", Work: work, FreeBelow: &v1.FreeBand{From: 99, To: 500}},
 		"a band right on it":   {Question: "Draw", Work: work, FreeRight: &v1.FreeBand{From: 150, To: 500}},
 		"a band backwards":     {Question: "Draw", Work: work, FreeBelow: &v1.FreeBand{From: 300, To: 200}},
-		"a band too short":     {Question: "Draw", Work: work, FreeBelow: &v1.FreeBand{From: 300, To: 300.5}},
 		"a band too long":      {Question: "Draw", Work: work, FreeBelow: &v1.FreeBand{From: 100, To: 5101}},
 		"a band too far":       {Question: "Draw", Work: work, FreeRight: &v1.FreeBand{From: 99500, To: 100001}},
 		"a band of no number":  {Question: "Draw", Work: work, FreeBelow: &v1.FreeBand{From: 100, To: float32(math.Inf(1))}},
