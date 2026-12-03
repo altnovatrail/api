@@ -86,8 +86,7 @@ func TestGrownUpModeIsOneCallOfTheDrawing(t *testing.T) {
 	turns := []*v1.TutorTurn{{Learner: true, Text: "Show the answer"}, {Text: "Here it is."}}
 	const question = "Write the whole solution\nunder the sum"
 	req := &v1.AskGrownUpRequest{ProfileId: l.adult, AttemptId: a, IdempotencyKey: key, Question: question, Turns: turns,
-		Strokes: strokes, Work: paperWork(t, formulaStatement, pngOf(t, 200, 100)), WordsLanguage: "ru", PixelsPerMm: 4.5,
-		FreeBelow: &v1.FreeBand{From: 120, To: 900}}
+		Strokes: strokes, Work: paperWork(t, formulaStatement, pngOf(t, 200, 100)), WordsLanguage: "ru", PixelsPerMm: 4.5}
 	res, err := w.attempts.AskGrownUp(l.ctx, req)
 	if err != nil || res.GetWords() != drawnAct.Words || res.GetOutcome() != nil || res.GetRepeated() {
 		t.Fatalf("the answer = %v, %v; want the act", res, err)
@@ -104,8 +103,8 @@ func TestGrownUpModeIsOneCallOfTheDrawing(t *testing.T) {
 	r := d.asked[0]
 	if r.Question != question || r.Language != "ru" || len(r.Turns) != 2 || !r.Turns[0].Learner || r.Turns[1].Text != "Here it is." ||
 		len(r.Statement) == 0 || len(r.Work) == 0 || len(r.Strokes) != 2 || r.Strokes[1].ID != 2 || r.Strokes[0].Points[3] != 40 ||
-		r.Route.Category != "adult" || r.PixelsPerMM != 4.5 || r.FreeBelow != (tutor.FreeBand{From: 120, To: 900}) || r.FreeRight != (tutor.FreeBand{}) {
-		t.Errorf("the call = %+v, want the request, the conversation, both crops, the strokes, the scale and the free sheet, in Russian", r)
+		r.Route.Category != "adult" || r.PixelsPerMM != 4.5 {
+		t.Errorf("the call = %+v, want the request, the conversation, both crops, the strokes and the scale, in Russian", r)
 	}
 	var open bool
 	if err := w.pool.QueryRow(t.Context(), `SELECT close_reason IS NULL FROM attempts WHERE id = $1`, a).Scan(&open); err != nil || !open {
@@ -151,9 +150,8 @@ func TestGrownUpModeIsOneCallOfTheDrawing(t *testing.T) {
 // A request of grown-up mode takes what the contract takes: a request as a
 // question to the tutor has it, a conversation of at most 8 turns of at most
 // 1000 code points, a work of paper with both crops, at most 3000 strokes of
-// pairs of finite coordinates, at most 128 points each, a well-formed
-// words_language, and bands of free sheet past the crop's edge, at most 5000
-// long, ending by 100000. No call goes for any of them.
+// pairs of finite coordinates, at most 128 points each, and a well-formed
+// words_language. No call goes for any of them.
 func TestGrownUpModeRefusesWhatTheContractRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -189,12 +187,6 @@ func TestGrownUpModeRefusesWhatTheContractRefuses(t *testing.T) {
 		"a scale below 0":      {Question: "Draw", Work: work, PixelsPerMm: -1},
 		"a scale past 100":     {Question: "Draw", Work: work, PixelsPerMm: 101},
 		"a scale of no number": {Question: "Draw", Work: work, PixelsPerMm: float32(math.NaN())},
-		"a band on the crop":   {Question: "Draw", Work: work, FreeBelow: &v1.FreeBand{From: 99, To: 500}},
-		"a band right on it":   {Question: "Draw", Work: work, FreeRight: &v1.FreeBand{From: 150, To: 500}},
-		"a band backwards":     {Question: "Draw", Work: work, FreeBelow: &v1.FreeBand{From: 300, To: 200}},
-		"a band too long":      {Question: "Draw", Work: work, FreeBelow: &v1.FreeBand{From: 100, To: 5101}},
-		"a band too far":       {Question: "Draw", Work: work, FreeRight: &v1.FreeBand{From: 99500, To: 100001}},
-		"a band of no number":  {Question: "Draw", Work: work, FreeBelow: &v1.FreeBand{From: 100, To: float32(math.Inf(1))}},
 	} {
 		req.ProfileId, req.AttemptId, req.IdempotencyKey = l.adult, a, uuid.NewString()
 		if _, err := w.attempts.AskGrownUp(l.ctx, req); connect.CodeOf(err) != connect.CodeInvalidArgument {
