@@ -1,7 +1,9 @@
 package learning
 
 import (
+	"bytes"
 	"context"
+	"image/png"
 	"math"
 	"slices"
 	"time"
@@ -24,6 +26,11 @@ const (
 	maxStrokePoints = 128
 	// maxPixelsPerMM bounds the scale of the crop a request gives.
 	maxPixelsPerMM = 100
+	// maxBand and maxBandEnd bound a band of free sheet beyond the crop: how
+	// long it may be, and how far from the crop's origin it may end, in its
+	// pixels.
+	maxBand    = 5000
+	maxBandEnd = 100000
 )
 
 // sheetDrawer is the drawing of grown-up mode, as the gate of admission does it
@@ -128,8 +135,9 @@ func (a *AttemptService) AskGrownUp(ctx context.Context, req *v1.AskGrownUpReque
 // grownUpTaken checks req by the contract's bounds before anything is read: the
 // request and the conversation as a question to the tutor has them, the work
 // of paper, and at most maxSheetStrokes strokes, each of pairs of finite
-// coordinates, at most maxStrokePoints points, and a scale of 0 or above 0 to
-// maxPixelsPerMM. They reach a model as data.
+// coordinates, at most maxStrokePoints points, a scale of 0 or above 0 to
+// maxPixelsPerMM, and each band of free sheet beyond the crop by bandTaken.
+// They reach a model as data.
 func grownUpTaken(req *v1.AskGrownUpRequest) error {
 	if err := questionTaken(req.GetQuestion(), req.GetTurns()); err != nil {
 		return err
@@ -150,7 +158,33 @@ func grownUpTaken(req *v1.AskGrownUpRequest) error {
 	if ppm := req.GetPixelsPerMm(); notFinite(ppm) || ppm < 0 || ppm > maxPixelsPerMM {
 		return rpc.Malformed("pixels_per_mm")
 	}
+	crop, err := png.DecodeConfig(bytes.NewReader(req.GetWork().GetPaper().GetCrop()))
+	if err != nil {
+		return rpc.Malformed("work")
+	}
+	if !bandTaken(req.GetFreeBelow(), crop.Height) {
+		return rpc.Malformed("free_below")
+	}
+	if !bandTaken(req.GetFreeRight(), crop.Width) {
+		return rpc.Malformed("free_right")
+	}
 	return nil
+}
+
+// bandTaken says whether a band of free sheet beyond the crop is one the
+// contract takes: none, or one of finite ends that begins past the crop's
+// edge, ends past its beginning, at most maxBand on and maxBandEnd at most.
+func bandTaken(b *v1.FreeBand, edge int) bool {
+	if b == nil {
+		return true
+	}
+	from, to := b.GetFrom(), b.GetTo()
+	return !notFinite(from) && !notFinite(to) && from >= float32(edge) && to > from && to-from <= maxBand && to <= maxBandEnd
+}
+
+// bandOf is a band of free sheet as tutor takes it: the zero band for none.
+func bandOf(b *v1.FreeBand) tutor.FreeBand {
+	return tutor.FreeBand{From: b.GetFrom(), To: b.GetTo()}
 }
 
 // notFinite says whether a coordinate is no number of the plane.
@@ -183,7 +217,8 @@ func (s *Service) drawingAsked(ctx context.Context, tx pgx.Tx, req *v1.AskGrownU
 	}
 	work := req.GetWork().GetPaper()
 	d.request = tutor.GrownUpRequest{Route: route, Question: req.GetQuestion(), Turns: turnsOf(req.GetTurns()),
-		Statement: work.GetStatement(), Work: work.GetCrop(), Language: language, PixelsPerMM: req.GetPixelsPerMm()}
+		Statement: work.GetStatement(), Work: work.GetCrop(), Language: language, PixelsPerMM: req.GetPixelsPerMm(),
+		FreeBelow: bandOf(req.GetFreeBelow()), FreeRight: bandOf(req.GetFreeRight())}
 	for _, st := range req.GetStrokes() {
 		d.request.Strokes = append(d.request.Strokes, tutor.SheetStroke{ID: st.GetId(), Points: st.GetPoints()})
 		d.named = append(d.named, st.GetId())
