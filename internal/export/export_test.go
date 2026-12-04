@@ -290,6 +290,26 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The portrait's letter, the profile's last, naming a skill and an area, with
+	// a book and the skill where it is hard; a report of a problem with it, of no
+	// attempt and its words longer than a reply's, and one with the tutor's
+	// answer to a question on the page.
+	module := string(choices.View.Manifest.ID)
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		_, err := store.ReplaceLetter(ctx, tx, profile, nil, store.Letter{Paragraphs: [][]store.LetterPiece{
+			{{Text: "It went best in "}, {Text: "adding", Skill: module + "/skill/adding"}, {Text: "."}},
+			{{Text: "It was hard in "}, {Text: "numbers", Area: "numbers"}, {Text: "."}},
+			{{Text: "Keep a few tasks a day."}},
+		}, Books: []store.LetterBook{{Module: module, Title: "A Book of Sums", Author: "A. Writer", Why: "It adds by steps."}},
+			HardSkill: module + "/skill/adding", WrittenAt: time.Now(), Language: "en", TaskCount: 12, EssayCount: 1})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO problem_reports (account_id, profile_id, reply, words, kind, text, created_at)
+		VALUES ($1, $2, 'portrait_letter', $3, 'wrong', '', now())`, account, profile, strings.Repeat("w", 8000))
+	exec(`INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, words, kind, text, created_at)
+		VALUES ($1, $2, $3, 'answer', 'Look at the tens.', 'unclear', '', now())`, account, profile, page[0])
 
 	checks := schemas(t)
 	var part, accountPart []byte
@@ -316,6 +336,25 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	}
 	if err := checks["profile.schema.json"].Validate(got); err != nil {
 		t.Errorf("the profile's file breaks its schema: %v\n%s", err, files["profiles/"+profile+".json"])
+	}
+	letter, ok := got["portrait_letter"].(map[string]any)
+	if !ok || len(letter["paragraphs"].([]any)) != 3 || len(letter["books"].([]any)) != 1 || letter["hard_skill"] != module+"/skill/adding" ||
+		letter["language"] != "en" || letter["task_count"] != float64(12) || letter["essay_count"] != float64(1) || letter["written_at"] == nil {
+		t.Fatalf("the portrait's letter = %v", got["portrait_letter"])
+	}
+	if p := letter["paragraphs"].([]any)[1].(map[string]any)["pieces"].([]any)[1].(map[string]any); p["area"] != "numbers" || p["skill"] != nil {
+		t.Errorf("the piece naming an area = %v", p)
+	}
+	if b := letter["books"].([]any)[0].(map[string]any); b["module_id"] != module || b["why"] != "It adds by steps." {
+		t.Errorf("the book = %v", b)
+	}
+	reports := map[string]map[string]any{}
+	for _, r := range got["problem_reports"].([]any) {
+		reports[r.(map[string]any)["reply"].(string)] = r.(map[string]any)
+	}
+	if len(reports) != 3 || reports["rung"] == nil || reports["answer"]["attempt_id"] != page[0] ||
+		reports["portrait_letter"] == nil || reports["portrait_letter"]["attempt_id"] != nil {
+		t.Errorf("the reports = %v, want of the rung, of the answer on the page and of the letter with no attempt", reports)
 	}
 	if c := got["choices"].([]any)[0].(map[string]any); c["module_id"] != string(choices.View.Manifest.ID) || c["goal_item"] != nil {
 		t.Errorf("the choice = %v, want the module it was among and no item of a goal", c)

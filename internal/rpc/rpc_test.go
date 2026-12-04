@@ -807,3 +807,31 @@ func TestARightByTheActionIsTheActions(t *testing.T) {
 	viewer.viewFails.Store(true)
 	refusedAs(t, mapOf(other.profileID, v1.Action_ACTION_LEARNING), connect.CodeUnavailable, v1.Cause_CAUSE_UNSPECIFIED)
 }
+
+// A report of a problem goes by its action beside the portrait's letter alone:
+// a viewer who holds can_view alone reports the letter as an adult, and is
+// denied the learner's action; an action of neither is malformed. Beside an
+// attempt the action is not read: the report takes can_learn, and the viewer
+// has no profile to report on.
+func TestAReportOfTheLetterGoesByTheAction(t *testing.T) {
+	var viewer viewerRights
+	w := newWorld(t, time.Second, func(d *rpc.Deps) {
+		viewer.Rights = d.Rights.(*authz.Rights)
+		d.Rights = &viewer
+	})
+	p := w.person(t, "uid-letter-viewer")
+	attempts := apiv1connect.NewAttemptServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, w.url)))
+	report := func(reply v1.TutorReply, action v1.Action) error {
+		_, err := attempts.ReportProblem(as(t, p.token), &v1.ReportProblemRequest{ProfileId: p.profileID, Reply: reply, Action: action})
+		return err
+	}
+
+	// Let through, the handler of the test's server answers unimplemented.
+	letter := v1.TutorReply_TUTOR_REPLY_PORTRAIT_LETTER
+	refusedAs(t, report(letter, v1.Action_ACTION_ADULT), connect.CodeUnimplemented, v1.Cause_CAUSE_UNSPECIFIED)
+	refusedAs(t, report(letter, v1.Action_ACTION_LEARNING), connect.CodePermissionDenied, v1.Cause_CAUSE_UNSPECIFIED)
+	refusedAs(t, report(letter, v1.Action_ACTION_UNSPECIFIED), connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	for _, action := range []v1.Action{v1.Action_ACTION_ADULT, v1.Action_ACTION_UNSPECIFIED} {
+		refusedAs(t, report(v1.TutorReply_TUTOR_REPLY_RUNG, action), connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
+	}
+}

@@ -142,6 +142,10 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		p.StorageConsents[0].WithdrawnAt == nil || len(p.ProblemReports) != 1 || p.ProblemReports[0].Rung == nil || p.ProblemReports[0].ReviewedAt == nil {
 		t.Errorf("the records of the profile = %+v", p)
 	}
+	// A profile with no portrait's letter is exported with none.
+	if p.PortraitLetter != nil {
+		t.Errorf("the letter of a profile with none = %+v", p.PortraitLetter)
+	}
 	if len(p.Choices) != 1 || p.Choices[0].ReasonCode != exportv9.ChoiceReasonCodeRotation || p.Choices[0].Task == nil ||
 		*p.Choices[0].Task != "example/m/task/t1" || len(p.Choices[0].PackageDigests) != 2 || !p.Choices[0].PackageDigests[0].EngineModule ||
 		p.Choices[0].Grade == nil || !p.Choices[0].PoolWithoutAi || p.Choices[0].Skill == nil {
@@ -214,7 +218,7 @@ func TestAFailedStatementOfTheExportIsAFailure(t *testing.T) {
 	r := newRich(t)
 	for _, failOn := range []string{"FROM accounts WHERE id", "SELECT id FROM profiles WHERE account_id", "FROM consents c",
 		"FROM account_texts", "SELECT active_on", "FROM connected_modules", "FROM lesson_runs WHERE", "FROM engine_choices WHERE",
-		"FROM work_storage_consents", "FROM problem_reports", "FROM attempts WHERE", "kind = 'paper' AND closed_at IS NULL ORDER BY", "sheet_module IS NOT NULL ORDER BY",
+		"FROM work_storage_consents", "FROM problem_reports", "FROM portrait_letters", "FROM attempts WHERE", "kind = 'paper' AND closed_at IS NULL ORDER BY", "sheet_module IS NOT NULL ORDER BY",
 		"FROM attempt_rungs", "FROM submissions", "FROM evidence", "FROM skill_states", "FROM works WHERE"} {
 		err := pgx.BeginFunc(t.Context(), &flaky{Pool: r.pool, failOn: failOn}, func(tx pgx.Tx) error {
 			if _, err := store.ExportProfile(t.Context(), tx, r.account, r.profile); err != nil {

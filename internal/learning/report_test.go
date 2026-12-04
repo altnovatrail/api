@@ -91,3 +91,62 @@ func TestAProblemIsReported(t *testing.T) {
 		t.Errorf("reports kept with no ID = %d, %v; want the first", kept, err)
 	}
 }
+
+// "Something is wrong here" under the portrait's letter is a report of no
+// attempt, by the letter's reader: an adult's action at any profile, a
+// learning action at a profile of the category adult alone. Its words go up to
+// 8000 code points; an attempt it names, an action of neither, a rung and
+// words out of bounds are invalid_argument. A repeat is the same report, and
+// the deletion of the profile keeps it with no ID.
+func TestAProblemWithTheLetterIsReported(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	l := w.learner(t)
+	a := w.begin(t, l, l.adult, "pick").GetAttemptId()
+	report := func(key, profile string, action v1.Action, change func(*v1.ReportProblemRequest)) (*v1.ReportProblemResponse, error) {
+		req := &v1.ReportProblemRequest{ProfileId: profile, IdempotencyKey: key, Reply: v1.TutorReply_TUTOR_REPLY_PORTRAIT_LETTER,
+			Words: strings.Repeat("w", 8000), Kind: v1.ProblemKind_PROBLEM_KIND_WRONG, Action: action}
+		if change != nil {
+			change(req)
+		}
+		return w.attempts.ReportProblem(l.ctx, req)
+	}
+	got, err := report("k-1", l.adult, v1.Action_ACTION_LEARNING, nil)
+	if err != nil || got.GetReportId() == "" {
+		t.Fatalf("the adult learner's report of their letter = %v, %v", got, err)
+	}
+	if again, err := report("k-1", l.adult, v1.Action_ACTION_LEARNING, nil); err != nil || again.GetReportId() != got.GetReportId() {
+		t.Errorf("the repeat = %v, %v; want the same report", again, err)
+	}
+	if _, err := report("k-2", l.child, v1.Action_ACTION_ADULT, nil); err != nil {
+		t.Errorf("an adult's report of a child's letter = %v", err)
+	}
+	if _, err := report("k-3", l.adult, v1.Action_ACTION_ADULT, nil); err != nil {
+		t.Errorf("an adult's report of the adult profile's letter = %v", err)
+	}
+	_, err = report("k-4", l.child, v1.Action_ACTION_LEARNING, nil)
+	refusedAs(t, err, connect.CodePermissionDenied, v1.Cause_CAUSE_UNSPECIFIED)
+	for name, change := range map[string]func(*v1.ReportProblemRequest){
+		"an attempt":       func(r *v1.ReportProblemRequest) { r.AttemptId = a },
+		"no action":        func(r *v1.ReportProblemRequest) { r.Action = v1.Action_ACTION_UNSPECIFIED },
+		"a rung":           func(r *v1.ReportProblemRequest) { r.Rung = 1 },
+		"no words":         func(r *v1.ReportProblemRequest) { r.Words = "" },
+		"8001 code points": func(r *v1.ReportProblemRequest) { r.Words = strings.Repeat("ж", 8001) },
+	} {
+		if _, err := report("k-bad", l.adult, v1.Action_ACTION_ADULT, change); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("a report with %s = %v, want invalid_argument", name, err)
+		}
+	}
+	// The words of a reply of an attempt stay up to 4000 code points.
+	_, err = w.attempts.ReportProblem(l.ctx, &v1.ReportProblemRequest{ProfileId: l.adult, IdempotencyKey: "k-5", AttemptId: a,
+		Reply: v1.TutorReply_TUTOR_REPLY_CORRECT_ANSWER, Words: strings.Repeat("w", 4001), Kind: v1.ProblemKind_PROBLEM_KIND_WRONG,
+		Action: v1.Action_ACTION_ADULT})
+	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	w.exec(t, `DELETE FROM profiles WHERE id = $1`, l.adult)
+	var kept int
+	if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM problem_reports
+		WHERE reply = 'portrait_letter' AND profile_id IS NULL AND attempt_id IS NULL AND char_length(words) = 8000`).Scan(&kept); err != nil || kept != 2 {
+		t.Errorf("reports of the letter kept with no ID = %d, %v; want the adult profile's two", kept, err)
+	}
+}

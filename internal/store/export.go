@@ -31,6 +31,14 @@ func timeOrNil(t *time.Time) *exportv9.Time {
 	return &v
 }
 
+// stringOrNil is s, or nil, an absent field, when it is empty.
+func stringOrNil(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
 func dayOf(t time.Time) exportv9.Day { return exportv9.Day(t.UTC().Format("2006-01-02")) }
 
 // ExportAccount is the account's part of the export: its fields that are no
@@ -219,6 +227,7 @@ func ExportProfile(ctx context.Context, tx pgx.Tx, accountID, profileID string) 
 		func() error { return exportChoices(ctx, tx, profileID, &out) },
 		func() error { return exportStorage(ctx, tx, profileID, &out) },
 		func() error { return exportReports(ctx, tx, profileID, &out) },
+		func() error { return exportLetter(ctx, tx, profileID, &out) },
 		func() error { return exportAttempts(ctx, tx, profileID, &e) },
 		func() error { return exportSheetAttempts(ctx, tx, profileID, &out) },
 		func() error { return exportJournal(ctx, tx, profileID, &out, &e) },
@@ -412,9 +421,13 @@ func exportWorks(ctx context.Context, tx pgx.Tx, profileID string, out *exportv9
 // ReviewWithin is the term the operator reviews a problem report in.
 const ReviewWithin = 3 * 24 * time.Hour
 
+// exportReports is the profile's problem reports, by when they came: those of
+// its attempts, and those of its portrait's letter, which name no attempt. A
+// report of an attempt gone since has none to name, and is not exported.
 func exportReports(ctx context.Context, tx pgx.Tx, profileID string, out *exportv9.Profile) error {
 	rows, err := tx.Query(ctx, `SELECT id, attempt_id, reply, rung, words, kind, text, created_at, reviewed_at
-		FROM problem_reports WHERE profile_id = $1 AND attempt_id IS NOT NULL ORDER BY created_at, id`, profileID)
+		FROM problem_reports WHERE profile_id = $1 AND (attempt_id IS NOT NULL OR reply = 'portrait_letter')
+		ORDER BY created_at, id`, profileID)
 	if err != nil {
 		return fmt.Errorf("store: read the reports: %w", err)
 	}
@@ -435,6 +448,30 @@ func exportReports(ctx context.Context, tx pgx.Tx, profileID string, out *export
 		return fmt.Errorf("store: read the reports: %w", err)
 	}
 	out.ProblemReports = append(out.ProblemReports, list...)
+	return nil
+}
+
+// exportLetter is the profile's portrait's letter, its last, as api keeps it:
+// none while it has none.
+func exportLetter(ctx context.Context, tx pgx.Tx, profileID string, out *exportv9.Profile) error {
+	l, has, err := LetterOf(ctx, tx, profileID)
+	if err != nil || !has {
+		return err
+	}
+	letter := &exportv9.PortraitLetter{Paragraphs: make([]exportv9.LetterParagraph, len(l.Paragraphs)),
+		Books: make([]exportv9.LetterBook, len(l.Books)), HardSkill: stringOrNil(l.HardSkill), WrittenAt: timeOf(l.WrittenAt),
+		TaskCount: int64(l.TaskCount), EssayCount: int64(l.EssayCount), Language: l.Language}
+	for i, paragraph := range l.Paragraphs {
+		pieces := make([]exportv9.LetterPiece, len(paragraph))
+		for j, p := range paragraph {
+			pieces[j] = exportv9.LetterPiece{Text: p.Text, Skill: stringOrNil(p.Skill), Area: stringOrNil(p.Area)}
+		}
+		letter.Paragraphs[i] = exportv9.LetterParagraph{Pieces: pieces}
+	}
+	for i, b := range l.Books {
+		letter.Books[i] = exportv9.LetterBook{ModuleID: b.Module, Title: b.Title, Author: b.Author, Why: b.Why}
+	}
+	out.PortraitLetter = letter
 	return nil
 }
 

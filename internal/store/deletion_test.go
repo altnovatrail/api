@@ -85,6 +85,7 @@ func TestAFailedStatementOfADeletionIsAFailure(t *testing.T) {
 	}{
 		{"INSERT INTO child_consent_records", func(tx pgx.Tx) error { return store.DeleteProfileRows(t.Context(), tx, id) }},
 		{"DELETE FROM profiles", func(tx pgx.Tx) error { return store.DeleteProfileRows(t.Context(), tx, id) }},
+		{"UPDATE problem_reports", func(tx pgx.Tx) error { return store.DeleteProfileRows(t.Context(), tx, id) }},
 		{"UPDATE invite_codes", func(tx pgx.Tx) error { return store.ClearAccount(t.Context(), tx, id) }},
 	} {
 		if err := pgx.BeginFunc(t.Context(), &flaky{Pool: pool, failOn: tc.failOn}, tc.run); !errors.Is(err, errDown) {
@@ -95,5 +96,35 @@ func TestAFailedStatementOfADeletionIsAFailure(t *testing.T) {
 		if err := store.DeleteAccountRow(t.Context(), &flaky{Pool: pool, failOn: failOn}, id); !errors.Is(err, errDown) {
 			t.Errorf("DeleteAccountRow failing on %q = %v, want the failure", failOn, err)
 		}
+	}
+}
+
+// The deletion of a profile keeps its problem reports to their term with
+// neither its ID nor its account's, and leaves the reports of the account's
+// other profiles as they are.
+func TestTheReportsOfAProfileDeletedKeepNoID(t *testing.T) {
+	t.Parallel()
+
+	pool := storetest.DB(t)
+	id := account(t, pool)
+	ctx := t.Context()
+	profiles := make([]string, 2)
+	for i := range profiles {
+		if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
+				voicing_enabled, default_mode, ask_before_showing)
+			VALUES ($1, false, 'Fox', 'under_13', 'US', true, 'by_steps', true) RETURNING id`, id).Scan(&profiles[i]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO problem_reports (account_id, profile_id, reply, words, kind, text, created_at)
+			VALUES ($1, $2, 'portrait_letter', 'The letter.', 'wrong', '', now())`, id, profiles[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return store.DeleteProfileRows(ctx, tx, profiles[0]) }); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, pool, "problem_reports WHERE account_id IS NULL AND profile_id IS NULL") != 1 ||
+		count(t, pool, "problem_reports WHERE account_id IS NOT NULL AND profile_id IS NOT NULL") != 1 {
+		t.Error("want the deleted profile's report kept with no ID, and the other's as it was")
 	}
 }

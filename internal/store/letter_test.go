@@ -3,9 +3,11 @@ package store_test
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/altnovatrail/spec/types/exportv9"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
@@ -114,5 +116,91 @@ func TestTheTasksAfterALetterAreThoseClosedAfterIt(t *testing.T) {
 	}
 	if want := []string{ids["after"], ids["wrong"]}; !reflect.DeepEqual(have, want) {
 		t.Errorf("the tasks after = %v, want %v", have, want)
+	}
+}
+
+// A report of a problem with the portrait's letter names no attempt and keeps
+// up to 8000 characters of its words, while a report on an attempt keeps up to
+// 4000, as the database holds them.
+func TestAReportOfTheLetterKeepsItsBounds(t *testing.T) {
+	t.Parallel()
+
+	r := newRich(t)
+	write := func(rep store.Report) error {
+		rep.Kind, rep.CreatedAt = "wrong", time.Now()
+		return pgx.BeginFunc(t.Context(), r.pool, func(tx pgx.Tx) error {
+			_, err := store.WriteReport(t.Context(), tx, r.account, r.profile, rep)
+			return err
+		})
+	}
+	if err := write(store.Report{Reply: "portrait_letter", Words: strings.Repeat("w", 8000)}); err != nil {
+		t.Errorf("a report of the letter of 8000 characters = %v", err)
+	}
+	var attempt *string
+	if err := r.pool.QueryRow(t.Context(), `SELECT attempt_id FROM problem_reports WHERE reply = 'portrait_letter'`).Scan(&attempt); err != nil ||
+		attempt != nil {
+		t.Errorf("the report of the letter names the attempt %v, %v", attempt, err)
+	}
+	for name, bad := range map[string]store.Report{
+		"of the letter, 8001 characters": {Reply: "portrait_letter", Words: strings.Repeat("w", 8001)},
+		"of the letter, with an attempt": {Reply: "portrait_letter", Words: "w", AttemptID: r.attempt},
+		"of an attempt, 4001 characters": {Reply: "correct_answer", Words: strings.Repeat("w", 4001), AttemptID: r.attempt},
+		"of the letter, with no words":   {Reply: "portrait_letter"},
+		"of an attempt, naming none":     {Reply: "correct_answer", Words: "w"},
+	} {
+		if err := write(bad); err == nil {
+			t.Errorf("a report %s was kept", name)
+		}
+	}
+}
+
+// The export carries the profile's portrait's letter as it was written — its
+// pieces naming a skill or an area, its books, the skill where it is hard —,
+// and a report of a problem with it, which names no attempt.
+func TestTheExportCarriesTheLetter(t *testing.T) {
+	t.Parallel()
+
+	r := newRich(t)
+	at := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	err := pgx.BeginFunc(t.Context(), r.pool, func(tx pgx.Tx) error {
+		if _, err := store.ReplaceLetter(t.Context(), tx, r.profile, nil, store.Letter{Paragraphs: [][]store.LetterPiece{
+			{{Text: "Most in "}, {Text: "Adding", Skill: "example/m/skill/adding"}}, {{Text: "Hard in "}, {Text: "numbers", Area: "numbers"}},
+			{{Text: "Advice."}}}, Books: []store.LetterBook{{Module: "example/m", Title: "One", Author: "A. Example", Why: "Why."}},
+			HardSkill: "example/m/skill/adding", WrittenAt: at, Language: "ru-RU", TaskCount: 12, EssayCount: 1}); err != nil {
+			return err
+		}
+		_, err := store.WriteReport(t.Context(), tx, r.account, r.profile, store.Report{Reply: "portrait_letter", Words: "The letter.",
+			Kind: "wrong", CreatedAt: at})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p exportv9.Profile
+	if err := pgx.BeginFunc(t.Context(), r.pool, func(tx pgx.Tx) error {
+		e, err := store.ExportProfile(t.Context(), tx, r.account, r.profile)
+		p = e.Profile
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	skill, area, hard := "example/m/skill/adding", "numbers", "example/m/skill/adding"
+	want := &exportv9.PortraitLetter{Paragraphs: []exportv9.LetterParagraph{
+		{Pieces: []exportv9.LetterPiece{{Text: "Most in "}, {Text: "Adding", Skill: &skill}}},
+		{Pieces: []exportv9.LetterPiece{{Text: "Hard in "}, {Text: "numbers", Area: &area}}},
+		{Pieces: []exportv9.LetterPiece{{Text: "Advice."}}},
+	}, Books: []exportv9.LetterBook{{ModuleID: "example/m", Title: "One", Author: "A. Example", Why: "Why."}},
+		HardSkill: &hard, WrittenAt: "2026-06-10T12:00:00Z", TaskCount: 12, EssayCount: 1, Language: "ru-RU"}
+	if !reflect.DeepEqual(p.PortraitLetter, want) {
+		t.Errorf("the letter exported = %+v, want %+v", p.PortraitLetter, want)
+	}
+	var letterReports int
+	for _, report := range p.ProblemReports {
+		if report.Reply == exportv9.ProblemReportReplyPortraitLetter && report.AttemptID == nil && report.Rung == nil {
+			letterReports++
+		}
+	}
+	if len(p.ProblemReports) != 2 || letterReports != 1 {
+		t.Errorf("the reports = %+v, want the rung's and the letter's, of no attempt", p.ProblemReports)
 	}
 }
