@@ -125,7 +125,7 @@ func (s *Service) goalFits(ctx context.Context, tx pgx.Tx, profileID string, cat
 			if err != nil {
 				return err
 			}
-			if !list[formatv0.Area(item.Area)] {
+			if _, ok := list[formatv0.Area(item.Area)]; !ok {
 				return rpc.Malformed("goal")
 			}
 			continue
@@ -174,12 +174,13 @@ func hasSkill(skills map[formatv0.SkillID]formatv0.Skill, id formatv0.SkillID) b
 	return ok
 }
 
-// areas is the module format's closed list of areas, the codes of its
-// areas.yaml at the tag of spec api pins.
-var areas = sync.OnceValues(func() (map[formatv0.Area]bool, error) { return readAreas(spec.Format) })
+// areas is the module format's closed list of areas, each code of its
+// areas.yaml at the tag of spec api pins with the area's titles.
+var areas = sync.OnceValues(func() (map[formatv0.Area]formatv0.AreaTitles, error) { return readAreas(spec.Format) })
 
-// readAreas is the codes of the areas of areas.yaml of the module format fsys.
-func readAreas(fsys fs.FS) (map[formatv0.Area]bool, error) {
+// readAreas is the areas of areas.yaml of the module format fsys, by code, with
+// their titles.
+func readAreas(fsys fs.FS) (map[formatv0.Area]formatv0.AreaTitles, error) {
 	data, err := fs.ReadFile(fsys, "areas.yaml")
 	if err != nil {
 		return nil, fmt.Errorf("learning: read the areas: %w", err)
@@ -188,9 +189,9 @@ func readAreas(fsys fs.FS) (map[formatv0.Area]bool, error) {
 	if err := consentage.FromYAML(data, &list); err != nil {
 		return nil, fmt.Errorf("learning: read the areas: %w", err)
 	}
-	out := map[formatv0.Area]bool{}
-	for area := range list.Areas {
-		out[area] = true
+	out := map[formatv0.Area]formatv0.AreaTitles{}
+	for area, entry := range list.Areas {
+		out[area] = entry.Title
 	}
 	return out, nil
 }

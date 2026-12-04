@@ -89,12 +89,8 @@ func (p *ProgressService) GetMapHistory(ctx context.Context, req *v1.GetMapHisto
 	if err != nil {
 		return nil, refused(ctx, err)
 	}
-	if history.Keeps() {
-		if err := s.write(ctx, func(tx pgx.Tx, _ time.Time) error {
-			return s.model.KeepHistory(ctx, tx, profileID, history)
-		}); err != nil {
-			return nil, err
-		}
+	if err := s.keepHistory(ctx, profileID, history); err != nil {
+		return nil, err
 	}
 	return answer, nil
 }

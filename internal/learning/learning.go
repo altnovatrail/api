@@ -71,6 +71,8 @@ type Service struct {
 	// drawer draws the tutor's act of grown-up mode, on a task from paper or of a
 	// module: the gate's tutor.
 	drawer sheetDrawer
+	// letters writes the portrait's letter: the gate's tutor.
+	letters letterWriter
 	// reading is the mode tutor reads handwriting by, the gate's, which says how
 	// many observations a reading gives.
 	reading tutor.Reading
@@ -145,7 +147,8 @@ func WithDebug(d *debug.Store) Option { return func(s *Service) { s.debug = d } 
 // WithTutor is what reads the sheets and the essays,
 // assesses the essays by their rubrics, words the tutor's words, those after a
 // correct answer too, finds the tasks on the photo of a page, checks a task
-// from paper, words its tutor's words and draws its act of grown-up mode, and
+// from paper, words its tutor's words, draws its act of grown-up mode and
+// writes the portrait's letter, and
 // says which kinds of reading are admitted, in place of the gate's tutor: the
 // dev mode's stub, which calls no provider and admits an essay and its
 // assessment itself.
@@ -160,10 +163,11 @@ func WithTutor(t interface {
 	paperChecker
 	paperTeller
 	sheetDrawer
+	letterWriter
 }) Option {
 	return func(s *Service) {
-		s.reader, s.teller, s.praiser, s.admits, s.essay, s.assessor, s.finder, s.paper, s.paperWords, s.drawer, s.stubbed =
-			t, t, t, t, t, t, t, t, t, t, true
+		s.reader, s.teller, s.praiser, s.admits, s.essay, s.assessor, s.finder, s.paper, s.paperWords, s.drawer, s.letters, s.stubbed =
+			t, t, t, t, t, t, t, t, t, t, t, true
 	}
 }
 
@@ -209,6 +213,10 @@ func (g gateTutor) TellCorrectWords(ctx context.Context, c tutor.CorrectRequest,
 	return g.Gate.TellCorrectWords(ctx, c)
 }
 
+func (g gateTutor) WriteLetter(ctx context.Context, r tutor.LetterRequest, _ string) tutor.LetterAnswer {
+	return g.Gate.WriteLetter(ctx, r)
+}
+
 // New is the Service of the packages of set, which asks gate before a task that
 // AI checks; its handlers run on the database they are given. A binary that
 // recorded no version of module-kit is refused, before anything is opened:
@@ -218,7 +226,7 @@ func (g gateTutor) TellCorrectWords(ctx context.Context, c tutor.CorrectRequest,
 func New(set *packages.Set, gate *admission.Gate, opts ...Option) (*Service, error) {
 	s := &Service{set: set, reader: gateTutor{gate}, teller: gateTutor{gate}, praiser: gateTutor{gate},
 		admits: gateTutor{gate}, essay: gateTutor{gate}, assessor: gateTutor{gate},
-		finder: gateTutor{gate}, paper: gateTutor{gate}, paperWords: gateTutor{gate}, drawer: gateTutor{gate}, texts: legal.Spec(), now: time.Now, moduleKit: version.ModuleKit(),
+		finder: gateTutor{gate}, paper: gateTutor{gate}, paperWords: gateTutor{gate}, drawer: gateTutor{gate}, letters: gateTutor{gate}, texts: legal.Spec(), now: time.Now, moduleKit: version.ModuleKit(),
 		engine: version.Engine(), goingFor: config.DefaultRequestTimeout,
 		paperGoingFor: config.DefaultPaperRequestTimeout, grownUpGoingFor: config.DefaultGrownUpRequestTimeout}
 	for _, opt := range opts {

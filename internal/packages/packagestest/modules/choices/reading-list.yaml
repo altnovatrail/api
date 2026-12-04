@@ -1,0 +1,19 @@
+# Four made-up books: one for each skill with a verdict, one for the area of both, and one for an
+# area no skill of the module stands in.
+books:
+  - title: "Which Is More?"
+    author: "A. Example"
+    helps: "Short games of comparing two amounts, one pair at a time."
+    skills: [comparing]
+  - title: "Counting Together"
+    author: "B. Sample"
+    helps: "Ways of putting two small numbers together and counting them all."
+    skills: [adding]
+  - title: "Numbers Around Us"
+    author: "C. Placeholder"
+    helps: "Numbers found at home and outside, for a reader who likes to count things."
+    areas: [numbers]
+  - title: "Knights and Puzzles"
+    author: "D. Sample"
+    helps: "Short logic puzzles told as stories."
+    areas: [logic]

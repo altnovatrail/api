@@ -323,8 +323,8 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	// The profile's goal is the one in force, its items in order; the goal set is an
 	// entry of the log with neither module nor package, and every other entry
 	// names both. The state names the module of the log, not the goal set's.
-	if g, ok := got["format"].(float64); !ok || g != 8 {
-		t.Errorf("the profile's format = %v, want 8", got["format"])
+	if g, ok := got["format"].(float64); !ok || g != 9 {
+		t.Errorf("the profile's format = %v, want 9", got["format"])
 	}
 	if g, ok := got["goal"].([]any); !ok || len(g) != 2 || g[0].(map[string]any)["skill"] != string(choices.View.Manifest.ID)+"/skill/adding" ||
 		g[1].(map[string]any)["area"] != "numbers" || len(g[0].(map[string]any)) != 1 || len(g[1].(map[string]any)) != 1 {

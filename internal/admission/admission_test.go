@@ -149,14 +149,14 @@ func TestTheReportSaysWhatWasDeclared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (admission.Report{TableVersion: "0.7", FactsFile: true, Rung: "author", RungSet: true, Reading: "single"}); r != want {
+	if want := (admission.Report{TableVersion: "0.8", FactsFile: true, Rung: "author", RungSet: true, Reading: "single"}); r != want {
 		t.Errorf("Report = %+v, want %+v", r, want)
 	}
 	_, r, err = admission.Load(config.Admission{Rung: config.RungFull})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (admission.Report{TableVersion: "0.7", Rung: "full", Reading: "single"}); r != want {
+	if want := (admission.Report{TableVersion: "0.8", Rung: "full", Reading: "single"}); r != want {
 		t.Errorf("Report of nothing declared = %+v, want %+v", r, want)
 	}
 }
@@ -994,5 +994,58 @@ func TestTheGateOfTheDebugMode(t *testing.T) {
 	}
 	if m := load(t, keyed(t, file(t, adultFacts), "full")).Admitted(tutor.CallFinding); len(m) != 0 {
 		t.Error("the stage full admitted the finding")
+	}
+}
+
+// The letter is admitted where tutor chooses an entry for its call. It is
+// open, as the stub of the dev mode reads it, where tutor does or refuses it
+// for want of an admitted model alone: on the stub, whose key stands for the
+// platform's, the table opens it to an adult with the facts, at either stage,
+// since the stage is the model's, whatever the list; a child, and an adult with
+// no facts, have it closed. tutor refuses a request with no skill before any
+// call.
+func TestTheGateAdmitsTheLetterWhereTutorChooses(t *testing.T) {
+	t.Parallel()
+
+	stub := func(rung string, facts ...string) config.Admission {
+		t.Helper()
+		environ := []string{"API_TUTOR_STUB=1", "API_ADMISSION_RUNG=" + rung}
+		for _, f := range facts {
+			environ = append(environ, "API_ADMISSION_FACTS_FILE="+file(t, f))
+		}
+		cfg, err := config.AdmissionFrom(environ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	for name, tc := range map[string]struct {
+		cfg      config.Admission
+		category formatv0.AgeCategory
+		open     bool
+	}{
+		"facts for an adult":          {stub(config.RungAuthor, adultFacts), formatv0.AgeCategoryAdult, true},
+		"facts for an adult, a child": {stub(config.RungAuthor, adultFacts), formatv0.AgeCategoryUnder13, false},
+		"facts at the stage full":     {stub(config.RungFull, adultFacts), formatv0.AgeCategoryAdult, true},
+		"no facts":                    {stub(config.RungAuthor), formatv0.AgeCategoryAdult, false},
+		"keyed, facts for an adult":   {keyed(t, file(t, adultFacts), config.RungAuthor), formatv0.AgeCategoryAdult, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := load(t, tc.cfg)
+			route := tutor.Route{AI: admissionv0.AiRoutePlatformAi, Category: admissionv0.AgeCategory(tc.category)}
+			entry, _, err := admission.TutorOf(g).ChooseCall(tutor.CallLetter, route)
+			chosen := err == nil && len(entry.Models) > 0
+			if got := g.Letter(tc.category, ""); got != chosen {
+				t.Errorf("Letter = %v, but ChooseCall chose an entry: %v", got, chosen)
+			}
+			if got := g.LetterOpen(tc.category, ""); got != (tc.open || chosen) {
+				t.Errorf("LetterOpen(%s) = %v, want %v", tc.category, got, tc.open || chosen)
+			}
+		})
+	}
+	written := load(t, stub(config.RungAuthor, adultFacts)).WriteLetter(t.Context(), tutor.LetterRequest{Route: tutor.Route{
+		AI: admissionv0.AiRoutePlatformAi, Category: admissionv0.AgeCategoryAdult}, Language: "en", Style: "an adult"})
+	if written.Outcome.Kind != tutor.Failed || written.Paragraphs != nil || len(written.Outcome.Usage) != 0 {
+		t.Errorf("WriteLetter with no skill = %+v, want a failure with no call", written)
 	}
 }

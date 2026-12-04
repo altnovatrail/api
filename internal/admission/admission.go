@@ -374,6 +374,29 @@ func (g *Gate) CorrectWords(category formatv0.AgeCategory, ownKeyProvider string
 	return g.chooses(tutor.CallCorrect, g.route(category, ownKeyProvider))
 }
 
+// Letter says whether the portrait's letter is admitted for a learner of
+// category, on the route Reads takes: whether tutor chooses an entry for its
+// call, CallLetter. tutor asks again, of the very model.
+func (g *Gate) Letter(category formatv0.AgeCategory, ownKeyProvider string) bool {
+	return g.chooses(tutor.CallLetter, g.route(category, ownKeyProvider))
+}
+
+// LetterOpen says whether the table opens the portrait's letter, the capability
+// learner_summary, to a learner of category on the route Reads takes, whatever
+// the list of models: tutor chooses an entry for it, or refuses it for want of
+// an admitted model alone. The dev mode's stub writes the letter where it is
+// open, standing for the model the list does not hold yet.
+func (g *Gate) LetterOpen(category formatv0.AgeCategory, ownKeyProvider string) bool {
+	entry, answer, err := g.tutor.ChooseCall(tutor.CallLetter, g.route(category, ownKeyProvider))
+	switch {
+	case err != nil:
+		return false
+	case answer.Admitted:
+		return len(entry.Models) > 0
+	}
+	return answer.Reason != nil && *answer.Reason == table.ReasonModelNotAdmitted
+}
+
 // route is tutor's route for a learner of category: platform AI, or the own key
 // of ownKeyProvider. The choice reads only the key's provider, never the key,
 // which the gate does not hold: a stand-in stands for it.
@@ -453,6 +476,14 @@ func (g *Gate) GrownUp(ctx context.Context, r tutor.GrownUpRequest) tutor.GrownU
 // reach the learner.
 func (g *Gate) TellCorrectWords(ctx context.Context, c tutor.CorrectRequest) tutor.CorrectAnswer {
 	return g.tutor.CorrectAnswerWords(ctx, c)
+}
+
+// WriteLetter asks tutor for the portrait's letter: its three paragraphs, its
+// books and the skill where it is hard, or the outcome of a call that gave
+// none. tutor checks the request before any call and the letter's form after
+// it.
+func (g *Gate) WriteLetter(ctx context.Context, r tutor.LetterRequest) tutor.LetterAnswer {
+	return g.tutor.WriteLetter(ctx, r)
 }
 
 // Price is what tutor expects a call of the kind to cost on the route, by the

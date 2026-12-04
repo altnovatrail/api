@@ -48,13 +48,13 @@ var (
 // method with a rule on a server built without its service's handler, as a
 // test builds one, answers unimplemented once its checks let it through.
 //
-// Eleven methods take one of two rights, by who asks: the export of a profile,
+// Thirteen methods take one of two rights, by who asks: the export of a profile,
 // the storage of works and the listing, reading and erasing of a stored work
 // are the learner's can_learn or the adult's can_manage, and the skill map, the
-// cognitive map, its history, the indicators, the preview of the goal and the
-// share of the quota the learner's can_learn or the adult's can_view. The
-// cognitive map, its history, the indicators and the preview of the goal are
-// asActed: the checks take the right by the action the request names, so a
+// cognitive map, its history, the indicators, the portrait's letter, read and
+// written, the preview of the goal and the share of the quota the learner's
+// can_learn or the adult's can_view. The cognitive map, its history, the
+// indicators, the letter and the preview of the goal are asActed: the checks take the right by the action the request names, so a
 // viewer who holds can_view alone gets through. For the others the table checks
 // can_learn, which the owner holds in the first slice with every other right,
 // and the handler the right its request names.
@@ -122,12 +122,14 @@ var methods = map[string]rule{
 	apiv1connect.PackageServiceGetExamplesProcedure:   openView,
 	apiv1connect.PackageServiceCheckPackagesProcedure: ofAccount,
 
-	apiv1connect.ProgressServiceGetSkillMapProcedure:     toLearn,
-	apiv1connect.ProgressServiceGetProgressProcedure:     toView,
-	apiv1connect.ProgressServiceSetModuleLevelProcedure:  toManage,
-	apiv1connect.ProgressServiceGetCognitiveMapProcedure: asActed,
-	apiv1connect.ProgressServiceGetMapHistoryProcedure:   asActed,
-	apiv1connect.ProgressServiceGetIndicatorsProcedure:   asActed,
+	apiv1connect.ProgressServiceGetSkillMapProcedure:         toLearn,
+	apiv1connect.ProgressServiceGetProgressProcedure:         toView,
+	apiv1connect.ProgressServiceSetModuleLevelProcedure:      toManage,
+	apiv1connect.ProgressServiceGetCognitiveMapProcedure:     asActed,
+	apiv1connect.ProgressServiceGetMapHistoryProcedure:       asActed,
+	apiv1connect.ProgressServiceGetIndicatorsProcedure:       asActed,
+	apiv1connect.ProgressServiceGetPortraitLetterProcedure:   asActed,
+	apiv1connect.ProgressServiceWritePortraitLetterProcedure: asActed,
 
 	apiv1connect.LegalServiceGetLegalTextsProcedure: openView,
 

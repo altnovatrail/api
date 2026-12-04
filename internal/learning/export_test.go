@@ -185,3 +185,24 @@ func (f drawerFunc) GrownUp(ctx context.Context, g tutor.GrownUpRequest, _ strin
 
 // WindowStart is the start of the window of the indicators at now by zone.
 var WindowStart = windowStart
+
+// WithLetters is what writes the portrait's letter, in place of tutor: a
+// test's own, admitted as admits says, so that no test calls a provider.
+func WithLetters(admits func(category formatv0.AgeCategory, ownKeyProvider string) bool,
+	write func(ctx context.Context, r tutor.LetterRequest) tutor.LetterAnswer) Option {
+	return func(s *Service) { s.letters = letterFuncs{admits: admits, write: write} }
+}
+
+// letterFuncs is two functions as a letterWriter.
+type letterFuncs struct {
+	admits func(category formatv0.AgeCategory, ownKeyProvider string) bool
+	write  func(ctx context.Context, r tutor.LetterRequest) tutor.LetterAnswer
+}
+
+func (f letterFuncs) Letter(category formatv0.AgeCategory, ownKeyProvider string) bool {
+	return f.admits(category, ownKeyProvider)
+}
+
+func (f letterFuncs) WriteLetter(ctx context.Context, r tutor.LetterRequest, _ string) tutor.LetterAnswer {
+	return f.write(ctx, r)
+}

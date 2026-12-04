@@ -365,6 +365,11 @@ func TestTheDebugModeRecordsEveryCallOfAModel(t *testing.T) {
 			_, err := w.grownUp(t, l, l.adult, pick, uuid.NewString(), "Solve it on the sheet")
 			return err
 		}, words, &pick, []v1.DebugCallKind{drawn}, nil},
+		{"WritePortraitLetter", func() error {
+			w.portrait(t, l, l.adult, 10)
+			_, err := w.writeLetter(l, l.adult, v1.LetterOccasion_LETTER_OCCASION_MONTH, uuid.NewString())
+			return err
+		}, v1.DebugActionKind_DEBUG_ACTION_KIND_LETTER, &none, []v1.DebugCallKind{v1.DebugCallKind_DEBUG_CALL_KIND_LEARNER_SUMMARY}, nil},
 	} {
 		if err := tc.request(); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
