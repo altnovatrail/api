@@ -56,7 +56,7 @@ SELECT g.profile_id,
 FROM (SELECT DISTINCT profile_id FROM goal_items) g,
     (SELECT date_trunc('second', now()) AS at, extract(epoch FROM date_trunc('second', now()))::bigint AS t) m;
 
-DELETE FROM goal_items;
+DELETE FROM goal_items WHERE true;
 
 -- +goose StatementBegin
 CREATE FUNCTION goal_items_take_none() RETURNS trigger LANGUAGE plpgsql AS $$
