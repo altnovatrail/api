@@ -133,6 +133,7 @@ var methods = map[string]rule{
 	apiv1connect.ProgressServiceGetProgressProcedure:         toView,
 	apiv1connect.ProgressServiceSetModuleLevelProcedure:      toManage,
 	apiv1connect.ProgressServiceGetCognitiveMapProcedure:     asActed,
+	apiv1connect.ProgressServiceGetAbilityProfileProcedure:   asActed,
 	apiv1connect.ProgressServiceGetMapHistoryProcedure:       asActed,
 	apiv1connect.ProgressServiceGetIndicatorsProcedure:       asActed,
 	apiv1connect.ProgressServiceGetPortraitLetterProcedure:   asActed,

@@ -27,11 +27,6 @@ const (
 	letterBooks  = 12
 )
 
-// The rule of the skill where it is hard: of the skills with at least
-// hardAnswers answers in the window, the one with the most answers not right
-// at the first try, once they are more than half of its answers.
-const hardAnswers = 3
-
 // letterSkill is a skill of the map as a letter counts it over the window: what
 // the learner model reads of it now, its module's package, and the counts and
 // traps of the window's answered attempts of its tasks.
@@ -257,24 +252,16 @@ func trapsOf(pkgs []*modulepackage.Package, seen map[string]int) []tutor.LetterT
 	return out
 }
 
-// hardest is the skill where it is hard, by api's rule: of the skills with at
-// least hardAnswers answers in the window, the one with the most answers not
-// right at the first try, once they are more than half of its answers; of two
-// with as many, the one whose traps were seen more often, then the first by ID.
+// hardest is the skill where it is hard of the letter's skills, over the
+// window's answers, by the rule the profile of abilities shares, hardestOf.
 // None when no skill holds.
 func hardest(skills []*letterSkill) string {
-	var best *letterSkill
-	missed := func(sk *letterSkill) int { return sk.counted.Answered - sk.counted.FirstTry }
-	for _, sk := range skills {
-		if sk.counted.Answered < hardAnswers || 2*missed(sk) <= sk.counted.Answered {
-			continue
-		}
-		if best == nil || cmp.Or(cmp.Compare(missed(sk), missed(best)), cmp.Compare(sk.seen, best.seen),
-			strings.Compare(best.id, sk.id)) > 0 {
-			best = sk
-		}
+	tried := make([]triedSkill, len(skills))
+	for i, sk := range skills {
+		tried[i] = triedSkill{id: sk.id, answered: sk.counted.Answered, firstTry: sk.counted.FirstTry, seen: sk.seen}
 	}
-	if best == nil {
+	best, ok := hardestOf(tried)
+	if !ok {
 		return ""
 	}
 	return best.id
