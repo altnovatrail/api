@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altnovatrail/spec/types/exportv8"
+	"github.com/altnovatrail/spec/types/exportv10"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -121,7 +121,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	var e store.ExportedProfile
-	var a exportv8.Account
+	var a exportv10.Account
 	err := pgx.BeginFunc(t.Context(), r.pool, func(tx pgx.Tx) error {
 		var err error
 		if e, err = store.ExportProfile(t.Context(), tx, r.account, r.profile); err != nil {
@@ -134,15 +134,19 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := e.Profile
-	if p.Format != store.ExportFormat || p.ProfileID != exportv8.FileID(r.profile) || !p.Owner || p.Grade == nil || *p.Grade != 4 ||
-		p.Consent.Giver != exportv8.ConsentGiverOwner || len(p.Consent.Texts) != 2 {
+	if p.Format != store.ExportFormat || p.ProfileID != exportv10.FileID(r.profile) || !p.Owner || p.Grade == nil || *p.Grade != 4 ||
+		p.Consent.Giver != exportv10.ConsentGiverOwner || len(p.Consent.Texts) != 2 {
 		t.Errorf("the profile = %+v", p)
 	}
 	if len(p.ConnectedModules) != 1 || len(p.LessonRuns) != 1 || p.LessonRuns[0].EndReason == nil || len(p.StorageConsents) != 1 ||
 		p.StorageConsents[0].WithdrawnAt == nil || len(p.ProblemReports) != 1 || p.ProblemReports[0].Rung == nil || p.ProblemReports[0].ReviewedAt == nil {
 		t.Errorf("the records of the profile = %+v", p)
 	}
-	if len(p.Choices) != 1 || p.Choices[0].ReasonCode != exportv8.ChoiceReasonCodeRotation || p.Choices[0].Task == nil ||
+	// A profile with no portrait's letter is exported with none.
+	if p.PortraitLetter != nil {
+		t.Errorf("the letter of a profile with none = %+v", p.PortraitLetter)
+	}
+	if len(p.Choices) != 1 || p.Choices[0].ReasonCode != exportv10.ChoiceReasonCodeRotation || p.Choices[0].Task == nil ||
 		*p.Choices[0].Task != "example/m/task/t1" || len(p.Choices[0].PackageDigests) != 2 || !p.Choices[0].PackageDigests[0].EngineModule ||
 		p.Choices[0].Grade == nil || !p.Choices[0].PoolWithoutAi || p.Choices[0].Skill == nil {
 		t.Errorf("the choices = %+v", p.Choices)
@@ -162,12 +166,12 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatalf("attempts of paper = %+v", e.PaperAttempts)
 	}
 	pa := e.PaperAttempts[0]
-	if pa.Attempt.AttemptID != exportv8.ID(paper) || pa.Attempt.WrongAnswers != 1 ||
+	if pa.Attempt.AttemptID != exportv10.ID(paper) || pa.Attempt.WrongAnswers != 1 ||
 		pa.Attempt.BegunAt == "" || len(pa.Attempt.Rungs) != 1 || len(pa.Attempt.Submissions) != 1 || len(pa.Answers) != 1 ||
 		string(pa.Answers[0]) != "\x08" || len(e.Observations[paper]) != 1 {
 		t.Errorf("the attempt of paper = %+v, its observations %v", pa, e.Observations[paper])
 	}
-	if len(p.Works) != 1 || p.Works[0].AttemptID != exportv8.FileID(r.attempt) || p.Works[0].Kind != exportv8.WorkKindHandwriting ||
+	if len(p.Works) != 1 || p.Works[0].AttemptID != exportv10.FileID(r.attempt) || p.Works[0].Kind != exportv10.WorkKindHandwriting ||
 		p.Works[0].StoredAt == "" || p.Works[0].SizeBytes != 3 {
 		t.Errorf("the works = %+v", p.Works)
 	}
@@ -175,7 +179,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		p.State.LastSeq != 1 || p.State.LearnerModelVersion != "v0.1.4" {
 		t.Errorf("the records of protobuf = %d observations, %d evidence, state %q, %+v", len(e.Observations[r.attempt]), len(e.Evidence), e.State, p.State)
 	}
-	if a.AccountID != exportv8.ID(r.account) || a.Tariff != "closed_slice" || a.UtcOffsetMinutes == nil || a.DayEndsAt == nil ||
+	if a.AccountID != exportv10.ID(r.account) || a.Tariff != "closed_slice" || a.UtcOffsetMinutes == nil || a.DayEndsAt == nil ||
 		len(a.ProfileIds) != 1 || len(a.Consents) != 3 || len(a.QuotaCounters) != 1 || a.QuotaCounters[0].DayStart != "2026-11-12T05:00:00Z" ||
 		a.QuotaCounters[0].SpentMicroUsd != 21000 || a.QuotaCounters[0].ReservedMicroUsd != 9343 || len(p.QuotaCounters) != 1 ||
 		p.QuotaCounters[0].SpentMicroUsd != 21000 {
@@ -184,9 +188,9 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 	var parent, learner bool
 	for _, c := range a.Consents {
 		switch {
-		case c.Giver == exportv8.ConsentGiverParent && c.RequestCode != nil && c.Form != nil && len(c.Texts) == 1 && c.Texts[0].ID == "parent-consent":
+		case c.Giver == exportv10.ConsentGiverParent && c.RequestCode != nil && c.Form != nil && len(c.Texts) == 1 && c.Texts[0].ID == "parent-consent":
 			parent = true
-		case c.Giver == exportv8.ConsentGiverLearner && c.RequestCode == nil && len(c.Texts) == 1 && c.Texts[0].ID == "teen-consent":
+		case c.Giver == exportv10.ConsentGiverLearner && c.RequestCode == nil && len(c.Texts) == 1 && c.Texts[0].ID == "teen-consent":
 			learner = true
 		}
 	}
@@ -214,7 +218,7 @@ func TestAFailedStatementOfTheExportIsAFailure(t *testing.T) {
 	r := newRich(t)
 	for _, failOn := range []string{"FROM accounts WHERE id", "SELECT id FROM profiles WHERE account_id", "FROM consents c",
 		"FROM account_texts", "SELECT active_on", "FROM connected_modules", "FROM lesson_runs WHERE", "FROM engine_choices WHERE",
-		"FROM work_storage_consents", "FROM problem_reports", "FROM attempts WHERE", "kind = 'paper' AND closed_at IS NULL ORDER BY", "sheet_module IS NOT NULL ORDER BY",
+		"FROM work_storage_consents", "FROM problem_reports", "FROM portrait_letters", "FROM attempts WHERE", "kind = 'paper' AND closed_at IS NULL ORDER BY", "sheet_module IS NOT NULL ORDER BY",
 		"FROM attempt_rungs", "FROM submissions", "FROM evidence", "FROM skill_states", "FROM works WHERE"} {
 		err := pgx.BeginFunc(t.Context(), &flaky{Pool: r.pool, failOn: failOn}, func(tx pgx.Tx) error {
 			if _, err := store.ExportProfile(t.Context(), tx, r.account, r.profile); err != nil {
@@ -529,10 +533,10 @@ func TestTheExportReadsASegmentAndAnEssay(t *testing.T) {
 		t.Errorf("the segment = %+v, want segment 2 of the run %s", got.Segment, run)
 	}
 	essays := got.EssaySubmissions
-	if len(essays) != 2 || len(got.Submissions) != 0 || essays[0].End != exportv8.RubricSubmissionEndFeedback ||
-		len(essays[0].CriterionMarks) != 2 || essays[0].CriterionMarks[1] != exportv8.RubricSubmissionCriterionMarksNotAssessed ||
-		essays[0].FeedbackSource == nil || *essays[0].FeedbackSource != exportv8.RubricSubmissionFeedbackSourceModel ||
-		essays[1].End != exportv8.RubricSubmissionEndUnreadable || essays[1].FeedbackSource != nil {
+	if len(essays) != 2 || len(got.Submissions) != 0 || essays[0].End != exportv10.RubricSubmissionEndFeedback ||
+		len(essays[0].CriterionMarks) != 2 || essays[0].CriterionMarks[1] != exportv10.RubricSubmissionCriterionMarksNotAssessed ||
+		essays[0].FeedbackSource == nil || *essays[0].FeedbackSource != exportv10.RubricSubmissionFeedbackSourceModel ||
+		essays[1].End != exportv10.RubricSubmissionEndUnreadable || essays[1].FeedbackSource != nil {
 		t.Errorf("the essay's submissions = %+v, its submissions with a verdict %+v", essays, got.Submissions)
 	}
 }

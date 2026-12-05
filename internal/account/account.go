@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/altnovatrail/api/internal/authz"
 	"github.com/altnovatrail/api/internal/consentage"
@@ -72,13 +73,16 @@ func WithForms(store forms.Store) Option { return func(s *Service) { s.forms = s
 func WithExport(x *export.Exporter) Option { return func(s *Service) { s.export = x } }
 
 // Goals sets the goal for the tutor of a profile, checked against the
-// packages the image holds: learning.Goals.
+// packages the image holds, and checks its end: learning.Goals.
 type Goals interface {
 	SetGoal(ctx context.Context, profileID string, goal *v1.Goal) (store.Profile, error)
+	// EndGoal checks the end of the profile's goal, ends it when it is over and
+	// says whether it did.
+	EndGoal(ctx context.Context, profileID string) (bool, error)
 }
 
-// WithGoals is what sets the goals for the tutor; with none, SetGoal is refused
-// unimplemented.
+// WithGoals is what sets the goals for the tutor and checks their ends; with
+// none, SetGoal is refused unimplemented and GetAccount checks no end.
 func WithGoals(g Goals) Option { return func(s *Service) { s.goals = g } }
 
 // OffDeployment says api runs off a deployment, as serve does on the dev
@@ -98,13 +102,42 @@ func New(db rpc.DB, rights Rights, signin deletion.Signin, options ...Option) *S
 }
 
 // GetAccount gives the account of the caller: whether its PIN is set, its
-// profiles, with their open attempts and lesson runs, and its consents for a
-// child with no profile.
+// profiles, with their open attempts and lesson runs, their goals for the
+// tutor and the ends of their goals, and its consents for a child with no
+// profile. It reads each goal once its end is checked, and so ends a goal that
+// is over, and deletes the ends of the account's goals kept their term; a
+// check that fails is noted in the request's line and leaves its goal as it
+// is, given as none once its month is over, as every answer with a profile
+// gives a goal.
 func (s *Service) GetAccount(ctx context.Context, _ *v1.GetAccountRequest) (*v1.GetAccountResponse, error) {
 	caller, _ := rpc.CallerFrom(ctx)
 	view, err := store.AccountView(ctx, s.db, caller.AccountID)
 	if err != nil {
 		return nil, refused(ctx, err)
+	}
+	if err := store.DropGoalEnds(ctx, s.db, caller.AccountID, s.now()); err != nil {
+		return nil, refused(ctx, err)
+	}
+	if s.goals != nil {
+		ended := false
+		for _, p := range view.Profiles {
+			if p.Goal == nil {
+				continue
+			}
+			// A check that fails leaves that goal as it is, past its month given as
+			// none, and the account is answered: one profile's records do not keep
+			// the owner from the account.
+			e, err := s.goals.EndGoal(ctx, p.ID)
+			if err != nil {
+				rpc.NoteFailure(ctx, err)
+			}
+			ended = ended || e
+		}
+		if ended {
+			if view, err = store.AccountView(ctx, s.db, caller.AccountID); err != nil {
+				return nil, refused(ctx, err)
+			}
+		}
 	}
 	return &v1.GetAccountResponse{Account: s.account(view)}, nil
 }
@@ -192,6 +225,14 @@ func (s *Service) account(view store.View) *v1.Account {
 	return out
 }
 
+// goalEndReasons is each reason of a goal's end of the schema in the
+// contract's words.
+var goalEndReasons = map[string]v1.GoalEndReason{
+	store.GoalReached:   v1.GoalEndReason_GOAL_END_REASON_REACHED,
+	store.GoalMonthOver: v1.GoalEndReason_GOAL_END_REASON_MONTH_OVER,
+	store.GoalRemoved:   v1.GoalEndReason_GOAL_END_REASON_REMOVED,
+}
+
 func (s *Service) profile(p store.Profile) *v1.Profile {
 	out := &v1.Profile{
 		ProfileId:   p.ID,
@@ -208,15 +249,12 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 		WorkStorage:       p.WorkStorage,
 		HintMode:          hintModes[p.HintMode],
 	}
-	if len(p.Goal) > 0 {
-		out.Goal = &v1.Goal{}
-		for _, item := range p.Goal {
-			if item.Area != "" {
-				out.Goal.Items = append(out.Goal.Items, &v1.GoalItem{Item: &v1.GoalItem_Area{Area: item.Area}})
-			} else {
-				out.Goal.Items = append(out.Goal.Items, &v1.GoalItem{Item: &v1.GoalItem_Skill{Skill: item.Skill}})
-			}
-		}
+	if g := p.Goal; g != nil && s.now().Before(g.Until) {
+		out.Goal = &v1.Goal{Items: []*v1.GoalItem{{Item: &v1.GoalItem_Area{Area: g.Area}}}, SetAt: timestamppb.New(g.SetAt),
+			Until: timestamppb.New(g.Until)}
+	}
+	for _, e := range store.LiveGoalEnds(p.GoalEnds, s.now()) {
+		out.GoalEnds = append(out.GoalEnds, &v1.GoalEnd{Area: e.Area, Reason: goalEndReasons[e.Reason], EndedAt: timestamppb.New(e.EndedAt)})
 	}
 	if p.Grade != nil {
 		grade := int32(*p.Grade)

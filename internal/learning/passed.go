@@ -38,6 +38,12 @@ func tallyOf(a store.ClosedAttempt, graphs learnermodel.Graphs) tally {
 	if err != nil {
 		return nil
 	}
+	return tallyOfEvidence(e, graphs)
+}
+
+// tallyOfEvidence is the tally of an attempt of the evidence e against graphs,
+// as tallyOf gives it.
+func tallyOfEvidence(e learnermodel.Evidence, graphs learnermodel.Graphs) tally {
 	shown := e.Outcome.Kind == learnermodel.OutcomeSolutionShown
 	out := tally{}
 	for _, it := range e.Task.Items {

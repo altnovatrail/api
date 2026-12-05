@@ -17,7 +17,7 @@ import (
 )
 
 // Micro is an amount of US dollars by tutor's estimate, in whole micro-dollars,
-// as the export writes the counters (exportv8.QuotaCounter): a sum of them adds
+// as the export writes the counters (exportv10.QuotaCounter): a sum of them adds
 // up the same in every order, which a float does not.
 type Micro int64
 
@@ -147,8 +147,10 @@ const wordsReserve Micro = 18_200
 // hints; the words put another way of a task from paper take the words' value,
 // about a call of the last model of their cascade. The drawing of grown-up mode
 // takes a call of each of the two models of its cascade, whose strokes make a
-// long answer. The words after a correct answer have no value here: tutor
-// expects their tokens.
+// long answer. The portrait's letter takes what tutor expects of it on Claude
+// Sonnet 5.5, about $0.02, the dearer of the two models its eval tries first,
+// while no model of the list writes letters and tutor gives no price. The words
+// after a correct answer have no value here: tutor expects their tokens.
 var reserves = map[tutor.Call]Micro{
 	tutor.CallSheet:     14_000,
 	tutor.CallWords:     wordsReserve,
@@ -160,6 +162,7 @@ var reserves = map[tutor.Call]Micro{
 	tutor.CallChecking:  17_200,
 	tutor.CallPaperHint: wordsReserve,
 	tutor.CallDrawing:   75_000,
+	tutor.CallLetter:    20_000,
 }
 
 // Reserve is what a call of the kind reserves before it goes: tutor's expected

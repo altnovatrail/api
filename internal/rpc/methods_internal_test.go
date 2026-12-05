@@ -49,7 +49,10 @@ func TestTheTableIsTheContracts(t *testing.T) {
 		if names != (r.right != "") {
 			t.Errorf("%s: request names a profile = %v, rule's right = %q", spec.Procedure, names, r.right)
 		}
-		if r.byAction && (method.Input().Fields().ByName("action") == nil || r.right != authz.CanLearn) {
+		if r.letterByAction && spec.Procedure != apiv1connect.AttemptServiceReportProblemProcedure {
+			t.Errorf("%s goes by the action beside the portrait's letter, which only the report of a problem names", spec.Procedure)
+		}
+		if (r.byAction || r.letterByAction) && (method.Input().Fields().ByName("action") == nil || r.right != authz.CanLearn) {
 			t.Errorf("%s goes by the action, but its request names none or its right is %q", spec.Procedure, r.right)
 		}
 		if r.open != (spec.IdempotencyLevel == connect.IdempotencyNoSideEffects) {
@@ -109,14 +112,14 @@ func TestEveryValueOfARequestsLineIsLogged(t *testing.T) {
 	}
 }
 
-// The cognitive map, its history, the indicators and the preview of the goal
-// take their right by the action their request names, in the checks: their
-// handlers ask no right.
+// The cognitive map, its profile of abilities, its history, the indicators
+// and the preview of the goal take their right by the action their request
+// names, in the checks: their handlers ask no right.
 func TestTheMapAndThePreviewGoByTheAction(t *testing.T) {
 	t.Parallel()
 
-	for _, procedure := range []string{apiv1connect.ProgressServiceGetCognitiveMapProcedure, apiv1connect.ProgressServiceGetMapHistoryProcedure,
-		apiv1connect.ProgressServiceGetIndicatorsProcedure, apiv1connect.LearningServicePreviewGoalProcedure} {
+	for _, procedure := range []string{apiv1connect.ProgressServiceGetCognitiveMapProcedure, apiv1connect.ProgressServiceGetAbilityProfileProcedure,
+		apiv1connect.ProgressServiceGetMapHistoryProcedure, apiv1connect.ProgressServiceGetIndicatorsProcedure, apiv1connect.LearningServicePreviewGoalProcedure} {
 		if r := methods[procedure]; !r.byAction {
 			t.Errorf("%s's rule = %+v, want the right by the action", procedure, r)
 		}

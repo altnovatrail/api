@@ -46,6 +46,8 @@ func (g gate) PaperWords(formatv0.AgeCategory, string) bool { return g.admitted 
 
 func (g gate) CorrectWords(formatv0.AgeCategory, string) bool { return g.admitted }
 
+func (g gate) LetterOpen(formatv0.AgeCategory, string) bool { return g.admitted }
+
 func (g gate) Price(call tutor.Call, _ tutor.Route) tutor.CallPrice { return g.prices[call] }
 
 func (g gate) Reading() tutor.Reading { return g.reading }
@@ -53,7 +55,8 @@ func (g gate) Reading() tutor.Reading { return g.reading }
 // priced is a gate that admits, and expects a sheet to cost $0.020001, which
 // the two readers do not share evenly, the words with the work a cent, the
 // hint without it half a cent, the words after a correct answer $0.013524, the
-// Check of a task from paper two cents and its words put another way $0.015.
+// Check of a task from paper two cents, its words put another way $0.015 and
+// the portrait's letter $0.021.
 var priced = gate{admitted: true, prices: map[tutor.Call]tutor.CallPrice{
 	tutor.CallSheet:     {ExpectedUSD: 0.020001, Expected: true},
 	tutor.CallWords:     {ExpectedUSD: 0.01, Expected: true},
@@ -61,6 +64,7 @@ var priced = gate{admitted: true, prices: map[tutor.Call]tutor.CallPrice{
 	tutor.CallCorrect:   {ExpectedUSD: 0.013524, Expected: true},
 	tutor.CallChecking:  {ExpectedUSD: 0.02, Expected: true},
 	tutor.CallPaperHint: {ExpectedUSD: 0.015, Expected: true},
+	tutor.CallLetter:    {ExpectedUSD: 0.021, Expected: true},
 }}
 
 var adult = tutor.Route{AI: admissionv0.AiRoutePlatformAi, Category: admissionv0.AgeCategoryAdult}
@@ -957,5 +961,76 @@ func TestTheStubChecksATaskFromPaperByTheShapeOfItsWork(t *testing.T) {
 		if r := s.CheckPaper(t.Context(), c, ""); r.Outcome.Kind != tutor.Failed || len(r.Outcome.Usage) != 0 || len(r.Slots) != 0 {
 			t.Errorf("%s: %+v, want a failure before the call", name, r)
 		}
+	}
+}
+
+// letterRequest is a request of a letter in language with two skills, the
+// second where it is hard with a trap, an area, and four books.
+func letterRequest(route tutor.Route, language string) tutor.LetterRequest {
+	book := func(title string, skills ...string) tutor.BookCandidate {
+		return tutor.BookCandidate{Module: "example/choices", Title: title, Author: "A. Example", Helps: "Puzzles of " + title, Skills: skills}
+	}
+	return tutor.LetterRequest{Route: route, Language: language, Style: "an adult",
+		Window: tutor.LetterCounts{Answered: 13, FirstTry: 8, Hinted: 5},
+		Skills: []tutor.LetterSkill{
+			{ID: "example/choices/skill/adding", Title: "Adding", Area: "numbers", State: tutor.SkillLearning, Answered: 10, FirstTry: 8},
+			{ID: "example/choices/skill/comparing", Title: "Comparing", Area: "numbers", State: tutor.SkillLearning, Answered: 3,
+				Traps: []tutor.LetterTrap{{Description: "Chose the first number seen.", Seen: 3}}},
+		},
+		Hard:  "example/choices/skill/comparing",
+		Areas: []tutor.LetterArea{{Code: "numbers", Words: "Числа и счёт"}},
+		Books: []tutor.BookCandidate{book("One", "example/choices/skill/comparing"), book("Two", "example/choices/skill/adding"),
+			book("Three", "example/choices/skill/adding"), book("Four", "example/choices/skill/adding")},
+	}
+}
+
+// The stub's letter is three paragraphs in the request's language, naming the
+// skill of the most first tries, the skill where it is hard and the area, with
+// the first three books, each with why, and the hard skill as given; it spends
+// the expected price, fails what tutor's check refuses with no usage, and an
+// own key of a refusing ending is refused.
+func TestTheStubWritesALetter(t *testing.T) {
+	t.Parallel()
+
+	s := tutorstub.New(priced)
+	got := s.WriteLetter(t.Context(), letterRequest(adult, "ru"), "")
+	if got.Outcome.Kind != tutor.Answered || len(got.Paragraphs) != 3 || got.HardSkill != "example/choices/skill/comparing" {
+		t.Fatalf("the letter = %+v", got)
+	}
+	var named []string
+	for _, p := range got.Paragraphs {
+		for _, piece := range p {
+			named = append(named, piece.Skill+piece.Area)
+		}
+	}
+	for _, want := range []string{"example/choices/skill/adding", "example/choices/skill/comparing", "numbers"} {
+		if !slices.Contains(named, want) {
+			t.Errorf("the letter names %v, not %s", named, want)
+		}
+	}
+	if !strings.HasPrefix(got.Paragraphs[0][0].Text, "За последние 28 дней") {
+		t.Errorf("the first words = %q, want Russian", got.Paragraphs[0][0].Text)
+	}
+	if len(got.Books) != 3 || got.Books[0].Title != "One" || got.Books[0].Why == got.Books[1].Why || got.Books[2].Why == "" {
+		t.Errorf("the books = %+v, want the first three, the hard skill's with its own why", got.Books)
+	}
+	if u := got.Outcome.Usage; len(u) != 1 || u[0].USD != 0.021 {
+		t.Errorf("the usage = %+v, want the expected price", u)
+	}
+	en := s.WriteLetter(t.Context(), letterRequest(adult, "en-GB"), "")
+	if !strings.HasPrefix(en.Paragraphs[0][0].Text, "In the last 28 days") {
+		t.Errorf("the first words in English = %q", en.Paragraphs[0][0].Text)
+	}
+	broken := letterRequest(adult, "en")
+	broken.Skills = nil
+	if got := s.WriteLetter(t.Context(), broken, ""); got.Outcome.Kind != tutor.Failed || len(got.Outcome.Usage) != 0 || got.Paragraphs != nil {
+		t.Errorf("a request with no skill = %+v, want a failure with no usage", got)
+	}
+	own := tutor.Route{AI: admissionv0.AiRouteOwnKey, Category: admissionv0.AgeCategoryAdult}
+	if got := s.WriteLetter(t.Context(), letterRequest(own, "en"), "sk-"+tutorstub.KeyRefused); got.Outcome.Kind != tutor.KeyRefused {
+		t.Errorf("a refused own key = %+v", got.Outcome)
+	}
+	if !s.Letter(formatv0.AgeCategoryAdult, "") || tutorstub.New(gate{}).Letter(formatv0.AgeCategoryAdult, "") {
+		t.Error("the stub admits the letter otherwise than its gate opens it")
 	}
 }

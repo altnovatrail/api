@@ -40,18 +40,15 @@ func (s *inputs) last() chosenOn {
 	return s.calls[len(s.calls)-1]
 }
 
-// The items of the goal of the tests: the skill adding, then the area of every
-// skill of the module choices, which names none.
-var (
-	toAdding  = &v1.GoalItem{Item: &v1.GoalItem_Skill{Skill: module + "/skill/adding"}}
-	toNumbers = &v1.GoalItem{Item: &v1.GoalItem_Area{Area: "numbers"}}
-)
+// toNumbers is the goal of the tests: the area numbers, of every skill of the
+// module choices, which names no area, by its subject's fallback.
+var toNumbers = &v1.GoalItem{Item: &v1.GoalItem_Area{Area: "numbers"}}
 
 // goalWorld is the world whose engine's inputs seen holds, with a learner whose
 // child is past the module's trial series and its placement — six tasks solved,
 // each begun by a choice of the test's, which has no reason code, and closed
 // with the engine's choice next, six choices across the modules — and has the
-// goal toAdding, toNumbers.
+// goal toNumbers.
 func goalWorld(t *testing.T) (*world, learner, *inputs) {
 	t.Helper()
 	seen := &inputs{}
@@ -60,7 +57,7 @@ func goalWorld(t *testing.T) (*world, learner, *inputs) {
 	for range 6 {
 		w.solve(t, l, l.child)
 	}
-	if _, err := w.setGoal(l, l.child, toAdding, toNumbers); err != nil {
+	if _, err := w.setGoal(l, l.child, toNumbers); err != nil {
 		t.Fatal(err)
 	}
 	return w, l, seen
@@ -90,10 +87,11 @@ func (w *world) goalRow(t *testing.T, choice string) (int, *store.GoalItem) {
 
 // replayed is what a replay of the choice reads of the goal for the tutor from
 // the records alone: the goal of the journal through the last evidence its
-// record names, and the count of the choices across the modules it keeps, which
+// record names — the area of its last goal set when that holds one item, an
+// area, and none otherwise —, and the count of the choices across the modules it keeps, which
 // the count of the choices before the time it keeps gives too, as no choice was
 // written meanwhile with an earlier time.
-func (w *world) replayed(t *testing.T, profile, choice string) ([]engine.GoalItem, int64) {
+func (w *world) replayed(t *testing.T, profile, choice string) (string, int64) {
 	t.Helper()
 	var lastSeq, kept int64
 	var at time.Time
@@ -111,9 +109,9 @@ func (w *world) replayed(t *testing.T, profile, choice string) ([]engine.GoalIte
 			log = append(log, e)
 		}
 	}
-	var goal []engine.GoalItem
-	for _, g := range learnermodel.GoalBefore(log, learnermodel.NoBound) {
-		goal = append(goal, engine.GoalItem{Area: g.Item.Area, Skill: g.Item.Skill})
+	goal := ""
+	if g := learnermodel.GoalBefore(log, learnermodel.NoBound); len(g) == 1 {
+		goal = g[0].Item.Area
 	}
 	if n, err := store.AcrossChoices(t.Context(), w.pool, profile, at); err != nil || n != kept {
 		t.Errorf("the choices across the modules before %s = %d, %v; the record keeps %d", choice, n, err, kept)
@@ -122,17 +120,17 @@ func (w *world) replayed(t *testing.T, profile, choice string) ([]engine.GoalIte
 }
 
 // Of three choices across the modules in a row, the goal's two turns lead to
-// its first item and then its second, each named in the answer, which a child
-// sees too, and kept with the choice, and the modules take the third; a repeat
-// under the key gives the same item. Once the goal has changed, the goal and
-// the count the records give for each choice are those it was made on, and the
-// engine makes the same choice toward the same item on them. The adult reads
+// its area, named in the answer, which a child sees too, and kept with the
+// choice, and the modules take the third; a repeat under the key gives the
+// same area. Once the goal has changed, the goal and the count the records
+// give for each choice are those it was made on, and the engine makes the same
+// choice on them. The adult reads
 // the reason of an attempt begun by a choice toward the goal as any other.
 func TestAChoiceAcrossTheModulesLeadsToTheGoal(t *testing.T) {
 	t.Parallel()
 
 	w, l, seen := goalWorld(t)
-	want := []*v1.GoalItem{toAdding, toNumbers, nil}
+	want := []*v1.GoalItem{toNumbers, toNumbers, nil}
 	var ids []string
 	var made []chosenOn
 	var first *v1.ChooseNextRequest
@@ -146,7 +144,7 @@ func TestAChoiceAcrossTheModulesLeadsToTheGoal(t *testing.T) {
 			t.Fatal(err)
 		}
 		c, on := res.GetChoice(), seen.last()
-		if on.in.Summary.AcrossChoices != int64(6+i) || len(on.in.Goal) != 2 || len(on.in.Modules[0].Areas) == 0 {
+		if on.in.Summary.AcrossChoices != int64(6+i) || on.in.Goal != "numbers" || len(on.in.Modules[0].Areas) == 0 {
 			t.Fatalf("choice %d: the engine got %d choices across the modules, the goal %v and the areas %v; want %d, the goal and the areas",
 				i+1, on.in.Summary.AcrossChoices, on.in.Goal, on.in.Modules[0].Areas, 6+i)
 		}
@@ -163,8 +161,8 @@ func TestAChoiceAcrossTheModulesLeadsToTheGoal(t *testing.T) {
 		ids, made = append(ids, c.GetChoiceId()), append(made, on)
 	}
 	again, err := w.learning.ChooseNext(l.ctx, first)
-	if err != nil || again.GetChoice().GetChoiceId() != ids[0] || !proto.Equal(again.GetChoice().GetGoalItem(), toAdding) {
-		t.Errorf("the repeat = %v, %v; want the same choice toward %v", again, err, toAdding)
+	if err != nil || again.GetChoice().GetChoiceId() != ids[0] || !proto.Equal(again.GetChoice().GetGoalItem(), toNumbers) {
+		t.Errorf("the repeat = %v, %v; want the same choice toward %v", again, err, toNumbers)
 	}
 
 	if _, err := w.setGoal(l, l.child, &v1.GoalItem{Item: &v1.GoalItem_Area{Area: "logic"}}); err != nil {
@@ -172,7 +170,7 @@ func TestAChoiceAcrossTheModulesLeadsToTheGoal(t *testing.T) {
 	}
 	for i, id := range ids {
 		goal, n := w.replayed(t, l.child, id)
-		if !slices.Equal(goal, made[i].in.Goal) || n != made[i].in.Summary.AcrossChoices {
+		if goal != made[i].in.Goal || n != made[i].in.Summary.AcrossChoices {
 			t.Fatalf("the replay of choice %d reads the goal %v and the count %d, want %v and %d",
 				i+1, goal, n, made[i].in.Goal, made[i].in.Summary.AcrossChoices)
 		}
@@ -215,7 +213,7 @@ func TestOnlyAChoiceAcrossTheModulesReadsTheGoal(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		on := seen.last()
-		if len(on.in.Goal) != 0 || on.in.Modules[0].Areas != nil || on.in.Summary.AcrossChoices != 0 || c.GetGoalItem() != nil {
+		if on.in.Goal != "" || on.in.Modules[0].Areas != nil || on.in.Summary.AcrossChoices != 0 || c.GetGoalItem() != nil {
 			t.Errorf("%s: the engine got the goal %v, the areas %v and the count %d, and the choice is %v; want none",
 				name, on.in.Goal, on.in.Modules[0].Areas, on.in.Summary.AcrossChoices, c)
 		}

@@ -222,16 +222,21 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT correction_id FROM evidence WHERE profile_id = $1 AND correction_id IS NOT NULL`, profile).Scan(&correction); err != nil {
 		t.Fatal(err)
 	}
-	// A goal for the tutor set, a fact of the journal of no attempt and no module.
+	// A goal for the tutor set, a fact of the journal of no attempt and no module,
+	// for its month; and the end of a goal before it, an hour ago.
+	setAt := time.Now().UTC().Truncate(time.Second)
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		s, err := m.Settle(ctx, tx, profile, time.Now())
 		if err != nil {
 			return err
 		}
-		if _, err = m.SetGoal(ctx, tx, profile, s, []learnermodel.GoalItem{{Skill: string(choices.View.Manifest.ID) + "/skill/adding"}, {Area: "numbers"}}, time.Now()); err != nil {
+		if err := store.EndGoal(ctx, tx, profile, store.GoalEnd{Area: "logic", Reason: store.GoalReached, EndedAt: setAt.Add(-time.Hour)}, setAt); err != nil {
 			return err
 		}
-		return store.WriteGoal(ctx, tx, profile, []store.GoalItem{{Skill: string(choices.View.Manifest.ID) + "/skill/adding"}, {Area: "numbers"}})
+		if _, err = m.SetGoal(ctx, tx, profile, s, []learnermodel.GoalItem{{Area: "numbers"}}, setAt); err != nil {
+			return err
+		}
+		return store.WriteGoal(ctx, tx, profile, store.Goal{Area: "numbers", SetAt: setAt, Until: setAt.AddDate(0, 0, 28)})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -290,6 +295,26 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The portrait's letter, the profile's last, naming a skill and an area, with
+	// a book and the skill where it is hard; a report of a problem with it, of no
+	// attempt and its words longer than a reply's, and one with the tutor's
+	// answer to a question on the page.
+	module := string(choices.View.Manifest.ID)
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		_, err := store.ReplaceLetter(ctx, tx, profile, nil, store.Letter{Paragraphs: [][]store.LetterPiece{
+			{{Text: "It went best in "}, {Text: "adding", Skill: module + "/skill/adding"}, {Text: "."}},
+			{{Text: "It was hard in "}, {Text: "numbers", Area: "numbers"}, {Text: "."}},
+			{{Text: "Keep a few tasks a day."}},
+		}, Books: []store.LetterBook{{Module: module, Title: "A Book of Sums", Author: "A. Writer", Why: "It adds by steps."}},
+			HardSkill: module + "/skill/adding", WrittenAt: time.Now(), Language: "en", TaskCount: 12, EssayCount: 1})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO problem_reports (account_id, profile_id, reply, words, kind, text, created_at)
+		VALUES ($1, $2, 'portrait_letter', $3, 'wrong', '', now())`, account, profile, strings.Repeat("w", 8000))
+	exec(`INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, words, kind, text, created_at)
+		VALUES ($1, $2, $3, 'answer', 'Look at the tens.', 'unclear', '', now())`, account, profile, page[0])
 
 	checks := schemas(t)
 	var part, accountPart []byte
@@ -317,18 +342,41 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	if err := checks["profile.schema.json"].Validate(got); err != nil {
 		t.Errorf("the profile's file breaks its schema: %v\n%s", err, files["profiles/"+profile+".json"])
 	}
+	letter, ok := got["portrait_letter"].(map[string]any)
+	if !ok || len(letter["paragraphs"].([]any)) != 3 || len(letter["books"].([]any)) != 1 || letter["hard_skill"] != module+"/skill/adding" ||
+		letter["language"] != "en" || letter["task_count"] != float64(12) || letter["essay_count"] != float64(1) || letter["written_at"] == nil {
+		t.Fatalf("the portrait's letter = %v", got["portrait_letter"])
+	}
+	if p := letter["paragraphs"].([]any)[1].(map[string]any)["pieces"].([]any)[1].(map[string]any); p["area"] != "numbers" || p["skill"] != nil {
+		t.Errorf("the piece naming an area = %v", p)
+	}
+	if b := letter["books"].([]any)[0].(map[string]any); b["module_id"] != module || b["why"] != "It adds by steps." {
+		t.Errorf("the book = %v", b)
+	}
+	reports := map[string]map[string]any{}
+	for _, r := range got["problem_reports"].([]any) {
+		reports[r.(map[string]any)["reply"].(string)] = r.(map[string]any)
+	}
+	if len(reports) != 3 || reports["rung"] == nil || reports["answer"]["attempt_id"] != page[0] ||
+		reports["portrait_letter"] == nil || reports["portrait_letter"]["attempt_id"] != nil {
+		t.Errorf("the reports = %v, want of the rung, of the answer on the page and of the letter with no attempt", reports)
+	}
 	if c := got["choices"].([]any)[0].(map[string]any); c["module_id"] != string(choices.View.Manifest.ID) || c["goal_item"] != nil {
 		t.Errorf("the choice = %v, want the module it was among and no item of a goal", c)
 	}
-	// The profile's goal is the one in force, its items in order; the goal set is an
-	// entry of the log with neither module nor package, and every other entry
+	// The profile's goal is the one in force, its area with its month, beside the
+	// ends of 30 days; the goal set is an entry of the log with neither module nor package, and every other entry
 	// names both. The state names the module of the log, not the goal set's.
-	if g, ok := got["format"].(float64); !ok || g != 8 {
-		t.Errorf("the profile's format = %v, want 8", got["format"])
+	if g, ok := got["format"].(float64); !ok || g != 10 {
+		t.Errorf("the profile's format = %v, want 10", got["format"])
 	}
-	if g, ok := got["goal"].([]any); !ok || len(g) != 2 || g[0].(map[string]any)["skill"] != string(choices.View.Manifest.ID)+"/skill/adding" ||
-		g[1].(map[string]any)["area"] != "numbers" || len(g[0].(map[string]any)) != 1 || len(g[1].(map[string]any)) != 1 {
-		t.Errorf("the profile's goal = %v, want the skill adding and the area numbers", got["goal"])
+	if g, ok := got["goal"].(map[string]any); !ok || g["area"] != "numbers" || g["set_at"] != setAt.Format(time.RFC3339) ||
+		g["until"] != setAt.AddDate(0, 0, 28).Format(time.RFC3339) {
+		t.Errorf("the profile's goal = %v, want the area numbers with its month", got["goal"])
+	}
+	if e, ok := got["goal_ends"].([]any); !ok || len(e) != 1 || e[0].(map[string]any)["area"] != "logic" ||
+		e[0].(map[string]any)["reason"] != "reached" || e[0].(map[string]any)["ended_at"] != setAt.Add(-time.Hour).Format(time.RFC3339) {
+		t.Errorf("the profile's ends of the goal = %v, want logic reached an hour ago", got["goal_ends"])
 	}
 	goalSets := 0
 	for _, e := range got["evidence"].([]any) {
@@ -360,7 +408,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		`"criterion_marks":["met","not_met"],"feedback_source":"model"}`, `"end":"unreadable"}]`,
 		`{"seq":2,"correction_id":"` + correction + `","package_digest":"` + string(choices.Digest) + `"`, `"level_set_by_adult":true`,
 		`{"seq":3,"goal_set_id":"` + goalSet + `","recorded_at":"`,
-		`"goal_set":{"items":[{"skill":"` + string(choices.View.Manifest.ID) + `/skill/adding"},{"area":"numbers"}]}`,
+		`"goal_set":{"items":[{"area":"numbers"}]}`,
 		`{"attempt_id":"` + page[0] + `"`, `"wrong_answers":1,"rungs":[{"rung":1,"source":"model","words":"Count again."`, `"verdict":"so_far_correct"`,
 		`{"attempt_id":"` + page[1] + `","begun_at":"`,
 		`"sheet_attempts":[{`, `{"attempt_id":"` + sheet[0] + `","module_id":"example/board","task":"example/board/task/one","begun_at":"`, `{"attempt_id":"` + sheet[1] + `","module_id":"example/board","task":"example/board/task/two","begun_at":"`} {

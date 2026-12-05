@@ -184,6 +184,12 @@ type profiled interface{ GetProfileId() string }
 // whose right goes by the action does, as a test holds.
 type acted interface{ GetAction() v1.Action }
 
+// ofLetter is a report of a problem with the portrait's letter.
+func ofLetter(msg any) bool {
+	r, ok := msg.(*v1.ReportProblemRequest)
+	return ok && r.GetReply() == v1.TutorReply_TUTOR_REPLY_PORTRAIT_LETTER
+}
+
 func (s *checked) Receive(msg any) error {
 	if err := s.ServerStream.Receive(msg); err != nil {
 		return err
@@ -199,7 +205,8 @@ func (s *checked) Receive(msg any) error {
 		return noProfile(s.ctx)
 	}
 	right := s.rule.right
-	if s.rule.byAction {
+	byAction := s.rule.byAction || s.rule.letterByAction && ofLetter(msg)
+	if byAction {
 		action := v1.Action_ACTION_UNSPECIFIED
 		if a, ok := msg.(acted); ok {
 			action = a.GetAction()
@@ -220,7 +227,7 @@ func (s *checked) Receive(msg any) error {
 	// asking as the learner — sees the profile and is denied this action; with
 	// neither there is no profile to see.
 	denied := false
-	if !allowed && s.rule.byAction {
+	if !allowed && byAction {
 		other := authz.CanView
 		if right == authz.CanView {
 			other = s.rule.right

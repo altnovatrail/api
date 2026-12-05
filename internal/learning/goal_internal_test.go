@@ -5,7 +5,10 @@ import (
 	"slices"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"connectrpc.com/connect/v2"
+	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/types/formatv0"
 )
 
@@ -34,23 +37,82 @@ func TestTheAreasAreTheFormats(t *testing.T) {
 	}
 }
 
-// A full skill ID is `<publisher>/<name>/skill/<ID>`, none of its parts empty,
-// and its ID may hold slashes.
-func TestAFullSkillIDHasItsFourParts(t *testing.T) {
+// A goal's month ends at the same moment of the same day of the next month in
+// UTC, or of that month's last day when it has no such day, a December's in
+// January of the next year; a moment of another zone is that moment in UTC.
+func TestTheMonthOfAGoalEndsOnTheSameDayOfTheNextMonth(t *testing.T) {
 	t.Parallel()
 
-	for id, want := range map[string]string{
-		"example/choices/skill/adding": "example/choices adding",
-		"a/skill/skill/b/c":            "a/skill b/c",
+	moscow := time.FixedZone("MSK", 3*60*60)
+	for _, c := range []struct{ at, want time.Time }{
+		{time.Date(2026, 12, 3, 9, 15, 30, 0, time.UTC), time.Date(2027, 1, 3, 9, 15, 30, 0, time.UTC)},
+		{time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC), time.Date(2027, 1, 31, 23, 59, 59, 0, time.UTC)},
+		{time.Date(2027, 1, 31, 8, 0, 0, 0, time.UTC), time.Date(2027, 2, 28, 8, 0, 0, 0, time.UTC)},
+		{time.Date(2028, 1, 31, 8, 0, 0, 0, time.UTC), time.Date(2028, 2, 29, 8, 0, 0, 0, time.UTC)},
+		{time.Date(2028, 2, 29, 8, 0, 0, 0, time.UTC), time.Date(2028, 3, 29, 8, 0, 0, 0, time.UTC)},
+		{time.Date(2027, 3, 31, 0, 0, 0, 0, time.UTC), time.Date(2027, 4, 30, 0, 0, 0, 0, time.UTC)},
+		{time.Date(2027, 2, 1, 1, 0, 0, 0, moscow), time.Date(2027, 2, 28, 22, 0, 0, 0, time.UTC)},
 	} {
-		module, local, ok := fullSkill(id)
-		if got := string(module) + " " + string(local); !ok || got != want {
-			t.Errorf("fullSkill(%q) = %q, %v; want %q", id, got, ok, want)
+		if got := monthAfter(c.at); !got.Equal(c.want) || got.Location() != time.UTC {
+			t.Errorf("monthAfter(%v) = %v, want %v", c.at, got, c.want)
 		}
 	}
-	for _, id := range []string{"", "adding", "a/b/skill", "a/b/skill/", "a/b/task/c", "/b/skill/c", "a//skill/c"} {
-		if _, _, ok := fullSkill(id); ok {
-			t.Errorf("fullSkill(%q) took it", id)
+}
+
+// A goal is one area of the closed list, or none; more than one item, an item
+// of a skill or of neither, and a code off the list are invalid_argument.
+func TestAGoalIsOneAreaOfTheList(t *testing.T) {
+	t.Parallel()
+
+	area := func(code string) *v1.GoalItem { return &v1.GoalItem{Item: &v1.GoalItem_Area{Area: code}} }
+	if got, err := goalArea(nil); got != "" || err != nil {
+		t.Errorf("no item = %q, %v; want none", got, err)
+	}
+	if got, err := goalArea([]*v1.GoalItem{area("logic")}); got != "logic" || err != nil {
+		t.Errorf("an area = %q, %v; want logic", got, err)
+	}
+	for name, items := range map[string][]*v1.GoalItem{
+		"two areas":         {area("logic"), area("numbers")},
+		"a skill":           {{Item: &v1.GoalItem_Skill{Skill: "example/choices/skill/adding"}}},
+		"neither":           {{}},
+		"a code off it":     {area("algorithms")},
+		"an empty code":     {area("")},
+		"a code in capital": {area("Logic")},
+	} {
+		if _, err := goalArea(items); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("%s = %v, want invalid_argument", name, err)
+		}
+	}
+}
+
+// A goal is reached by its result at a level of 80 or more on 20 tasks or
+// more, and the level over the modules is their mean weighed by their tasks,
+// rounded half up.
+func TestAGoalIsReachedAtEightyOnTwentyTasks(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		level int32
+		tasks int
+		want  bool
+	}{{80, 20, true}, {100, 41, true}, {79, 20, false}, {80, 19, false}, {0, 0, false}} {
+		if got := reachedBy(c.level, c.tasks); got != c.want {
+			t.Errorf("reachedBy(%d, %d) = %v, want %v", c.level, c.tasks, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		sum, weight int64
+		want        int32
+	}{
+		{0, 0, 0},
+		{80 * 20, 20, 80},
+		{79*3 + 80*1, 4, 79},  // 79.25
+		{79*1 + 80*1, 2, 80},  // 79.5, half up
+		{79*3 + 80*2, 5, 79},  // 79.4
+		{100*1 + 60*3, 4, 70}, // 70
+	} {
+		if got := meanLevel(c.sum, c.weight); got != c.want {
+			t.Errorf("meanLevel(%d, %d) = %d, want %d", c.sum, c.weight, got, c.want)
 		}
 	}
 }

@@ -307,7 +307,9 @@ func AcceptTexts(ctx context.Context, tx pgx.Tx, accountID string, texts []TextR
 	return nil
 }
 
-// Report is a problem report of an adult on a reply of the tutor.
+// Report is a problem report of an adult on a reply of the tutor: on an
+// attempt, or, with the reply portrait_letter and no AttemptID, on the
+// portrait's letter.
 type Report struct {
 	ID        string
 	AttemptID string
@@ -323,10 +325,14 @@ type Report struct {
 // gives its ID.
 func WriteReport(ctx context.Context, tx pgx.Tx, accountID, profileID string, r Report) (string, error) {
 	var id string
+	attemptID := &r.AttemptID
+	if r.Reply == "portrait_letter" && r.AttemptID == "" {
+		attemptID = nil
+	}
 	if err := tx.QueryRow(ctx, `INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, rung, words,
 			kind, text, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		accountID, profileID, r.AttemptID, r.Reply, r.Rung, r.Words, r.Kind, r.Text, r.CreatedAt).Scan(&id); err != nil {
+		accountID, profileID, attemptID, r.Reply, r.Rung, r.Words, r.Kind, r.Text, r.CreatedAt).Scan(&id); err != nil {
 		return "", fmt.Errorf("store: record the report: %w", err)
 	}
 	return id, nil

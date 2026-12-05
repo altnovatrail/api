@@ -92,47 +92,104 @@ func (w *world) profileIn(t *testing.T, l learner, profile string) *v1.Profile {
 	return nil
 }
 
-// An adult sets the goal for the tutor, reorders it and removes it, at a
-// child's profile and at the owner's own: each change goes to the journal of
-// evidence, which gives the same goal, and the profile gives it, in the answer
-// and in the account. The goal the profile has, named again, appends nothing.
-func TestAnAdultSetsReordersAndRemovesTheGoal(t *testing.T) {
+// goalIn is the goal of the profile of the contract as a line, "numbers
+// 2026-12-05T10:00:00Z 2027-01-05T10:00:00Z", empty with none.
+func goalIn(p *v1.Profile) string {
+	g := p.GetGoal()
+	if len(g.GetItems()) == 0 {
+		return ""
+	}
+	return g.GetItems()[0].GetArea() + " " + g.GetSetAt().AsTime().Format(time.RFC3339) + " " + g.GetUntil().AsTime().Format(time.RFC3339)
+}
+
+// goalLine is the goal of an area set at at, as goalIn gives it.
+func goalLine(area string, at time.Time) string {
+	at = at.UTC().Truncate(time.Second)
+	return area + " " + at.Format(time.RFC3339) + " " + untilOf(at).Format(time.RFC3339)
+}
+
+// untilOf is the end of the month of a goal set at at: the same moment of the
+// same day of the next month, or of its last day.
+func untilOf(at time.Time) time.Time {
+	y, m, d := at.Date()
+	last := time.Date(y, m+2, 0, 0, 0, 0, 0, time.UTC).Day()
+	return time.Date(y, m+1, min(d, last), at.Hour(), at.Minute(), at.Second(), 0, time.UTC)
+}
+
+// endsIn is the ends of the goal of the profile of the contract, a line each,
+// "numbers GOAL_END_REASON_REMOVED 2026-12-05T10:00:00Z", the newest first.
+func endsIn(p *v1.Profile) []string {
+	var out []string
+	for _, e := range p.GetGoalEnds() {
+		out = append(out, e.GetArea()+" "+e.GetReason().String()+" "+e.GetEndedAt().AsTime().Format(time.RFC3339))
+	}
+	return out
+}
+
+// endLine is an end of the goal of the area, why and when, as endsIn gives it.
+func endLine(area string, reason v1.GoalEndReason, at time.Time) string {
+	return area + " " + reason.String() + " " + at.UTC().Truncate(time.Second).Format(time.RFC3339)
+}
+
+// An adult sets the goal for the tutor, one area for a month, sets it again,
+// replaces it and removes it, at a child's profile and at the owner's own: a
+// new area goes to the journal of evidence, the same area again starts a new
+// month and appends nothing, another area replaces the goal with no end, and a
+// removal ends it "removed" and appends a goal of none; a removal with no goal
+// changes nothing. The profile gives the goal and its ends, in the answer and
+// in the account.
+func TestAnAdultSetsReplacesAndRemovesTheGoal(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := areasWorld(t)
 	l := w.learner(t)
-	adding := module + "/skill/adding"
-	if got := w.profileIn(t, l, l.child).GetGoal(); got != nil {
-		t.Fatalf("a new profile's goal = %v, want none", got)
+	if got := w.profileIn(t, l, l.child); got.GetGoal() != nil || got.GetGoalEnds() != nil {
+		t.Fatalf("a new profile's goal = %v and ends %v, want none", got.GetGoal(), got.GetGoalEnds())
 	}
 
+	var removedAt time.Time
 	steps := []struct {
 		name  string
 		items []*v1.GoalItem
+		goal  func(at time.Time) string
+		ends  func() []string
 		want  []string
 		sets  int
 	}{
-		{"set", []*v1.GoalItem{skill(adding), area("numbers")}, []string{"skill " + adding, "area numbers"}, 1},
-		{"named again", []*v1.GoalItem{skill(adding), area("numbers")}, []string{"skill " + adding, "area numbers"}, 1},
-		{"reordered", []*v1.GoalItem{area("numbers"), skill(adding)}, []string{"area numbers", "skill " + adding}, 2},
-		{"another item", []*v1.GoalItem{area("numbers"), skill(adding), area("logic")}, []string{"area numbers", "skill " + adding, "area logic"}, 3},
-		{"removed", nil, nil, 4},
-		{"removed again", nil, nil, 4},
+		{"set", []*v1.GoalItem{area("numbers")}, func(at time.Time) string { return goalLine("numbers", at) }, nil, []string{"area numbers"}, 1},
+		{"set again", []*v1.GoalItem{area("numbers")}, func(at time.Time) string { return goalLine("numbers", at) }, nil, []string{"area numbers"}, 1},
+		{"replaced", []*v1.GoalItem{area("logic")}, func(at time.Time) string { return goalLine("logic", at) }, nil, []string{"area logic"}, 2},
+		{"removed", nil, func(time.Time) string { return "" },
+			func() []string {
+				return []string{endLine("logic", v1.GoalEndReason_GOAL_END_REASON_REMOVED, removedAt)}
+			}, nil, 3},
+		{"removed again", nil, func(time.Time) string { return "" },
+			func() []string {
+				return []string{endLine("logic", v1.GoalEndReason_GOAL_END_REASON_REMOVED, removedAt)}
+			}, nil, 3},
 	}
 	appended := 0
 	for _, step := range steps {
 		w.clock.move(time.Minute)
 		before := w.clock.now().Unix()
+		if step.name == "removed" {
+			removedAt = w.clock.now()
+		}
 		got, err := w.setGoal(l, l.child, step.items...)
 		if err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
 		after := w.clock.now().Unix()
-		if !slices.Equal(goalOf(got.GetProfile()), step.want) || got.GetProfile().GetProfileId() != l.child {
-			t.Errorf("%s: the answer's goal = %v, want %v", step.name, goalOf(got.GetProfile()), step.want)
+		want := step.goal(time.Unix(before, 0))
+		var ends []string
+		if step.ends != nil {
+			ends = step.ends()
 		}
-		if p := w.profileIn(t, l, l.child); !slices.Equal(goalOf(p), step.want) {
-			t.Errorf("%s: the account's goal = %v, want %v", step.name, goalOf(p), step.want)
+		if goalIn(got.GetProfile()) != want || !slices.Equal(endsIn(got.GetProfile()), ends) || got.GetProfile().GetProfileId() != l.child {
+			t.Errorf("%s: the answer's goal = %q, ends %v; want %q, %v", step.name, goalIn(got.GetProfile()), endsIn(got.GetProfile()), want, ends)
+		}
+		if p := w.profileIn(t, l, l.child); goalIn(p) != want || !slices.Equal(endsIn(p), ends) {
+			t.Errorf("%s: the account's goal = %q, ends %v; want %q, %v", step.name, goalIn(p), endsIn(p), want, ends)
 		}
 		sets := w.goalSets(t, l.child)
 		if len(sets) != step.sets {
@@ -147,18 +204,18 @@ func TestAnAdultSetsReordersAndRemovesTheGoal(t *testing.T) {
 			t.Errorf("%s: the journal's goal = %v, want %v", step.name, now, step.want)
 		}
 	}
-	// An empty goal removes it as no goal does.
+	// An empty goal removes it as no goal does: with none, nothing.
 	if _, err := w.accounts.SetGoal(l.ctx, &v1.SetGoalRequest{ProfileId: l.child, Goal: &v1.Goal{}}); err != nil {
 		t.Fatal(err)
 	}
-	if sets := w.goalSets(t, l.child); len(sets) != 4 {
+	if sets := w.goalSets(t, l.child); len(sets) != 3 {
 		t.Errorf("an empty goal after none appended a goal set: %d", len(sets))
 	}
 
 	// The owner's own profile, and no other's.
-	got, err := w.setGoal(l, l.adult, area("space"))
-	if err != nil || !slices.Equal(goalOf(got.GetProfile()), []string{"area space"}) {
-		t.Errorf("the owner's goal = %v, %v", goalOf(got.GetProfile()), err)
+	got, err := w.setGoal(l, l.adult, area("numbers"))
+	if err != nil || goalIn(got.GetProfile()) != goalLine("numbers", w.clock.now()) {
+		t.Errorf("the owner's goal = %q, %v", goalIn(got.GetProfile()), err)
 	}
 	if p := w.profileIn(t, l, l.child); p.GetGoal() != nil {
 		t.Errorf("the child's goal after the owner's = %v, want none", p.GetGoal())
@@ -166,42 +223,28 @@ func TestAnAdultSetsReordersAndRemovesTheGoal(t *testing.T) {
 }
 
 // A goal the contract does not take is refused, and nothing is written: its
-// form, an item new to the goal that is no area of the list or no skill of a
-// module connected with a current version, and a profile not the account's,
-// with no consent, or whose age is to be given again.
+// form — more than one item, an item of a skill or of neither, an area that is
+// no code of the list —, and a profile not the account's, with no consent, or
+// whose age is to be given again.
 func TestAGoalIsRefusedByTheContract(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	l := w.learner(t)
-	adding := module + "/skill/adding"
-	w.exec(t, `INSERT INTO connected_modules (profile_id, module_id) VALUES ($1, 'example/none')`, l.child)
 	for _, c := range []struct {
 		name  string
 		items []*v1.GoalItem
-		code  connect.Code
-		cause v1.Cause
 	}{
-		{"four items", []*v1.GoalItem{area("logic"), area("numbers"), area("space"), area("language")}, connect.CodeInvalidArgument, 0},
-		{"an item twice", []*v1.GoalItem{area("logic"), area("logic")}, connect.CodeInvalidArgument, 0},
-		{"an item of neither", []*v1.GoalItem{area("logic"), {}}, connect.CodeInvalidArgument, 0},
-		{"an empty area", []*v1.GoalItem{area("")}, connect.CodeInvalidArgument, 0},
-		{"an empty skill", []*v1.GoalItem{skill("")}, connect.CodeInvalidArgument, 0},
-		{"an area not on the list", []*v1.GoalItem{area("music")}, connect.CodeInvalidArgument, 0},
-		{"no full skill ID", []*v1.GoalItem{skill("adding")}, connect.CodeInvalidArgument, 0},
-		{"a task's ID", []*v1.GoalItem{skill(module + "/task/pick")}, connect.CodeInvalidArgument, 0},
-		{"an ID with an empty part", []*v1.GoalItem{skill("example//skill/adding")}, connect.CodeInvalidArgument, 0},
-		{"a module not connected", []*v1.GoalItem{skill("example/other/skill/adding")}, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND},
-		{"a module with no current version", []*v1.GoalItem{area("logic"), skill("example/none/skill/x")}, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION},
-		{"a skill not of the graph", []*v1.GoalItem{skill(module + "/skill/nope")}, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND},
-		{"a skill of the area's place after a bad one", []*v1.GoalItem{skill(adding), area("music")}, connect.CodeInvalidArgument, 0},
+		{"two items", []*v1.GoalItem{area("logic"), area("numbers")}},
+		{"an item twice", []*v1.GoalItem{area("logic"), area("logic")}},
+		{"an item of a skill", []*v1.GoalItem{skill(module + "/skill/adding")}},
+		{"an item of neither", []*v1.GoalItem{{}}},
+		{"an empty area", []*v1.GoalItem{area("")}},
+		{"an empty skill", []*v1.GoalItem{skill("")}},
+		{"an area not on the list", []*v1.GoalItem{area("music")}},
 	} {
 		_, err := w.setGoal(l, l.child, c.items...)
-		if connect.CodeOf(err) != c.code {
-			t.Errorf("%s: %v, want %v", c.name, err, c.code)
-			continue
-		}
-		refusedAs(t, err, c.code, c.cause)
+		refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 	}
 
 	_, err := w.setGoal(l, w.child(t, l, "under_13", false), area("logic"))
@@ -224,69 +267,9 @@ func TestAGoalIsRefusedByTheContract(t *testing.T) {
 		if sets := w.goalSets(t, p); len(sets) != 0 {
 			t.Errorf("after the refusals the journal of %s holds %d goal sets", p, len(sets))
 		}
-		if goal, err := store.Goal(t.Context(), w.pool, p); err != nil || goal != nil {
-			t.Errorf("after the refusals the goal of %s = %v, %v", p, goal, err)
+		if _, held, err := store.GoalOf(t.Context(), w.pool, p); err != nil || held {
+			t.Errorf("after the refusals %s has a goal: %v, %v", p, held, err)
 		}
-	}
-}
-
-// A skill of a module solved on the sheet is no item of a goal: the engine's
-// choice never gives its tasks.
-func TestASkillOfAModuleOnTheSheetIsNoItem(t *testing.T) {
-	t.Parallel()
-
-	w := sheetWorldOf(t, gate(t, "", config.RungFull), nil)
-	l := w.learner(t)
-	_, err := w.setGoal(l, l.child, skill(module+"/skill/adding"))
-	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
-}
-
-// An item the goal holds stays as it was set, though it leads to no skill now —
-// its skill retired, its module disconnected, its area no longer on the list —:
-// the adult reorders or removes it, and a goal that names it again with a new
-// item is taken. The same item new to the goal is refused.
-func TestAnItemTheGoalHoldsStaysThoughItLeadsNowhere(t *testing.T) {
-	t.Parallel()
-
-	w := newWorld(t)
-	l := w.learner(t)
-	adding, gone := module+"/skill/adding", module+"/skill/gone"
-	if _, err := w.setGoal(l, l.child, skill(adding)); err != nil {
-		t.Fatal(err)
-	}
-	// A skill a later version retired and an area a later format left out, as
-	// an earlier release would have taken them.
-	w.exec(t, `INSERT INTO goal_items (profile_id, place, skill) VALUES ($1, 2, $2)`, l.child, gone)
-	w.exec(t, `INSERT INTO goal_items (profile_id, place, area) VALUES ($1, 3, 'music')`, l.child)
-
-	_, err := w.setGoal(l, l.adult, skill(gone))
-	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
-	_, err = w.setGoal(l, l.adult, area("music"))
-	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
-
-	reordered := []string{"area music", "skill " + gone, "skill " + adding}
-	got, err := w.setGoal(l, l.child, area("music"), skill(gone), skill(adding))
-	if err != nil || !slices.Equal(goalOf(got.GetProfile()), reordered) {
-		t.Fatalf("the goal reordered = %v, %v; want %v", goalOf(got.GetProfile()), err, reordered)
-	}
-	if now := w.goalNow(t, l.child); !slices.Equal(now, reordered) {
-		t.Errorf("the journal's goal = %v, want %v", now, reordered)
-	}
-
-	// The module disconnected: its skill stays, and a new skill of it is refused.
-	w.exec(t, `DELETE FROM connected_modules WHERE profile_id = $1`, l.child)
-	kept := []string{"skill " + adding, "area music", "area numbers"}
-	got, err = w.setGoal(l, l.child, skill(adding), area("music"), area("numbers"))
-	if err != nil || !slices.Equal(goalOf(got.GetProfile()), kept) {
-		t.Fatalf("the goal with a new area = %v, %v; want %v", goalOf(got.GetProfile()), err, kept)
-	}
-	_, err = w.setGoal(l, l.child, skill(adding), skill(module+"/skill/comparing"))
-	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
-	if sets := w.goalSets(t, l.child); len(sets) != 3 {
-		t.Errorf("the journal holds %d goal sets, want 3", len(sets))
-	}
-	if now := w.goalNow(t, l.child); !slices.Equal(now, kept) {
-		t.Errorf("the journal's goal = %v, want %v", now, kept)
 	}
 }
 
@@ -295,21 +278,20 @@ func TestAnItemTheGoalHoldsStaysThoughItLeadsNowhere(t *testing.T) {
 func TestAGoalOnADatabaseThatFailsIsUnavailable(t *testing.T) {
 	t.Parallel()
 
-	for _, failOn := range []string{"UPDATE skill_states", "FROM goal_items g WHERE g.profile_id = $1", "FROM connected_modules",
-		"INSERT INTO evidence (profile_id, seq, goal_set_id", "DELETE FROM goal_items", "INSERT INTO goal_items",
-		"FROM consents WHERE profile_id"} {
+	for _, failOn := range []string{"UPDATE skill_states", "FROM goals g JOIN profiles", "INSERT INTO evidence (profile_id, seq, goal_set_id",
+		"INSERT INTO goals", "FROM consents WHERE profile_id"} {
 		t.Run(failOn, func(t *testing.T) {
 			t.Parallel()
 
 			built(t)
 			w := worldOf(t, gate(t, "", config.RungFull), nil, func(p *pgxpool.Pool) rpc.DB { return &failing{Pool: p, failOn: failOn} })
 			l := w.learner(t)
-			_, err := w.setGoal(l, l.child, skill(module+"/skill/adding"))
+			_, err := w.setGoal(l, l.child, area("numbers"))
 			if connect.CodeOf(err) != connect.CodeUnavailable {
 				t.Errorf("the goal = %v, want unavailable", err)
 			}
-			if goal, err := store.Goal(t.Context(), w.pool, l.child); err != nil || goal != nil {
-				t.Errorf("the goal after a failure = %v, %v; want none", goal, err)
+			if _, held, err := store.GoalOf(t.Context(), w.pool, l.child); err != nil || held {
+				t.Errorf("the goal after a failure = %v, %v; want none", held, err)
 			}
 		})
 	}

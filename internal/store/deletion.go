@@ -22,10 +22,14 @@ const minimalRecords = `INSERT INTO child_consent_records (id, consented_at, met
 // DeleteProfileRows deletes, in the transaction that holds the profile, all
 // that the database keeps of it: its consent — for a child into its minimal
 // record, an adult's whole — its records of idempotency keys, and the profile.
-// Every other row of a profile goes with it by its keys.
+// Every other row of a profile goes with it by its keys; its problem reports
+// stay to their term, without the IDs of the account and the profile.
 func DeleteProfileRows(ctx context.Context, tx pgx.Tx, profileID string) error {
 	if _, err := tx.Exec(ctx, fmt.Sprintf(minimalRecords, `profile_id = $1`), profileID); err != nil {
 		return fmt.Errorf("store: keep the consent's record: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE problem_reports SET account_id = NULL WHERE profile_id = $1`, profileID); err != nil {
+		return fmt.Errorf("store: unbind the reports: %w", err)
 	}
 	// The consent and the records of keys go by their keys, ON DELETE CASCADE.
 	if _, err := tx.Exec(ctx, `DELETE FROM profiles WHERE id = $1`, profileID); err != nil {

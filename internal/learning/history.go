@@ -19,8 +19,8 @@ import (
 // of the modules of the map at the end of each of the last twelve weeks,
 // Monday to Sunday by the time zone of the request, the current week last and
 // as the map gives it at the request, but no week before the one the profile
-// was created in; and each item of the goal for the tutor with the moment from
-// which it has stood in the goal.
+// was created in; and the area of the goal for the tutor with the moment from
+// which it has stood in the goal, once its end is checked.
 //
 // A past week is the learner model replayed over the log up to midnight on the
 // Monday after it, read at that moment through the modules' current versions
@@ -30,8 +30,9 @@ import (
 // consent, the age and the time zone go as for the map.
 //
 // It reads in one read-only snapshot, as the map does, and writes nothing but
-// the cache of the replays, in a transaction of its own after it, when it
-// replayed them: Model.History and Model.KeepHistory. The ends of the weeks are
+// the end of the goal, which checkGoal checks before it, and the cache of the
+// replays, in a transaction of its own after it, when it replayed them:
+// Model.History and Model.KeepHistory. The ends of the weeks are
 // moments, and the zone goes nowhere but to their count.
 func (p *ProgressService) GetMapHistory(ctx context.Context, req *v1.GetMapHistoryRequest) (*v1.GetMapHistoryResponse, error) {
 	s := p.s
@@ -44,6 +45,9 @@ func (p *ProgressService) GetMapHistory(ctx context.Context, req *v1.GetMapHisto
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.checkGoal(ctx, profileID); err != nil {
+		return nil, refused(ctx, err)
+	}
 	answer := &v1.GetMapHistoryResponse{}
 	var history model.History
 	err = pgx.BeginTxFunc(ctx, s.db, snapshot, func(tx pgx.Tx) error {
@@ -52,13 +56,8 @@ func (p *ProgressService) GetMapHistory(ctx context.Context, req *v1.GetMapHisto
 		if err != nil {
 			return err
 		}
-		goal, err := s.model.Goal(ctx, tx, profileID)
-		if err != nil {
+		if answer.GoalItems, err = s.goalSince(ctx, tx, profileID); err != nil {
 			return err
-		}
-		for _, g := range goal {
-			answer.GoalItems = append(answer.GoalItems, &v1.GoalItemSince{Item: goalItemProto(g.Item),
-				SetAt: timestamppb.New(time.Unix(g.SetAt, 0))})
 		}
 		weeks, err := s.weeksOf(ctx, tx, profileID, category, now, zone, created)
 		if err != nil {
@@ -89,12 +88,8 @@ func (p *ProgressService) GetMapHistory(ctx context.Context, req *v1.GetMapHisto
 	if err != nil {
 		return nil, refused(ctx, err)
 	}
-	if history.Keeps() {
-		if err := s.write(ctx, func(tx pgx.Tx, _ time.Time) error {
-			return s.model.KeepHistory(ctx, tx, profileID, history)
-		}); err != nil {
-			return nil, err
-		}
+	if err := s.keepHistory(ctx, profileID, history); err != nil {
+		return nil, err
 	}
 	return answer, nil
 }
@@ -157,10 +152,24 @@ func closedBefore(closed []store.ClosedAttempt, moment time.Time) []store.Closed
 	return nil
 }
 
-// goalItemProto is an item of the goal for the tutor as the contract gives it.
-func goalItemProto(item learnermodel.GoalItem) *v1.GoalItem {
-	if item.Area != "" {
-		return &v1.GoalItem{Item: &v1.GoalItem_Area{Area: item.Area}}
+// goalSince is the area of the profile's goal for the tutor, as one item, with
+// the moment from which it has stood in the goal without a break: of the goal
+// sets of the journal, learner-model's GoalBefore with no bound, the one that
+// set the area last; the goal's set_at when none did. None with no goal.
+func (s *Service) goalSince(ctx context.Context, tx pgx.Tx, profileID string) ([]*v1.GoalItemSince, error) {
+	goal, ok, err := store.GoalOf(ctx, tx, profileID)
+	if err != nil || !ok {
+		return nil, err
 	}
-	return &v1.GoalItem{Item: &v1.GoalItem_Skill{Skill: item.Skill}}
+	since := goal.SetAt
+	sets, err := s.model.Goal(ctx, tx, profileID)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range sets {
+		if g.Item.Area == goal.Area {
+			since = time.Unix(g.SetAt, 0)
+		}
+	}
+	return []*v1.GoalItemSince{{Item: &v1.GoalItem{Item: &v1.GoalItem_Area{Area: goal.Area}}, SetAt: timestamppb.New(since)}}, nil
 }

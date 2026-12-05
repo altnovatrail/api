@@ -2,14 +2,17 @@ package learning
 
 import (
 	"context"
+	"time"
 
 	"github.com/altnovatrail/engine"
 	learnermodel "github.com/altnovatrail/learner-model"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/altnovatrail/tutor"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/altnovatrail/api/internal/admission"
+	"github.com/altnovatrail/api/internal/rpc"
 )
 
 // WithChosen sees each input the engine chooses on and what it chose, for a
@@ -185,3 +188,66 @@ func (f drawerFunc) GrownUp(ctx context.Context, g tutor.GrownUpRequest, _ strin
 
 // WindowStart is the start of the window of the indicators at now by zone.
 var WindowStart = windowStart
+
+// WithLetters is what writes the portrait's letter, in place of tutor: a
+// test's own, admitted as admits says, so that no test calls a provider.
+func WithLetters(admits func(category formatv0.AgeCategory, ownKeyProvider string) bool,
+	write func(ctx context.Context, r tutor.LetterRequest) tutor.LetterAnswer) Option {
+	return func(s *Service) { s.letters = letterFuncs{admits: admits, write: write} }
+}
+
+// letterFuncs is two functions as a letterWriter.
+type letterFuncs struct {
+	admits func(category formatv0.AgeCategory, ownKeyProvider string) bool
+	write  func(ctx context.Context, r tutor.LetterRequest) tutor.LetterAnswer
+}
+
+func (f letterFuncs) Letter(category formatv0.AgeCategory, ownKeyProvider string) bool {
+	return f.admits(category, ownKeyProvider)
+}
+
+func (f letterFuncs) WriteLetter(ctx context.Context, r tutor.LetterRequest, _ string) tutor.LetterAnswer {
+	return f.write(ctx, r)
+}
+
+// ReadModel is the learner model of the profile read at the moment on the
+// modules, as a read of the map reads it now, and, with before, as the map
+// reads it at the start of the window: the log replayed up to the moment, on
+// the database db.
+func (s *Service) ReadModel(ctx context.Context, db rpc.DB, profileID string, at time.Time, modules []string, before bool) (learnermodel.Readout, error) {
+	var out learnermodel.Readout
+	err := pgx.BeginTxFunc(ctx, db, snapshot, func(tx pgx.Tx) error {
+		looked, log, err := s.model.LookAndLog(ctx, tx, profileID)
+		if err != nil {
+			return err
+		}
+		if before {
+			out, err = s.model.Before(log, at, modules)
+		} else {
+			out, err = s.model.Read(looked, at, modules)
+		}
+		return err
+	})
+	return out, err
+}
+
+// GoalLevel is the ability level of area over the modules of the engine of the
+// profile of category, and its tasks, as the check of a goal's end counts them
+// now, on db.
+func (s *Service) GoalLevel(ctx context.Context, db rpc.DB, profileID string, category formatv0.AgeCategory, area string) (level int32, tasks int, err error) {
+	s = s.on(db)
+	err = pgx.BeginTxFunc(ctx, s.db, snapshot, func(tx pgx.Tx) error {
+		looked, err := s.model.Look(ctx, tx, profileID)
+		if err != nil {
+			return err
+		}
+		now := s.clock()
+		in, pkgs, err := s.goalInput(ctx, tx, profileID, category, area, looked, now)
+		if err != nil {
+			return err
+		}
+		level, tasks, err = s.areaLevel(ctx, tx, profileID, pkgs, in.Readout, looked, area, now)
+		return err
+	})
+	return level, tasks, err
+}

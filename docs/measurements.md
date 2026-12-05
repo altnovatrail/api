@@ -317,3 +317,15 @@ For the indicators of the portrait: what the start of their window costs beside 
 
 - **The window's start** costs some 30 times the cached history and a quarter of the cold one: the journal decoded whole and one `ReplayBefore`, at every request of the indicators of a profile older than the window, as at every such request of the cognitive map.
 - **Not measured:** the reading of the weeks by `Read`, the attempts of the period and the answer, and the database on Neon.
+
+## 18. The profile of abilities on a large log, 2026-12-05
+
+For the profile of abilities: whether it reads anew at each request or takes a cache. `TestTheAbilityProfileOnALargeLog` of `internal/learning`, `API_MEASURE_PROFILE=1 go test -run TheAbilityProfileOnALargeLog -v`, `GetAbilityProfile` through the test's server by `testing.Benchmark`, three runs each, in the devcontainer on an AMD Ryzen AI 9 365, on the test's PostgreSQL 17 of `embedded-postgres`: a synthetic profile of 1,000 closed attempts of the module choices with two areas — a comparison right at once, a sum after a wrong answer with a trap, a sum right at once, in turn —, their evidence in the journal and the cache of the state over all of it, spread over the 60 days before the request. "With the window's start" is a profile created 90 days back, whose log is read whole and replayed up to the window's start; "without" the same profile created inside the window. `learner-model` v0.1.23 with the function of a skill's level, commit `e48ad7b`, before its release.
+
+| Run | Time | Memory | Allocations |
+|---|---|---|---|
+| with the window's start: the journal read whole, one replay | 74–85 ms | 14.8 MB | 251,000 |
+| without: the look, the attempts and the counts | 67–81 ms | 7.8 MB | 127,000 |
+
+- **The replay** of the window's start costs under 10 ms of the read on this log, and half its memory; the rest is the attempts read whole — `store.ClosedAttempts` with their evidence and `store.PracticeOf` — and each attempt's evidence decoded once.
+- **Not measured:** the database on Neon, and a log of more than 1,000 attempts.

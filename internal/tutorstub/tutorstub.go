@@ -152,13 +152,15 @@ func nextMonth(at time.Time) time.Time {
 }
 
 // Gate is what the stub asks of the gate of admission: whether a reading and
-// the tutor's words are admitted, what a call is expected to cost, and the mode
-// tutor reads handwriting by, which says how many readers read a sheet.
+// the tutor's words are admitted, whether the table opens the portrait's
+// letter, what a call is expected to cost, and the mode tutor reads handwriting
+// by, which says how many readers read a sheet.
 type Gate interface {
 	Reads(call tutor.Call, category formatv0.AgeCategory, ownKeyProvider string) bool
 	Words(withWork bool, category formatv0.AgeCategory, ownKeyProvider string) bool
 	PaperWords(category formatv0.AgeCategory, ownKeyProvider string) bool
 	CorrectWords(category formatv0.AgeCategory, ownKeyProvider string) bool
+	LetterOpen(category formatv0.AgeCategory, ownKeyProvider string) bool
 	Price(call tutor.Call, route tutor.Route) tutor.CallPrice
 	Reading() tutor.Reading
 }
