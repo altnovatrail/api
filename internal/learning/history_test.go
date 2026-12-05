@@ -193,37 +193,53 @@ func TestTheHistoryBeginsWithTheProfile(t *testing.T) {
 	}
 }
 
-// Each item of the goal comes with the moment it was set from which it stands
-// in the goal: a goal set that keeps an item keeps its moment.
-func TestTheHistoryGivesTheGoalWithItsMoments(t *testing.T) {
+// The goal's area comes with the moment it was set from which it stands in
+// the goal: the same area set again, a new month, keeps its moment; another
+// area set, and the first again, takes the moment it was set again. With no
+// goal there is none, and a goal whose month is over the history ends first.
+func TestTheHistoryGivesTheGoalWithItsMoment(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	l := w.learner(t)
 	first := time.Now().Add(-time.Hour).Truncate(time.Second)
+	since := func(want time.Time) {
+		t.Helper()
+		got, err := w.history(l, l.child, v1.Action_ACTION_ADULT, "UTC")
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := got.GetGoalItems()
+		if len(items) != 1 || items[0].GetItem().GetArea() != "numbers" || !items[0].GetSetAt().AsTime().Equal(want) {
+			t.Errorf("the goal = %v, want numbers since %v", items, want)
+		}
+	}
 	w.clock.set(first.Add(400 * time.Millisecond))
-	if _, err := w.setGoal(l, l.child, area("logic")); err != nil {
+	if _, err := w.setGoal(l, l.child, area("numbers")); err != nil {
 		t.Fatal(err)
 	}
 	w.clock.set(first.Add(time.Minute))
-	if _, err := w.setGoal(l, l.child, area("numbers"), area("logic")); err != nil {
+	if _, err := w.setGoal(l, l.child, area("numbers")); err != nil {
 		t.Fatal(err)
 	}
-	got, err := w.history(l, l.child, v1.Action_ACTION_ADULT, "UTC")
-	if err != nil {
+	since(first)
+	w.clock.set(first.Add(2 * time.Minute))
+	if _, err := w.setGoal(l, l.child, area("logic")); err != nil {
 		t.Fatal(err)
 	}
-	items := got.GetGoalItems()
-	if len(items) != 2 || items[0].GetItem().GetArea() != "numbers" || !items[0].GetSetAt().AsTime().Equal(first.Add(time.Minute)) ||
-		items[1].GetItem().GetArea() != "logic" || !items[1].GetSetAt().AsTime().Equal(first) {
-		t.Errorf("the goal = %v, want numbers since the second set and logic since the first", items)
-	}
-	if _, err := w.setGoal(l, l.child, &v1.GoalItem{Item: &v1.GoalItem_Skill{Skill: module + "/skill/comparing"}}); err != nil {
+	w.clock.set(first.Add(3 * time.Minute))
+	if _, err := w.setGoal(l, l.child, area("numbers")); err != nil {
 		t.Fatal(err)
 	}
-	skill, err := w.history(l, l.child, v1.Action_ACTION_ADULT, "UTC")
-	if err != nil || len(skill.GetGoalItems()) != 1 || skill.GetGoalItems()[0].GetItem().GetSkill() != module+"/skill/comparing" {
-		t.Errorf("the goal of a skill = %v, %v", skill.GetGoalItems(), err)
+	since(first.Add(3 * time.Minute))
+
+	w.clock.set(first.AddDate(0, 1, 1))
+	over, err := w.history(l, l.child, v1.Action_ACTION_ADULT, "UTC")
+	if err != nil || len(over.GetGoalItems()) != 0 {
+		t.Errorf("the goal past its month = %v, %v; want none", over.GetGoalItems(), err)
+	}
+	if p := w.profileIn(t, l, l.child); len(p.GetGoalEnds()) != 1 || p.GetGoalEnds()[0].GetReason() != v1.GoalEndReason_GOAL_END_REASON_MONTH_OVER {
+		t.Errorf("the ends after the history = %v, want the month over", p.GetGoalEnds())
 	}
 }
 

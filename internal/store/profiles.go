@@ -23,22 +23,18 @@ var (
 const ConsentByOwnerStatement = "owner_statement"
 
 // profileColumns are the columns of a Profile, in scanProfile's order: its
-// goal for the tutor last, read from its items.
+// goal for the tutor and the ends of its goals last, the newest first, as JSON.
 const profileColumns = `id, owner, pseudonym, avatar, age_category, country, voicing_enabled,
 	voicing_speed, interface_language, grade, hint_mode, work_storage, age_stated_on,
-	(SELECT ` + goalItemsJSON + ` FROM goal_items g WHERE g.profile_id = profiles.id)`
-
-// goalItemsJSON is the items of goal_items g as a JSON array of GoalItem, in
-// their order, empty when there are none.
-const goalItemsJSON = `coalesce(jsonb_agg(jsonb_build_object('area', g.area, 'skill', g.skill) ORDER BY g.place), '[]')`
+	(SELECT jsonb_build_object('area', g.area, 'set_at', g.set_at, 'until', g.until) FROM goals g
+		WHERE g.profile_id = profiles.id),
+	(SELECT jsonb_agg(jsonb_build_object('area', e.area, 'reason', e.reason, 'ended_at', e.ended_at)
+		ORDER BY e.ended_at DESC) FROM goal_ends e WHERE e.profile_id = profiles.id)`
 
 func scanProfile(row pgx.Row) (Profile, error) {
 	var p Profile
 	err := row.Scan(&p.ID, &p.Owner, &p.Pseudonym, &p.Avatar, &p.AgeCategory, &p.Country, &p.VoicingEnabled,
-		&p.VoicingSpeed, &p.InterfaceLanguage, &p.Grade, &p.HintMode, &p.WorkStorage, &p.AgeStatedOn, &p.Goal)
-	if len(p.Goal) == 0 {
-		p.Goal = nil
-	}
+		&p.VoicingSpeed, &p.InterfaceLanguage, &p.Grade, &p.HintMode, &p.WorkStorage, &p.AgeStatedOn, &p.Goal, &p.GoalEnds)
 	return p, err
 }
 

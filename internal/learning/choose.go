@@ -97,7 +97,9 @@ func (e *errNoChoice) Unwrap() error { return e.err }
 // nothing. Nothing to give says why when AI that is not admitted or closed left
 // a task out of the pool or kept an open run waiting, and nothing for another
 // reason. The profile's state is settled, unless settled is the state its
-// close settled earlier in tx, which nothing has written evidence since.
+// close settled earlier in tx, which nothing has written evidence since. A
+// choice across the modules reads the goal for the tutor, and so checks its end
+// first, as a choice does after evidence written.
 func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, pkgs []*modulepackage.Package, sc store.Scope, now time.Time, by after, settled *model.Settled) (*v1.EngineChoice, error) {
 	if settled == nil {
 		fresh, err := s.model.Settle(ctx, tx, profileID, now)
@@ -105,6 +107,11 @@ func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, categ
 			return nil, err
 		}
 		settled = &fresh
+	}
+	if sc == (store.Scope{}) || settled.Written > 0 {
+		if err := s.endGoal(ctx, tx, profileID, settled, now); err != nil {
+			return nil, err
+		}
 	}
 	// The AI closed to a new task leaves the pool of the tasks a tap checks.
 	admitted, closed, err := s.aiClosed(ctx, tx, profileID, category, ownKey, now)
@@ -143,7 +150,7 @@ func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, categ
 	if err != nil {
 		return nil, &errNoChoice{err}
 	}
-	if len(in.Goal) > 0 {
+	if in.Goal != "" {
 		row.AcrossChoices = &in.Summary.AcrossChoices
 	}
 	row.NotAdmitted = row.Kind == "nothing" && narrowed
@@ -200,24 +207,22 @@ func (s *Service) engineInput(ctx context.Context, tx pgx.Tx, profileID string, 
 // neither the areas nor a count, which it would not read, and the choice is the
 // one it made with no rule of the goal.
 func (s *Service) towardGoal(ctx context.Context, tx pgx.Tx, profileID string, pkgs []*modulepackage.Package, now time.Time, in *engine.Input) error {
-	goal, err := store.Goal(ctx, tx, profileID)
-	if err != nil || len(goal) == 0 {
+	goal, ok, err := store.GoalOf(ctx, tx, profileID)
+	if err != nil || !ok {
 		return err
 	}
 	if in.Summary.AcrossChoices, err = store.AcrossChoices(ctx, tx, profileID, now); err != nil {
 		return err
 	}
-	withGoal(in, goal, pkgs)
+	withGoal(in, goal.Area, pkgs)
 	return nil
 }
 
-// withGoal gives the engine the goal for the tutor and the area of each skill
-// of each of the modules of the engine pkgs, from skill_areas of its package:
-// in.Modules holds pkgs, in their order.
-func withGoal(in *engine.Input, goal []store.GoalItem, pkgs []*modulepackage.Package) {
-	for _, item := range goal {
-		in.Goal = append(in.Goal, engine.GoalItem{Area: item.Area, Skill: item.Skill})
-	}
+// withGoal gives the engine the goal for the tutor, its area, and the area of
+// each skill of each of the modules of the engine pkgs, from skill_areas of its
+// package: in.Modules holds pkgs, in their order.
+func withGoal(in *engine.Input, area string, pkgs []*modulepackage.Package) {
+	in.Goal = area
 	for i, pkg := range pkgs {
 		module := pkg.View.Manifest.ID
 		for _, skill := range slices.Sorted(maps.Keys(pkg.View.SkillAreas)) {
@@ -550,8 +555,8 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 // choiceRow is the row of the engine's choice c, made on the modules of the
 // engine pkgs, the goal it got and the settled state, with what a replay needs:
 // of a task or a lesson, its module, package and what it hands out, and, toward
-// the goal, the item of the goal it leads to; of nothing to give, none of them.
-func (s *Service) choiceRow(c engine.Choice, goal []engine.GoalItem, pkgs []*modulepackage.Package, settled model.Settled, category formatv0.AgeCategory, sc store.Scope, limited bool, by after) (store.NewChoice, error) {
+// the goal, the goal's area it leads to; of nothing to give, none of them.
+func (s *Service) choiceRow(c engine.Choice, goal string, pkgs []*modulepackage.Package, settled model.Settled, category formatv0.AgeCategory, sc store.Scope, limited bool, by after) (store.NewChoice, error) {
 	row := store.NewChoice{
 		Kind: "nothing", ReasonCode: int(c.Reason), MapSkill: sc.Skill, ScopeModule: sc.Module, AgeCategory: string(category), PoolLimited: limited,
 		Mark: s.model.Mark(), EngineVersion: s.engine, LastSeq: settled.LastSeq,
@@ -598,17 +603,16 @@ func (s *Service) choiceRow(c engine.Choice, goal []engine.GoalItem, pkgs []*mod
 	return row, nil
 }
 
-// goalItemOf is the item of the goal the engine got that its choice c toward
-// the goal leads to, as the goal held it; none beside any other reason code.
-func goalItemOf(c engine.Choice, goal []engine.GoalItem) (*store.GoalItem, error) {
+// goalItemOf is the goal's area the engine got, which its choice c toward the
+// goal leads to, as the goal held it; none beside any other reason code.
+func goalItemOf(c engine.Choice, goal string) (*store.GoalItem, error) {
 	if c.Reason != engine.ReasonToGoal {
 		return nil, nil
 	}
-	if c.Item < 1 || int(c.Item) > len(goal) {
-		return nil, fmt.Errorf("learning: the engine chose toward item %d of a goal of %d", c.Item, len(goal))
+	if goal == "" {
+		return nil, fmt.Errorf("learning: the engine chose toward the goal with no goal")
 	}
-	item := goal[c.Item-1]
-	return &store.GoalItem{Area: item.Area, Skill: item.Skill}, nil
+	return &store.GoalItem{Area: goal}, nil
 }
 
 // primarySkills is the primary skills of the task and of its items, by full ID:

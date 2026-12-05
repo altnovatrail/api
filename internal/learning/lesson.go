@@ -487,9 +487,15 @@ func (s *Service) nextOf(ctx context.Context, db store.Querier, profileID string
 // in a lesson as nextOf gives it; outside a lesson, the engine's choice, which
 // the close gave on the route of ownKey. A repeat gives the choice the close
 // gave — nothing to give, when it gave none — and asks the engine nothing.
-// settled is as choose takes it.
+// settled is as choose takes it: in a lesson, the end of the goal for the
+// tutor is checked here once it wrote evidence, as choose checks it.
 func (s *Service) nextAfter(ctx context.Context, tx pgx.Tx, profileID string, row store.Attempt, category formatv0.AgeCategory, ownKey string, now time.Time, repeat bool, settled *model.Settled) (*v1.Next, error) {
 	if row.LessonRunID != nil {
+		if settled != nil && settled.Written > 0 {
+			if err := s.endGoal(ctx, tx, profileID, settled, now); err != nil {
+				return nil, err
+			}
+		}
 		return s.nextOf(ctx, tx, profileID, row)
 	}
 	var choice *v1.EngineChoice

@@ -230,3 +230,24 @@ func (s *Service) ReadModel(ctx context.Context, db rpc.DB, profileID string, at
 	})
 	return out, err
 }
+
+// GoalLevel is the ability level of area over the modules of the engine of the
+// profile of category, and its tasks, as the check of a goal's end counts them
+// now, on db.
+func (s *Service) GoalLevel(ctx context.Context, db rpc.DB, profileID string, category formatv0.AgeCategory, area string) (level int32, tasks int, err error) {
+	s = s.on(db)
+	err = pgx.BeginTxFunc(ctx, s.db, snapshot, func(tx pgx.Tx) error {
+		looked, err := s.model.Look(ctx, tx, profileID)
+		if err != nil {
+			return err
+		}
+		now := s.clock()
+		in, pkgs, err := s.goalInput(ctx, tx, profileID, category, area, looked, now)
+		if err != nil {
+			return err
+		}
+		level, tasks, err = s.areaLevel(ctx, tx, profileID, pkgs, in.Readout, looked, area, now)
+		return err
+	})
+	return level, tasks, err
+}

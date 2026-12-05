@@ -36,7 +36,6 @@ type letterSkill struct {
 	local   formatv0.SkillID
 	read    learnermodel.SkillReadout
 	counted tutor.LetterSkill
-	goal    bool
 	// seen is how many times the window's attempts found a trap of the skill,
 	// every trap counted, before trapsOf keeps the letter's few.
 	seen int
@@ -116,14 +115,9 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 			}
 		}
 	}
-	goal, err := s.model.Goal(ctx, tx, profileID)
+	goal, held, err := store.GoalOf(ctx, tx, profileID)
 	if err != nil {
 		return tutor.LetterRequest{}, err
-	}
-	for _, g := range goal {
-		if sk := skills[g.Item.Skill]; sk != nil {
-			sk.goal = true
-		}
 	}
 	var before map[string]bool
 	if p.then != nil {
@@ -134,7 +128,7 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 	}
 	var chosen []*letterSkill
 	for _, sk := range skills {
-		if sk.counted.Answered == 0 && !sk.goal && !(sk.read.Mastered && due(sk.read, now)) {
+		if sk.counted.Answered == 0 && !(sk.read.Mastered && due(sk.read, now)) {
 			continue
 		}
 		sk.counted.ID, sk.counted.State = sk.id, skillOfLetter(sk.read, now)
@@ -149,7 +143,7 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 	}
 	r.Hard = hardest(chosen)
 	slices.SortFunc(chosen, func(a, b *letterSkill) int {
-		return cmp.Or(compareTrue(a.id == r.Hard, b.id == r.Hard), compareTrue(a.goal, b.goal),
+		return cmp.Or(compareTrue(a.id == r.Hard, b.id == r.Hard),
 			cmp.Compare(b.counted.Answered, a.counted.Answered), strings.Compare(a.id, b.id))
 	})
 	chosen = chosen[:min(len(chosen), letterSkills)]
@@ -162,15 +156,11 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 			areaCodes[sk.counted.Area] = true
 		}
 	}
-	// The goal holds three items at most, as tutor takes it.
-	for _, g := range goal {
-		switch {
-		case g.Item.Skill != "" && inRequest[g.Item.Skill]:
-			r.Goal = append(r.Goal, tutor.LetterGoal{Skill: g.Item.Skill})
-		case g.Item.Area != "":
-			r.Goal = append(r.Goal, tutor.LetterGoal{Area: g.Item.Area})
-			areaCodes[g.Item.Area] = true
-		}
+	// The goal in force, its area; one whose month is over the next reading of
+	// it ends.
+	if held && now.Before(goal.Until) {
+		r.Goal = []tutor.LetterGoal{{Area: goal.Area}}
+		areaCodes[goal.Area] = true
 	}
 	if r.Areas, err = letterAreas(areaCodes, language); err != nil {
 		return tutor.LetterRequest{}, err

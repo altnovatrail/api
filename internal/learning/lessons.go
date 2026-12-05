@@ -254,7 +254,7 @@ func (s *Service) chooseLesson(ctx context.Context, tx pgx.Tx, profileID string,
 		return "", err
 	}
 	c := engine.Choice{Kind: engine.ChoiceLesson, ID: lessonID(module, local), Reason: engine.ReasonLessonChosen}
-	row, err := s.choiceRow(c, nil, pkgs, settled, category, store.Scope{Module: string(module)}, !admitted || closed != nil, after{})
+	row, err := s.choiceRow(c, "", pkgs, settled, category, store.Scope{Module: string(module)}, !admitted || closed != nil, after{})
 	if err != nil {
 		return "", err
 	}

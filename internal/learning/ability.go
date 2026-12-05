@@ -117,6 +117,53 @@ func (s *Service) abilitiesOf(ctx context.Context, tx pgx.Tx, profileID string, 
 	return out, nil
 }
 
+// areaLevel is the ability level of the area over every module of the engine
+// pkgs, and its tasks over them, as app adds the modules of the profile of
+// abilities up: the mean of each module's level, as the answer rounds it,
+// weighed by its tasks and rounded half up, of the profile's state at now read
+// as read, its tasks counted as GetAbilityProfile counts them by UTC. A module
+// with no level weighs nothing; with none, the level is 0.
+func (s *Service) areaLevel(ctx context.Context, tx pgx.Tx, profileID string, pkgs []*modulepackage.Package, read learnermodel.Readout,
+	state model.Settled, area string, now time.Time) (int32, int, error) {
+	ids := make([]string, len(pkgs))
+	for i, pkg := range pkgs {
+		ids[i] = string(pkg.View.Manifest.ID)
+	}
+	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
+	if err != nil {
+		return 0, 0, err
+	}
+	win := windowOf(now, time.UTC, now)
+	practice, err := store.PracticeOf(ctx, tx, profileID, time.Time{}, win.end)
+	if err != nil {
+		return 0, 0, err
+	}
+	abilities := areasOf(pkgs)
+	s.countTasks(abilities, state.Closed(closed), practice, s.model.Graphs(ids), win)
+	var sum, weight int64
+	tasks := 0
+	for _, a := range abilities.list {
+		if a.area != area {
+			continue
+		}
+		tasks += a.tasks
+		if now, ok := a.current(read); ok {
+			level, _, _ := now.percents()
+			sum, weight = sum+int64(level)*int64(a.tasks), weight+int64(a.tasks)
+		}
+	}
+	return meanLevel(sum, weight), tasks, nil
+}
+
+// meanLevel is the mean of levels summed to sum, each weighed by its tasks,
+// weight in all, rounded half up; 0 with no weight.
+func meanLevel(sum, weight int64) int32 {
+	if weight == 0 {
+		return 0
+	}
+	return int32((2*sum + weight) / (2 * weight))
+}
+
 // abilityKey is an area in a module.
 type abilityKey struct{ area, module string }
 
@@ -259,7 +306,7 @@ func (a *ability) answer(read learnermodel.Readout, then *learnermodel.Readout) 
 		SkillCount: int32(len(a.skills))}
 	// A level rests on tasks: evidence of an attempt no count takes — one
 	// closed "unchecked" — gives none, since app weighs a level by its tasks.
-	if now := a.levelOf(read); now.weight > 0 && a.tasks > 0 {
+	if now, ok := a.current(read); ok {
 		level, low, high := now.percents()
 		out.Level, out.LevelLow, out.LevelHigh = &level, &low, &high
 	}
@@ -297,6 +344,13 @@ func (a *ability) answer(read learnermodel.Readout, then *learnermodel.Readout) 
 		out.StrongestSkill, out.StrongestLevel = strong, level
 	}
 	return out
+}
+
+// current is the sum of the ability's level by read, as the answer gives it:
+// false with no skill of evidence, or with no task.
+func (a *ability) current(read learnermodel.Readout) (levelSum, bool) {
+	now := a.levelOf(read)
+	return now, now.weight > 0 && a.tasks > 0
 }
 
 // levelSum is a weighed sum of skills' chances by learner-model: the level, the

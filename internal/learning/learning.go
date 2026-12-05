@@ -380,10 +380,14 @@ func (s *Service) close(ctx context.Context, tx pgx.Tx, profileID, attemptID, re
 	return s.settle(ctx, tx, profileID, now)
 }
 
-// settle writes the evidence the profile's closed attempts owe, in tx.
+// settle writes the evidence the profile's closed attempts owe, in tx, and
+// checks the end of the goal for the tutor once it wrote any.
 func (s *Service) settle(ctx context.Context, tx pgx.Tx, profileID string, now time.Time) error {
-	_, err := s.model.Settle(ctx, tx, profileID, now)
-	return err
+	settled, err := s.model.Settle(ctx, tx, profileID, now)
+	if err != nil || settled.Written == 0 {
+		return err
+	}
+	return s.endGoal(ctx, tx, profileID, &settled, now)
 }
 
 // act runs fn on the profile's open attempt, held, under the caller's account,

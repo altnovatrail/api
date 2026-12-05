@@ -605,9 +605,8 @@ func TestTheLetterIsInALanguageTutorWrites(t *testing.T) {
 	}
 }
 
-// The letter's goal for the tutor: a skill of the goal the learner model reads
-// is in the request, one it has read nothing of is not, nor its item; an area
-// of the goal brings its words and the books that serve it.
+// The letter's goal for the tutor, its area, brings its words and the books
+// that serve it; a goal whose month is over goes to no letter.
 func TestTheGoalGoesToTheLetter(t *testing.T) {
 	t.Parallel()
 
@@ -615,15 +614,15 @@ func TestTheGoalGoesToTheLetter(t *testing.T) {
 	w := newLetterWorld(t, ls, expected, letterDay)
 	l := w.learner(t)
 	w.portrait(t, l, l.adult, 10)
-	comparing, adding := module+"/skill/comparing", module+"/skill/adding"
-	if _, err := w.setGoal(l, l.adult, skill(comparing), skill(adding), area("logic")); err != nil {
+	adding := module + "/skill/adding"
+	if _, err := w.setGoal(l, l.adult, area("logic")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.writeLetter(l, l.adult, v1.LetterOccasion_LETTER_OCCASION_MONTH, uuid.NewString()); err != nil {
 		t.Fatal(err)
 	}
 	r := ls.last()
-	if want := []tutor.LetterGoal{{Skill: adding}, {Area: "logic"}}; !slices.Equal(r.Goal, want) {
+	if want := []tutor.LetterGoal{{Area: "logic"}}; !slices.Equal(r.Goal, want) {
 		t.Errorf("the goal = %+v, want %+v", r.Goal, want)
 	}
 	if len(r.Skills) != 1 || r.Skills[0].ID != adding {
@@ -638,6 +637,20 @@ func TestTheGoalGoesToTheLetter(t *testing.T) {
 	}
 	if !slices.Equal(codes, []string{"logic", "numbers"}) || !slices.Contains(titles, "Knights and Puzzles") {
 		t.Errorf("the areas = %v and the books = %v, want logic's among them", codes, titles)
+	}
+
+	over := w.learner(t)
+	w.portrait(t, over, over.adult, 10)
+	if _, err := w.setGoal(over, over.adult, area("logic")); err != nil {
+		t.Fatal(err)
+	}
+	now := w.clock.now()
+	w.exec(t, `UPDATE goals SET set_at = $2, until = $3 WHERE profile_id = $1`, over.adult, now.AddDate(0, -1, 0), now.Add(-time.Second))
+	if _, err := w.writeLetter(over, over.adult, v1.LetterOccasion_LETTER_OCCASION_MONTH, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	if r := ls.last(); len(r.Goal) != 0 {
+		t.Errorf("the goal past its month = %+v, want none", r.Goal)
 	}
 }
 

@@ -17,28 +17,23 @@ import (
 	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/rpc"
-	"github.com/altnovatrail/api/internal/store"
 )
 
 // preview is the preview of the goal for the tutor of the profile, by the
-// action, of the draft when one is given: a skill a line, "<item> <skill>", the
-// item from 1. Every skill of it names its module.
-func (w *world) preview(t *testing.T, l learner, profile string, action v1.Action, draft ...*v1.Goal) ([]string, error) {
+// action: its skills in order. Every skill of it names its module, and no
+// number of an item.
+func (w *world) preview(t *testing.T, l learner, profile string, action v1.Action) ([]string, error) {
 	t.Helper()
-	req := &v1.PreviewGoalRequest{ProfileId: profile, Action: action}
-	if len(draft) > 0 {
-		req.Draft = draft[0]
-	}
-	res, err := w.learning.PreviewGoal(l.ctx, req)
+	res, err := w.learning.PreviewGoal(l.ctx, &v1.PreviewGoalRequest{ProfileId: profile, Action: action})
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, s := range res.GetSkills() {
-		if !strings.HasPrefix(s.GetSkill(), s.GetModuleId()+"/skill/") {
-			t.Errorf("the skill %s names the module %s", s.GetSkill(), s.GetModuleId())
+		if !strings.HasPrefix(s.GetSkill(), s.GetModuleId()+"/skill/") || s.GetGoalItem() != 0 {
+			t.Errorf("the skill %s names the module %s and the item %d", s.GetSkill(), s.GetModuleId(), s.GetGoalItem())
 		}
-		out = append(out, fmt.Sprintf("%d %s", s.GetGoalItem(), s.GetSkill()))
+		out = append(out, s.GetSkill())
 	}
 	return out, nil
 }
@@ -52,14 +47,14 @@ func previewed(t *testing.T, in engine.Input) []string {
 	}
 	var out []string
 	for _, s := range skills {
-		out = append(out, fmt.Sprintf("%d %s", s.Item, s.Skill))
+		out = append(out, s.Skill)
 	}
 	return out
 }
 
 // The preview of the goal the profile has is what the engine previews of the
 // input a choice across the modules then gets, by the learner's action and by
-// the adult's, each skill with the number of the item it leads to.
+// the adult's.
 func TestThePreviewLeadsToTheGoal(t *testing.T) {
 	t.Parallel()
 
@@ -68,7 +63,7 @@ func TestThePreviewLeadsToTheGoal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"1 " + module + "/skill/comparing"}; !slices.Equal(got, want) {
+	if want := []string{module + "/skill/comparing"}; !slices.Equal(got, want) {
 		t.Errorf("the preview = %v, want %v", got, want)
 	}
 	adult, err := w.preview(t, l, l.child, v1.Action_ACTION_ADULT)
@@ -173,22 +168,49 @@ func warmWideWorld(t *testing.T, items ...*v1.GoalItem) (*world, learner) {
 	return w, l
 }
 
-// The preview holds five skills at most, each once, by the turns of the goal's
-// items from the first — the first every other turn —, each with the number of
-// the item it leads to; an item whose list is spent gives its turn to the
-// next. A skill not open, the gaps between posts after s1, is in no list, nor
-// is s6, whose one task the last attempt closed was of.
+// inArea moves the skills of the wide module posts named by their numbers, 1
+// to 7, into the area, and with gaps the gaps between posts too.
+func inArea(area string, gaps bool, skills ...int) func(path string, data []byte) []byte {
+	return func(path string, data []byte) []byte {
+		data = wideEdit(path, data)
+		if path != "skill-graph.yaml" {
+			return data
+		}
+		for _, k := range skills {
+			head := fmt.Sprintf("  s%d:\n    title: Skill %d\n    assessability: verdict\n", k, k)
+			data = bytes.Replace(data, []byte(head+"    area: logic\n"), []byte(head), 1)
+			data = bytes.Replace(data, []byte(head), []byte(head+"    area: "+area+"\n"), 1)
+		}
+		if gaps {
+			data = bytes.Replace(data, []byte("    prerequisites: [s1]\n"), []byte("    prerequisites: [s1]\n    area: "+area+"\n"), 1)
+		}
+		return data
+	}
+}
+
+// The preview holds five skills at most, each once, of the goal's area: a
+// skill not open, the gaps between posts after s1, is in none, nor is s6,
+// whose one task the last attempt closed was of.
 func TestThePreviewHoldsFiveSkills(t *testing.T) {
 	t.Parallel()
 
-	w, l := warmWideWorld(t, skill(wide("s5")), area("logic"), area("numbers"))
+	pkg := packagestest.OwnEdited(t, "posts", "1.0.0", inArea("logic", true, 4, 5, 6, 7))
+	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"}), gate(t, "", config.RungFull), nil)
+	w.current, w.connected = pkg, []string{posts}
+	l := w.learner(t)
+	for k := 4; k <= 6; k++ {
+		w.countRight(t, l, l.child, k)
+	}
+	if _, err := w.setGoal(l, l.child, area("logic")); err != nil {
+		t.Fatal(err)
+	}
 	got, err := w.preview(t, l, l.child, v1.Action_ACTION_LEARNING)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"1 " + wide("s5"), "2 " + wide("s1"), "3 " + wide("s4"), "3 " + wide("s7"), "2 " + wide("s2")}
-	if !slices.Equal(got, want) {
-		t.Errorf("the preview = %v, want %v", got, want)
+	if len(got) != 5 || slices.Contains(got, wide("s6")) || slices.Contains(got, wide("posts-and-gaps")) ||
+		len(slices.Compact(slices.Sorted(slices.Values(got)))) != 5 {
+		t.Errorf("the preview = %v, want five skills of logic, each once, neither s6 nor the gaps", got)
 	}
 }
 
@@ -235,13 +257,9 @@ func TestThePreviewIsByTheRightsAndTheConsent(t *testing.T) {
 	}
 }
 
-// A draft of the goal sheet is previewed as the goal it would be once saved,
-// and the profile's goal stays as it is: a draft with no items is a goal
-// removed, and gives no skill, as no goal does. A draft of a form SetGoal
-// refuses is malformed; an item of it that leads to no skill — an area not on
-// the list, a skill of a module not connected, an ID that is no skill's —
-// gives none, and the items after it keep their numbers.
-func TestADraftIsPreviewedAsTheGoalItWouldBe(t *testing.T) {
+// A draft is refused, any draft, one with no items too: the goal has no sheet.
+// No goal gives no skill.
+func TestADraftIsRefused(t *testing.T) {
 	t.Parallel()
 
 	w, l := warmWideWorld(t)
@@ -249,87 +267,67 @@ func TestADraftIsPreviewedAsTheGoalItWouldBe(t *testing.T) {
 	if err != nil || len(none) != 0 {
 		t.Errorf("the preview of no goal = %v, %v; want none", none, err)
 	}
-	if _, err := w.setGoal(l, l.child, area("numbers")); err != nil {
-		t.Fatal(err)
-	}
-	draft := &v1.Goal{Items: []*v1.GoalItem{area("logic"), skill(wide("s7"))}}
-	got, err := w.preview(t, l, l.child, v1.Action_ACTION_ADULT, draft)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"1 " + wide("s1"), "2 " + wide("s7"), "1 " + wide("s2"), "1 " + wide("s3")}; !slices.Equal(got, want) {
-		t.Errorf("the draft's preview = %v, want %v", got, want)
-	}
-	learner, err := w.preview(t, l, l.child, v1.Action_ACTION_LEARNING, draft)
-	if err != nil || !slices.Equal(learner, got) {
-		t.Errorf("the draft's preview by the learner = %v, %v; want %v", learner, err, got)
-	}
-	if goal, err := store.Goal(t.Context(), w.pool, l.child); err != nil || !slices.Equal(goal, []store.GoalItem{{Area: "numbers"}}) {
-		t.Errorf("the profile's goal after a draft = %v, %v; want it as it was", goal, err)
-	}
-	if sets := w.goalSets(t, l.child); len(sets) != 1 {
-		t.Errorf("the journal holds %d goal sets after a draft, want 1", len(sets))
-	}
-	saved, err := w.preview(t, l, l.child, v1.Action_ACTION_ADULT)
-	if err != nil || len(saved) == 0 || slices.Equal(saved, got) {
-		t.Errorf("the preview of the profile's goal = %v, %v; want the goal's own", saved, err)
-	}
-	if _, err := w.setGoal(l, l.child, draft.GetItems()...); err != nil {
-		t.Fatal(err)
-	}
-	if again, err := w.preview(t, l, l.child, v1.Action_ACTION_ADULT); err != nil || !slices.Equal(again, got) {
-		t.Errorf("the draft saved previews %v, %v; want the draft's %v", again, err, got)
-	}
-
-	removed, err := w.preview(t, l, l.child, v1.Action_ACTION_ADULT, &v1.Goal{})
-	if err != nil || len(removed) != 0 {
-		t.Errorf("the preview of a draft with no items = %v, %v; want none", removed, err)
-	}
-	nowhere := &v1.Goal{Items: []*v1.GoalItem{area("music"), skill("example/other/skill/s1"), skill(wide("s7"))}}
-	if got, err := w.preview(t, l, l.child, v1.Action_ACTION_ADULT, nowhere); err != nil || !slices.Equal(got, []string{"3 " + wide("s7")}) {
-		t.Errorf("the preview of items that lead nowhere = %v, %v; want the third item's skill", got, err)
-	}
-	if got, err := w.preview(t, l, l.child, v1.Action_ACTION_ADULT, &v1.Goal{Items: []*v1.GoalItem{skill("s1"), skill(posts + "/task/count-1")}}); err != nil || len(got) != 0 {
-		t.Errorf("the preview of IDs that are no skill's = %v, %v; want none", got, err)
-	}
-	for name, items := range map[string][]*v1.GoalItem{
-		"four items":         {area("logic"), area("numbers"), area("space"), area("language")},
-		"an item twice":      {area("logic"), area("logic")},
-		"an item of neither": {area("logic"), {}},
-		"an empty area":      {area("")},
-		"an empty skill":     {skill("")},
+	for name, draft := range map[string]*v1.Goal{
+		"an area":   {Items: []*v1.GoalItem{area("logic")}},
+		"no items":  {},
+		"two items": {Items: []*v1.GoalItem{area("logic"), area("numbers")}},
 	} {
-		_, err := w.preview(t, l, l.child, v1.Action_ACTION_ADULT, &v1.Goal{Items: items})
+		_, err := w.learning.PreviewGoal(l.ctx, &v1.PreviewGoalRequest{ProfileId: l.child, Action: v1.Action_ACTION_ADULT, Draft: draft})
 		if connect.CodeOf(err) != connect.CodeInvalidArgument {
-			t.Errorf("%s: %v, want invalid_argument", name, err)
+			t.Errorf("a draft of %s = %v, want invalid_argument", name, err)
 		}
 	}
 }
 
 // A skill with no tasks in the pool of the learner's category is in no preview,
 // as on the skill map: s8, whose one task is for adults alone, is in an
-// adult's preview and not in a child's.
+// adult's preview of space and not in a child's — whose goal of space, with no
+// skill left within reach, the preview ends as reached, writing its end alone.
 func TestASkillWithNoTasksIsNotPreviewed(t *testing.T) {
 	t.Parallel()
 
-	w, l := warmWideWorld(t)
+	w, l := warmWideWorld(t, area("space"))
 	for k := 4; k <= 6; k++ {
 		w.countRight(t, l, l.adult, k)
 	}
-	draft := &v1.Goal{Items: []*v1.GoalItem{area("space"), area("logic")}}
-	child, err := w.preview(t, l, l.child, v1.Action_ACTION_ADULT, draft)
+	if _, err := w.setGoal(l, l.adult, area("space")); err != nil {
+		t.Fatal(err)
+	}
+	child, err := w.preview(t, l, l.child, v1.Action_ACTION_ADULT)
+	if err != nil || len(child) != 0 {
+		t.Errorf("the child's preview = %v, %v; want none, s8 having no task for a child", child, err)
+	}
+	if p := w.profileIn(t, l, l.child); p.GetGoal() != nil || len(p.GetGoalEnds()) != 1 ||
+		p.GetGoalEnds()[0].GetReason() != v1.GoalEndReason_GOAL_END_REASON_REACHED || p.GetGoalEnds()[0].GetArea() != "space" {
+		t.Errorf("the child's goal after the preview = %v, ends %v; want none, and space reached", p.GetGoal(), p.GetGoalEnds())
+	}
+	adult, err := w.preview(t, l, l.adult, v1.Action_ACTION_LEARNING)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"2 " + wide("s1"), "2 " + wide("s2"), "2 " + wide("s3")}; !slices.Equal(child, want) {
-		t.Errorf("the child's preview = %v, want %v, s8 having no task for a child", child, want)
-	}
-	adult, err := w.preview(t, l, l.adult, v1.Action_ACTION_LEARNING, draft)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"1 " + wide("s8"), "2 " + wide("s1"), "2 " + wide("s2"), "2 " + wide("s3")}; !slices.Equal(adult, want) {
+	if want := []string{wide("s8")}; !slices.Equal(adult, want) {
 		t.Errorf("the adult's preview = %v, want %v", adult, want)
+	}
+}
+
+// An empty preview is no end of the goal: the gaps between posts, the one
+// skill of strategy, wait behind s1, so the preview gives nothing toward the
+// goal now, and the area has a skill left, so the goal stands.
+func TestAnEmptyPreviewEndsNoGoal(t *testing.T) {
+	t.Parallel()
+
+	pkg := packagestest.OwnEdited(t, "posts", "1.0.0", inArea("strategy", true))
+	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"}), gate(t, "", config.RungFull), nil)
+	w.current, w.connected = pkg, []string{posts}
+	l := w.learner(t)
+	if _, err := w.setGoal(l, l.child, area("strategy")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.preview(t, l, l.child, v1.Action_ACTION_LEARNING); err != nil || len(got) != 0 {
+		t.Fatalf("the preview = %v, %v; want none", got, err)
+	}
+	if p := w.profileIn(t, l, l.child); p.GetGoal() == nil || len(p.GetGoalEnds()) != 0 {
+		t.Errorf("the goal after an empty preview = %v, ends %v; want it standing", p.GetGoal(), p.GetGoalEnds())
 	}
 }
 
@@ -345,7 +343,7 @@ func TestThePreviewWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"1 " + wide("s1"), "1 " + wide("s2"), "1 " + wide("s3")}; !slices.Equal(before, want) {
+	if want := []string{wide("s1"), wide("s2"), wide("s3")}; !slices.Equal(before, want) {
 		t.Fatalf("the preview with no evidence of the area = %v, want %v", before, want)
 	}
 	// An attempt of s3 with a wrong answer, closed as the daily job closes it,
@@ -365,9 +363,6 @@ func TestThePreviewWritesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, p)
-		if _, err := w.preview(t, l, l.child, action, &v1.Goal{Items: []*v1.GoalItem{area("numbers")}}); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if after := w.stateOf(t, l.child); after != state {
 		t.Errorf("the preview wrote:\nbefore\n%s\nafter\n%s", state, after)
@@ -375,7 +370,7 @@ func TestThePreviewWritesNothing(t *testing.T) {
 	if closeOf := w.closeOf(t, open); closeOf != "" {
 		t.Errorf("the open attempt closed %s", closeOf)
 	}
-	want := []string{"1 " + wide("s3"), "1 " + wide("s1"), "1 " + wide("s2")}
+	want := []string{wide("s3"), wide("s1"), wide("s2")}
 	for _, p := range got {
 		if !slices.Equal(p, want) {
 			t.Errorf("the preview with the evidence owed = %v, want s3 first, in progress: %v", p, want)
@@ -427,14 +422,14 @@ func (w *world) stateOf(t *testing.T, profile string) string {
 func TestAPreviewOnADatabaseThatFailsIsUnavailable(t *testing.T) {
 	t.Parallel()
 
-	for _, failOn := range []string{"FROM goal_items g WHERE g.profile_id = $1", "FROM connected_modules", "FROM skill_states WHERE",
+	for _, failOn := range []string{"FROM goals g JOIN profiles", "FROM connected_modules", "FROM skill_states WHERE",
 		"FROM attempts a WHERE", "unnest(c.issued_skills)"} {
 		t.Run(failOn, func(t *testing.T) {
 			t.Parallel()
 
 			w := newWorld(t, func(p *pgxpool.Pool) rpc.DB { return &failing{Pool: p, failOn: failOn} })
 			l := w.learner(t)
-			w.exec(t, `INSERT INTO goal_items (profile_id, place, area) VALUES ($1, 1, 'numbers')`, l.child)
+			w.exec(t, `INSERT INTO goals (profile_id, area, set_at, until) VALUES ($1, 'numbers', now(), now() + interval '30 days')`, l.child)
 			_, err := w.preview(t, l, l.child, v1.Action_ACTION_LEARNING)
 			if connect.CodeOf(err) != connect.CodeUnavailable {
 				t.Errorf("the preview = %v, want unavailable", err)
