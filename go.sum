@@ -54,10 +54,10 @@ github.com/altnovatrail/learner-model v0.1.23 h1:sOKZUnTXI47PAjoRToTNpqfm+3BJjTL
 github.com/altnovatrail/learner-model v0.1.23/go.mod h1:RXiblPvAomqm/gZw1jRhGO7Ns8dI7m1uk5g9zmUkxEU=
 github.com/altnovatrail/module-kit v0.5.0 h1:4SgKjzRInAprgUG+9Wus4NvO1hBHi0s/V2pg+62EztM=
 github.com/altnovatrail/module-kit v0.5.0/go.mod h1:dhV04/YVkcpjyxUrUg44BusUsTaRZ6xHOV/sbxLr6EE=
-github.com/altnovatrail/spec v0.25.1 h1:dkSniGtH9+t3CHd7P43zWiGnra/4pXxWpSrSM/R/uxs=
-github.com/altnovatrail/spec v0.25.1/go.mod h1:/JG4n8d9/3wY4DZg8V7PLoB1Y48uPjAyIBqoH/rwxXE=
-github.com/altnovatrail/spec/contracts v0.25.1 h1:pc+ihSvLCOJjpioY0GhqZ8rtp76X6FmiWVmr1vUdC3k=
-github.com/altnovatrail/spec/contracts v0.25.1/go.mod h1:omw6CYiQyGSNSQq+AlnKB6M18GNeWda+OPU1f2RyI8s=
+github.com/altnovatrail/spec v0.28.0 h1:/AgsghaRFqO1PEnOGxfnCNQvBFMn6IH908AbbTxTKsY=
+github.com/altnovatrail/spec v0.28.0/go.mod h1:/JG4n8d9/3wY4DZg8V7PLoB1Y48uPjAyIBqoH/rwxXE=
+github.com/altnovatrail/spec/contracts v0.28.0 h1:1rGOHH70JZjI8XUmVHYS8b5LL8kuZ+VxctCyWTHWSLI=
+github.com/altnovatrail/spec/contracts v0.28.0/go.mod h1:omw6CYiQyGSNSQq+AlnKB6M18GNeWda+OPU1f2RyI8s=
 github.com/altnovatrail/tutor v0.1.74 h1:etcYUPdorNzILgnbO3Nrr9CczGXw3myOwgmMpL9CRxE=
 github.com/altnovatrail/tutor v0.1.74/go.mod h1:ioYVD333/ekhCOxbkaeli8SZ+yUlRiW/6tHeWML7p5I=
 github.com/anthropics/anthropic-sdk-go v1.84.0 h1:mnAhggc5H5A98JYmhQELT+j4J89PYBFKnnSvUTNwNd8=
