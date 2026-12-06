@@ -282,7 +282,7 @@ func TestADraftIsRefused(t *testing.T) {
 // A skill with no tasks in the pool of the learner's category is in no preview,
 // as on the skill map: s8, whose one task is for adults alone, is in an
 // adult's preview of space and not in a child's — whose goal of space, with no
-// skill left within reach, the preview ends as reached, writing its end alone.
+// skill left, the preview ends with nothing left to do, writing its end alone.
 func TestASkillWithNoTasksIsNotPreviewed(t *testing.T) {
 	t.Parallel()
 
@@ -298,8 +298,8 @@ func TestASkillWithNoTasksIsNotPreviewed(t *testing.T) {
 		t.Errorf("the child's preview = %v, %v; want none, s8 having no task for a child", child, err)
 	}
 	if p := w.profileIn(t, l, l.child); p.GetGoal() != nil || len(p.GetGoalEnds()) != 1 ||
-		p.GetGoalEnds()[0].GetReason() != v1.GoalEndReason_GOAL_END_REASON_REACHED || p.GetGoalEnds()[0].GetArea() != "space" {
-		t.Errorf("the child's goal after the preview = %v, ends %v; want none, and space reached", p.GetGoal(), p.GetGoalEnds())
+		p.GetGoalEnds()[0].GetReason() != v1.GoalEndReason_GOAL_END_REASON_NOTHING_LEFT || p.GetGoalEnds()[0].GetArea() != "space" {
+		t.Errorf("the child's goal after the preview = %v, ends %v; want none, and space with nothing left", p.GetGoal(), p.GetGoalEnds())
 	}
 	adult, err := w.preview(t, l, l.adult, v1.Action_ACTION_LEARNING)
 	if err != nil {

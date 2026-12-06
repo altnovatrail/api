@@ -29,9 +29,10 @@ type Goal struct {
 // The reasons a goal for the tutor ends, as the schema and the export write
 // them.
 const (
-	GoalReached   = "reached"
-	GoalMonthOver = "month_over"
-	GoalRemoved   = "removed"
+	GoalReached     = "reached"
+	GoalNothingLeft = "nothing_left"
+	GoalMonthOver   = "month_over"
+	GoalRemoved     = "removed"
 )
 
 // GoalEnd is an end of a profile's goal for the tutor: its area, why — a word

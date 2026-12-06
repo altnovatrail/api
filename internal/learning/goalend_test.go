@@ -11,12 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/altnovatrail/api/internal/config"
+	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/rpc"
 )
 
 const (
-	monthOverReason = v1.GoalEndReason_GOAL_END_REASON_MONTH_OVER
-	reachedReason   = v1.GoalEndReason_GOAL_END_REASON_REACHED
+	monthOverReason   = v1.GoalEndReason_GOAL_END_REASON_MONTH_OVER
+	nothingLeftReason = v1.GoalEndReason_GOAL_END_REASON_NOTHING_LEFT
 )
 
 // heldGoal is the profile's goal as the database holds it, read past every
@@ -101,11 +102,11 @@ func TestAGoalEndsByItsMonthAtEachReading(t *testing.T) {
 	}
 }
 
-// A goal ends "reached" once no skill of its area is left for the engine within
-// reach — the child's space, whose one skill has no task for a child — at each
-// reading of it, at the moment of the reading; with its month over too, it
-// ends by its month.
-func TestAGoalEndsReachedWithNoSkillLeft(t *testing.T) {
+// A goal ends with nothing left to do, and not reached, once no skill of its
+// area is left for the engine — the child's space, whose one skill has no task
+// for a child, its level on no task — at each reading of it, at the moment of
+// the reading; with its month over too, it ends by its month.
+func TestAGoalWithNoSkillLeftEndsWithNothingLeft(t *testing.T) {
 	t.Parallel()
 
 	w, l := warmWideWorld(t)
@@ -127,8 +128,8 @@ func TestAGoalEndsReachedWithNoSkillLeft(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		p := w.profileIn(t, l, l.child)
-		if ends := endsIn(p); len(ends) == 0 || ends[0] != endLine("space", reachedReason, read) {
-			t.Errorf("%s: the ends = %v, want space reached at %v first", name, ends, read)
+		if ends := endsIn(p); len(ends) == 0 || ends[0] != endLine("space", nothingLeftReason, read) {
+			t.Errorf("%s: the ends = %v, want space with nothing left at %v first", name, ends, read)
 		}
 		if name == "SetGoal" {
 			if goalIn(p) != goalLine("logic", read) {
@@ -154,6 +155,65 @@ func TestAGoalEndsReachedWithNoSkillLeft(t *testing.T) {
 	p := w.profileIn(t, l, l.child)
 	if ends := endsIn(p); !slices.Equal(ends, []string{endLine("space", monthOverReason, until)}) {
 		t.Errorf("the ends of a month over with nothing left = %v, want its month over", ends)
+	}
+}
+
+// A goal whose area's module was disconnected, while the profile keeps another
+// module with no skill of the area, ends with nothing left to do at the next
+// reading, as the database, the answer and the journal hold it: the level was
+// not reached, so it is no "reached". So does a goal once every module is
+// disconnected.
+func TestAGoalWhoseModuleWasDisconnectedEndsWithNothingLeft(t *testing.T) {
+	t.Parallel()
+
+	built(t)
+	pkg := packagestest.OwnEdited(t, "posts", "1.0.0", wideEdit)
+	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"}, packagestest.Entry{Pkg: current, Release: "v0.2.0"}),
+		gate(t, "", config.RungFull), nil)
+	w.current, w.connected = pkg, []string{posts, module}
+	l := w.learner(t)
+	for k := 4; k <= 6; k++ {
+		w.countRight(t, l, l.child, k)
+	}
+	at := time.Date(2027, 6, 1, 9, 0, 0, 0, time.UTC)
+	w.clock.set(at)
+	if _, err := w.setGoal(l, l.child, area("logic")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.accounts.GetAccount(l.ctx, &v1.GetAccountRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.heldGoal(t, l.child); got != "logic" {
+		t.Fatalf("the goal with its module connected = %q, want logic", got)
+	}
+	w.exec(t, `DELETE FROM connected_modules WHERE profile_id = $1 AND module_id = $2`, l.child, posts)
+	read := at.Add(time.Hour)
+	w.clock.set(read)
+	p := w.profileIn(t, l, l.child)
+	if ends := endsIn(p); !slices.Equal(ends, []string{endLine("logic", nothingLeftReason, read)}) || p.GetGoal() != nil {
+		t.Errorf("the goal = %v, its ends %v; want none, and logic with nothing left at %v", p.GetGoal(), ends, read)
+	}
+	var reason string
+	if err := w.pool.QueryRow(t.Context(), `SELECT reason FROM goal_ends WHERE profile_id = $1`, l.child).Scan(&reason); err != nil || reason != "nothing_left" {
+		t.Errorf("the end kept = %q, %v; want nothing_left", reason, err)
+	}
+	if none, _ := w.lastGoalSet(t, l.child); !none {
+		t.Error("the journal's last goal set is no goal of none")
+	}
+
+	// A goal of an area the module left has stands, and with every module
+	// disconnected ends so too.
+	if _, err := w.setGoal(l, l.child, area("numbers")); err != nil {
+		t.Fatal(err)
+	}
+	if p := w.profileIn(t, l, l.child); goalIn(p) != goalLine("numbers", read) {
+		t.Fatalf("the goal of an area of the module left = %q, want numbers of now", goalIn(p))
+	}
+	w.exec(t, `DELETE FROM connected_modules WHERE profile_id = $1`, l.child)
+	later := read.Add(time.Hour)
+	w.clock.set(later)
+	if ends := endsIn(w.profileIn(t, l, l.child)); len(ends) != 2 || ends[0] != endLine("numbers", nothingLeftReason, later) {
+		t.Errorf("the ends with no module = %v, want numbers with nothing left at %v first", ends, later)
 	}
 }
 

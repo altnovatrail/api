@@ -3,6 +3,7 @@ package account_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,7 @@ func TestAGoalIsSetByTheGoalsAndAnsweredWithTheProfile(t *testing.T) {
 		Goal: &store.Goal{Area: "numbers", SetAt: setAt, Until: until},
 		GoalEnds: []store.GoalEnd{
 			{Area: "logic", Reason: store.GoalRemoved, EndedAt: now.Add(-2 * time.Hour)},
+			{Area: "creativity", Reason: store.GoalNothingLeft, EndedAt: now.Add(-3 * time.Hour)},
 			{Area: "numbers", Reason: store.GoalReached, EndedAt: now.Add(-24 * time.Hour)},
 			{Area: "space", Reason: store.GoalMonthOver, EndedAt: now.Add(-29 * 24 * time.Hour)},
 			{Area: "space", Reason: store.GoalReached, EndedAt: now.Add(-30 * 24 * time.Hour)},
@@ -69,11 +71,11 @@ func TestAGoalIsSetByTheGoalsAndAnsweredWithTheProfile(t *testing.T) {
 	}
 	ends := []*v1.GoalEnd{
 		{Area: "logic", Reason: v1.GoalEndReason_GOAL_END_REASON_REMOVED, EndedAt: timestamppb.New(now.Add(-2 * time.Hour))},
+		{Area: "creativity", Reason: v1.GoalEndReason_GOAL_END_REASON_NOTHING_LEFT, EndedAt: timestamppb.New(now.Add(-3 * time.Hour))},
 		{Area: "numbers", Reason: v1.GoalEndReason_GOAL_END_REASON_REACHED, EndedAt: timestamppb.New(now.Add(-24 * time.Hour))},
 		{Area: "space", Reason: v1.GoalEndReason_GOAL_END_REASON_MONTH_OVER, EndedAt: timestamppb.New(now.Add(-29 * 24 * time.Hour))},
 	}
-	if e := got.GetProfile().GetGoalEnds(); len(e) != len(ends) || !proto.Equal(e[0], ends[0]) || !proto.Equal(e[1], ends[1]) ||
-		!proto.Equal(e[2], ends[2]) {
+	if e := got.GetProfile().GetGoalEnds(); !slices.EqualFunc(e, ends, func(a, b *v1.GoalEnd) bool { return proto.Equal(a, b) }) {
 		t.Errorf("the ends = %v, want those of 30 days, %v", e, ends)
 	}
 

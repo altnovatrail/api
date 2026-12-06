@@ -17,7 +17,8 @@ import (
 // and a month that ends after it begins. An end removes the goal and is kept
 // with the profile, the newest first, 30 days: an older one is deleted when an
 // end is written, or the account's are read. The export gives the goal and the
-// ends of 30 days, and the goal and its ends go with the profile.
+// ends of 30 days, one with nothing left to do by its own reason, and the goal
+// and its ends go with the profile.
 func TestAGoalIsOneAreaWithItsMonthAndItsEnds(t *testing.T) {
 	t.Parallel()
 
@@ -104,12 +105,21 @@ func TestAGoalIsOneAreaWithItsMonthAndItsEnds(t *testing.T) {
 		string(g.Until) != goal.Until.Format(time.RFC3339) {
 		t.Errorf("the exported goal = %+v, want %+v", g, goal)
 	}
+	left := store.GoalEnd{Area: "numbers", Reason: store.GoalNothingLeft, EndedAt: now.Add(-time.Minute)}
+	if err := write(func(tx pgx.Tx) error { return store.EndGoal(ctx, tx, profileID, left, now) }); err != nil {
+		t.Fatalf("the schema refused an end with nothing left: %v", err)
+	}
+	exportOf()
+	if e := exported.Profile.GoalEnds; exported.Profile.Goal != nil || len(e) < 2 || e[0].Area != "logic" || e[1].Area != "numbers" ||
+		e[1].Reason != "nothing_left" {
+		t.Errorf("the exported goal = %+v, ends %+v; want none, and numbers with nothing left after logic", exported.Profile.Goal, e)
+	}
 
 	if err := store.DropGoalEnds(ctx, pool, accountID, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, pool, "goal_ends"); n != 1 {
-		t.Errorf("the account's ends dropped by their term left %d, want 1", n)
+	if n := count(t, pool, "goal_ends"); n != 2 {
+		t.Errorf("the account's ends dropped by their term left %d, want 2", n)
 	}
 	if err := write(func(tx pgx.Tx) error { return store.DeleteProfileRows(ctx, tx, profileID) }); err != nil {
 		t.Fatal(err)
