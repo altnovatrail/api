@@ -440,3 +440,66 @@ func TestAnAbilityWithNoTaskHasNoLevel(t *testing.T) {
 		t.Errorf("numbers with no task = %v, want no level", numbers)
 	}
 }
+
+// The skills mastered and all of them are one count in the three reads of the
+// cognitive map's tabs — the pairs of the profile of abilities added up, the
+// states of the map, and the indicators —, the skill of an area with no task
+// counted too, and one with a rubric in none.
+func TestTheSkillsMasteredOfAllAreOneCountInEveryRead(t *testing.T) {
+	t.Parallel()
+
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", func(path string, data []byte) []byte {
+		return twoAreas(path, threeBands(path, data))
+	})
+	set := packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"})
+	w := worldOn(t, set, gate(t, "", config.RungFull), nil)
+	w.current, w.connected = pkg, []string{module}
+	l := w.learner(t)
+	w.exec(t, `UPDATE profiles SET grade = 6, created_at = now() - interval '60 days' WHERE id = $1`, l.child)
+	for _, band := range []string{"grades-1-2", "grades-3-4", "grades-5-6"} {
+		if _, err := w.progress.SetModuleLevel(l.ctx, &v1.SetModuleLevelRequest{ProfileId: l.child, ModuleId: module, Band: band}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Comparing, of logic, is mastered; adding, of numbers, has no task.
+	for range 5 {
+		w.compare(t, l, l.child)
+	}
+
+	var skills, mastered, untried int32
+	for key, a := range w.abilitiesOf(t, l, l.child) {
+		skills, mastered = skills+a.GetSkillCount(), mastered+a.GetMasteredSkills()
+		if a.GetTaskCount() == 0 {
+			untried += a.GetSkillCount()
+		} else if key != "logic "+module {
+			t.Errorf("%s has %d tasks, want tasks of logic alone", key, a.GetTaskCount())
+		}
+	}
+	m, err := w.cognitiveMap(l, l.child, v1.Action_ACTION_LEARNING, "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var onMap, masteredOnMap int32
+	for _, states := range m.GetModules() {
+		for _, s := range states.GetSkills() {
+			onMap++
+			if s.GetMasteryBand() != "" {
+				masteredOnMap++
+			}
+		}
+	}
+	indicators, err := w.indicators(l, l.child, v1.Action_ACTION_LEARNING, "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if untried != 1 {
+		t.Fatalf("the areas with no task have %d skills, want adding alone", untried)
+	}
+	if skills != 2 || onMap != skills {
+		t.Errorf("the profile counts %d skills and the map %d, want the two with a verdict in both", skills, onMap)
+	}
+	if counted := indicators.GetCurrent().GetMastered(); mastered != 1 || masteredOnMap != mastered || counted != mastered {
+		t.Errorf("mastered: %d by the profile, %d on the map, %d by the indicators; want comparing alone in each", mastered,
+			masteredOnMap, counted)
+	}
+}
