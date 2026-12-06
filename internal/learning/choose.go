@@ -498,7 +498,7 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 			in.RubricDone = append(in.RubricDone, engine.RubricDone{Task: task, At: a.ClosedAt.Unix()})
 		}
 		t := tallyOf(a, graphs)
-		firsts.add(task, t)
+		firsts.add(task, t, a.CloseReason == closeCorrect)
 		results := t.results()
 		if i == 0 {
 			in.Last, in.HasLast = engine.Last{Task: task, Left: a.CloseReason == closeLeft, Results: results}, true

@@ -171,8 +171,8 @@ func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Read
 // assessability is a verdict, by local ID — with no practice, the count of its
 // evidence alone —, as read gives it, with what its pool says of its tasks —
 // whether they are passed, whether it has none, how many it holds and how many
-// have a try —, by full ID in pass; a skill with a rubric or without assessment
-// has none. It is the step of a module that the skill map and the
+// the learner solved —, by full ID in pass; a skill with a rubric or without
+// assessment has none. It is the step of a module that the skill map and the
 // cognitive map share.
 func skillStates(view formatv0.CanonicalView, read learnermodel.Readout, pass passing) []*v1.SkillState {
 	practised := map[string]learnermodel.SkillReadout{}

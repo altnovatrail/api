@@ -32,8 +32,9 @@ var choicesGraphs = learnermodel.Graphs{"example/choices": {Current: true, Graph
 	Skills: []learnermodel.Skill{{ID: adding}, {ID: comparing}},
 }}}
 
-// closedOn is a closed attempt of the task of the module choices whose items,
-// all on the skills primary, got the first verdicts given, VerdictUnspecified for none.
+// closedOn is an attempt closed "correct" of the task of the module choices
+// whose items, all on the skills primary, got the first verdicts given,
+// VerdictUnspecified for none.
 func closedOn(t *testing.T, task string, primary []string, verdicts ...learnermodel.Verdict) store.ClosedAttempt {
 	t.Helper()
 	e := learnermodel.Evidence{Kind: learnermodel.EvidenceKind, Outcome: learnermodel.Outcome{Kind: learnermodel.OutcomeFirstSubmission},
@@ -53,7 +54,14 @@ func closedOn(t *testing.T, task string, primary []string, verdicts ...learnermo
 	if err != nil {
 		t.Fatal(err)
 	}
-	return store.ClosedAttempt{ModuleID: "example/choices", TaskID: task, Evidence: data}
+	return store.ClosedAttempt{ModuleID: "example/choices", TaskID: task, CloseReason: closeCorrect, Evidence: data}
+}
+
+// closedAs is the attempt a closed by reason in place of "correct", its
+// evidence as it is.
+func closedAs(a store.ClosedAttempt, reason string) store.ClosedAttempt {
+	a.CloseReason = reason
+	return a
 }
 
 // ownSkills is an edit for OwnEdited: each item of the task pairs names adding,
@@ -102,13 +110,13 @@ func factsAt(t *testing.T, facts, rung string) *admission.Gate {
 // and table, on a workbook page no task is solved on, are never given —, so
 // pick right passes it. Where AI reads handwriting for an adult, apples is an
 // adult's too, and pick alone passes it no more; a child's pool stays pick. The
-// pool counts the tasks given alone, and pick as the one with a try.
+// pool counts the tasks given alone, and pick as the one with a try, solved.
 func TestATaskTheDeploymentDoesNotGiveHoldsNoSkillBack(t *testing.T) {
 	t.Parallel()
 
 	pkg := packagestest.Own(t, "choices")
 	pick := closedOn(t, "pick", []string{adding}, learnermodel.VerdictCorrect)
-	want, alone := []string{adding}, pool{tasks: 1, tried: 1, right: 1}
+	want, alone := []string{adding}, pool{tasks: 1, tried: 1, right: 1, solved: 1}
 	for name, tc := range map[string]struct {
 		gate     *admission.Gate
 		category formatv0.AgeCategory
@@ -118,7 +126,7 @@ func TestATaskTheDeploymentDoesNotGiveHoldsNoSkillBack(t *testing.T) {
 		"no AI, a child":          {noAI(t), formatv0.AgeCategoryUnder13, want, alone},
 		"no AI, an adult":         {noAI(t), formatv0.AgeCategoryAdult, want, alone},
 		"AI for adults, a child":  {factsAt(t, adultReading, config.RungAuthor), formatv0.AgeCategoryUnder13, want, alone},
-		"AI for adults, an adult": {factsAt(t, adultReading, config.RungAuthor), formatv0.AgeCategoryAdult, nil, pool{tasks: 2, tried: 1, right: 1}},
+		"AI for adults, an adult": {factsAt(t, adultReading, config.RungAuthor), formatv0.AgeCategoryAdult, nil, pool{tasks: 2, tried: 1, right: 1, solved: 1}},
 	} {
 		s := &Service{admits: gateTutor{tc.gate}}
 		if got := passedOf(s, pkg, tc.category, pick); !slices.Equal(got, tc.want) {
@@ -203,10 +211,11 @@ func TestTasksPassedAreCountedByFirstTries(t *testing.T) {
 		t.Errorf("the pools from 13 = %+v, want %+v, each empty", got, want)
 	}
 
-	// The count behind each: how many tasks the pool holds, how many have a try
-	// and at how many it got the skill right. The template's two attempts are
-	// one task with a try, the task for adults alone is in an adult's pool and
-	// not in a child's, and a task left with no verdict has a try.
+	// The count behind each: how many tasks the pool holds, how many have a try,
+	// at how many it got the skill right, and how many are solved. The
+	// template's two attempts are one task with a try, solved once, the task for
+	// adults alone is in an adult's pool and not in a child's, and a task left
+	// with no verdict has a try and is not solved.
 	both := append([]store.ClosedAttempt{pairsRight}, greaterTwice...)
 	for name, tc := range map[string]struct {
 		category formatv0.AgeCategory
@@ -214,12 +223,59 @@ func TestTasksPassedAreCountedByFirstTries(t *testing.T) {
 		want     pool
 	}{
 		"a child with no attempt":                {child, nil, pool{tasks: 2}},
-		"a child, the template alone, twice":     {child, greaterTwice, pool{tasks: 2, tried: 1, right: 1}},
-		"a child, the template twice and pairs":  {child, both, pool{tasks: 2, tried: 2, right: 2}},
-		"an adult, grown-ups never tried":        {adult, both, pool{tasks: 3, tried: 2, right: 2}},
-		"an adult, pairs left, the others right": {adult, []store.ClosedAttempt{left, closedOn(t, "grown-ups", on, right), closedOn(t, "greater", on, right)}, pool{tasks: 3, tried: 3, right: 2}},
+		"a child, the template alone, twice":     {child, greaterTwice, pool{tasks: 2, tried: 1, right: 1, solved: 1}},
+		"a child, the template twice and pairs":  {child, both, pool{tasks: 2, tried: 2, right: 2, solved: 2}},
+		"an adult, grown-ups never tried":        {adult, both, pool{tasks: 3, tried: 2, right: 2, solved: 2}},
+		"an adult, pairs left, the others right": {adult, []store.ClosedAttempt{left, closedOn(t, "grown-ups", on, right), closedOn(t, "greater", on, right)}, pool{tasks: 3, tried: 3, right: 2, solved: 2}},
 	} {
 		if got := poolsOf(s, pkg, tc.category, tc.closed...)[comparing]; got != tc.want {
+			t.Errorf("%s: the pool of comparing = %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+// A task of the pool is solved once an attempt of it closed "correct" names the
+// skill in its evidence: at the first submission or after a wrong answer,
+// before or after an attempt that did not solve it, and once however many of
+// its attempts solved it. No other attempt solves it: one opened and left, one
+// closed any other way whatever its answers, one closed "correct" that gives no
+// evidence, as an attempt grown-up mode acted on, and one on a version before
+// when the task trained another skill. So a task with a try may be not solved,
+// and one solved may have a try that was not right.
+func TestATaskIsSolvedOnceAnAttemptOfItClosedCorrect(t *testing.T) {
+	t.Parallel()
+
+	s := &Service{admits: gateTutor{noAI(t)}}
+	pkg := packagestest.Own(t, "choices")
+	right, wrong := learnermodel.VerdictCorrect, learnermodel.VerdictNotYet
+	on := []string{comparing}
+	// An attempt of pairs with no evidence, closed by the reason.
+	bare := func(reason string) store.ClosedAttempt {
+		return store.ClosedAttempt{ModuleID: "example/choices", TaskID: "pairs", CloseReason: reason}
+	}
+	solved, missed := closedOn(t, "pairs", on, right, right), closedOn(t, "pairs", on, wrong, wrong)
+	tried := pool{tasks: 2, tried: 1}
+	cases := map[string]struct {
+		closed []store.ClosedAttempt
+		want   pool
+	}{
+		"opened and left":               {[]store.ClosedAttempt{bare(closeLeft)}, tried},
+		"solved at the first answer":    {[]store.ClosedAttempt{solved}, pool{tasks: 2, tried: 1, right: 1, solved: 1}},
+		"solved after a wrong answer":   {[]store.ClosedAttempt{closedOn(t, "pairs", on, wrong, right)}, pool{tasks: 2, tried: 1, solved: 1}},
+		"grown-up mode acted":           {[]store.ClosedAttempt{bare(closeCorrect)}, tried},
+		"left, then solved":             {[]store.ClosedAttempt{solved, bare(closeLeft)}, pool{tasks: 2, tried: 1, solved: 1}},
+		"solved, then left":             {[]store.ClosedAttempt{bare(closeLeft), solved}, pool{tasks: 2, tried: 1, right: 1, solved: 1}},
+		"the template solved twice":     {[]store.ClosedAttempt{closedOn(t, "greater", on, right), closedOn(t, "greater", on, wrong)}, pool{tasks: 2, tried: 1, solved: 1}},
+		"solved when it trained adding": {[]store.ClosedAttempt{closedOn(t, "pairs", []string{adding}, right, right)}, pool{tasks: 2}},
+	}
+	for _, reason := range []string{closeLeft, closeAbandoned, closeShown, closeUnchecked, closeDone, "not_suitable"} {
+		cases["answered wrong and closed "+reason] = struct {
+			closed []store.ClosedAttempt
+			want   pool
+		}{[]store.ClosedAttempt{closedAs(missed, reason)}, tried}
+	}
+	for name, tc := range cases {
+		if got := poolsOf(s, pkg, formatv0.AgeCategoryUnder13, tc.closed...)[comparing]; got != tc.want {
 			t.Errorf("%s: the pool of comparing = %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -243,16 +299,17 @@ func TestASkillWithNoTasksGoesToTheEngineAsPassed(t *testing.T) {
 }
 
 // A skill's state takes of its pool whether its tasks are passed, whether it
-// has none, and the two numbers; a skill with no pool counted keeps them unset,
-// and is not taken for one with no tasks.
+// has none, how many it holds and how many of them are solved, not how many
+// have a try; a skill with no pool counted keeps them unset, and is not taken
+// for one with no tasks.
 func TestASkillsStateTakesWhatItsPoolSays(t *testing.T) {
 	t.Parallel()
 
-	pass := passing{comparing: {tasks: 3, tried: 3, right: 2}, adding: {}, "example/choices/skill/halving": {tasks: 2, tried: 1}}
+	pass := passing{comparing: {tasks: 3, tried: 3, right: 2, solved: 1}, adding: {}, "example/choices/skill/halving": {tasks: 2, tried: 1}}
 	for skill, want := range map[string]*v1.SkillState{
-		comparing:                       {TasksPassed: true, PoolTasks: 3, AttemptedTasks: 3},
+		comparing:                       {TasksPassed: true, PoolTasks: 3, SolvedTasks: 1},
 		adding:                          {NoTasks: true},
-		"example/choices/skill/halving": {PoolTasks: 2, AttemptedTasks: 1},
+		"example/choices/skill/halving": {PoolTasks: 2},
 		"example/choices/skill/unknown": {},
 	} {
 		got := &v1.SkillState{}
