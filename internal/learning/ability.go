@@ -88,28 +88,29 @@ func (s *Service) abilitiesOf(ctx context.Context, tx pgx.Tx, profileID string, 
 	if err != nil {
 		return nil, err
 	}
-	read, err := s.model.Read(looked, now, ids)
+	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
+	if err != nil {
+		return nil, err
+	}
+	closed, graphs := looked.Closed(closed), s.model.Graphs(ids)
+	read, err := s.readModel(looked, now, ids, s.tasksPassed(pkgs, category, firstTriesOf(closed, graphs)))
 	if err != nil {
 		return nil, err
 	}
 	var then *learnermodel.Readout
 	if win.older {
-		r, err := s.model.Before(log, win.start, ids)
+		r, err := s.readModelBefore(log, win.start, ids, s.passedBefore(pkgs, category, closed, graphs, win.start))
 		if err != nil {
 			return nil, err
 		}
 		then = &r
-	}
-	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
-	if err != nil {
-		return nil, err
 	}
 	practice, err := store.PracticeOf(ctx, tx, profileID, time.Time{}, win.end)
 	if err != nil {
 		return nil, err
 	}
 	abilities := areasOf(pkgs)
-	s.countAbilities(abilities, looked.Closed(closed), practice, s.model.Graphs(ids), win)
+	s.countAbilities(abilities, closed, practice, graphs, win)
 	out := make([]*v1.ModuleAbility, 0, len(abilities.list))
 	for _, a := range abilities.list {
 		out = append(out, a.answer(read, then))

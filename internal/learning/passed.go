@@ -2,7 +2,10 @@ package learning
 
 import (
 	"maps"
+	"math"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/altnovatrail/engine"
 	learnermodel "github.com/altnovatrail/learner-model"
@@ -12,6 +15,7 @@ import (
 	"github.com/altnovatrail/spec/types/formatv0"
 
 	"github.com/altnovatrail/api/internal/model"
+	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -153,10 +157,20 @@ func firstTriesOf(closed []store.ClosedAttempt, graphs learnermodel.Graphs) firs
 // holds, how many of them have a try, at how many the try got the skill right,
 // and how many the learner solved. A task solved has a try; the try may be an
 // attempt before the one that solved it, so neither count gives the other.
-type pool struct{ tasks, tried, right, solved int32 }
+// band is the highest band of the skill's tasks that suit the learner,
+// whichever route to AI reads them: the pool's highest, or above it where a
+// task only an own key gives stands higher.
+type pool struct {
+	tasks, tried, right, solved int32
+	band                        learnermodel.BandRef
+}
 
 // empty says whether the skill has no tasks: the pool holds none.
 func (p pool) empty() bool { return p.tasks == 0 }
+
+// done says whether the skill's tasks are all done: the learner solved each
+// task of the pool. An empty pool is not done.
+func (p pool) done() bool { return !p.empty() && p.solved == p.tasks }
 
 // passed says whether the skill's tasks are passed: each task of the pool has a
 // try, and at more than half of them the try got the skill right. An empty
@@ -196,6 +210,79 @@ func (p passing) state(skill string, state *v1.SkillState) {
 	state.PoolTasks, state.SolvedTasks = c.tasks, c.solved
 }
 
+// noReview is the review date of a skill mastered by its tasks alone, a moment
+// that never comes: the zero date would be due at once. The model's own date
+// reaches it only by a pause of 2⁶² seconds, which no stability of a learner's
+// skill gives.
+var noReview = learnermodel.ReviewDate{At: math.MaxInt64}
+
+// byTasksAlone says whether sk is mastered by its tasks alone, as master marks
+// it: the model itself has not mastered it.
+func byTasksAlone(sk learnermodel.SkillReadout) bool { return sk.Mastered && sk.Review == noReview }
+
+// master marks mastered, in read, each skill whose tasks are all done,
+// whatever the model's evidence says of it: with the band of its pool, so that
+// the engine holds it mastered for the queue at every band it has a task of it
+// at; with a review that never comes; and with no cautious probability, which
+// is the model's. A skill the model has mastered keeps what the model gives
+// of it, and one with no practice gets a reading of its mastery alone, in the
+// order of the IDs. A skill of a module that read does not hold is skipped.
+// The anchor skills stay the model's, which counts them of its own state.
+func (p passing) master(read *learnermodel.Readout) {
+	for skill, c := range p {
+		if !c.done() {
+			continue
+		}
+		module := model.ModuleOfSkill(skill)
+		i := slices.IndexFunc(read.Modules, func(m learnermodel.ModuleReadout) bool { return m.Module == module })
+		if i < 0 {
+			continue
+		}
+		skills := &read.Modules[i].Skills
+		j, practised := slices.BinarySearchFunc(*skills, skill, func(r learnermodel.SkillReadout, id string) int { return strings.Compare(r.Skill, id) })
+		if !practised {
+			*skills = slices.Insert(*skills, j, learnermodel.SkillReadout{Skill: skill})
+		}
+		if sk := &(*skills)[j]; !sk.Mastered {
+			sk.Mastered, sk.MasteryBand, sk.Review = true, c.band, noReview
+		}
+	}
+}
+
+// readModel reads the settled state at the moment at, as Model.Read does, with
+// each skill whose tasks are all done by pass mastered: pass is counted of the
+// attempts closed up to that moment. Every reading of the learner model in
+// this package goes by it or by readModelBefore, so that the skill map, the
+// cognitive map and its history, the indicators, the profile of abilities, the
+// letter and the engine hold one rule of what is mastered.
+func (s *Service) readModel(state model.Settled, at time.Time, engineModules []string, pass passing) (learnermodel.Readout, error) {
+	read, err := s.model.Read(state, at, engineModules)
+	if err != nil {
+		return learnermodel.Readout{}, err
+	}
+	pass.master(&read)
+	return read, nil
+}
+
+// readModelBefore reads the state of log at the moment, as Model.Before does,
+// with each skill whose tasks are all done by pass mastered, as readModel does.
+func (s *Service) readModelBefore(log model.Log, moment time.Time, engineModules []string, pass passing) (learnermodel.Readout, error) {
+	read, err := s.model.Before(log, moment, engineModules)
+	if err != nil {
+		return learnermodel.Readout{}, err
+	}
+	pass.master(&read)
+	return read, nil
+}
+
+// passedBefore is tasksPassed of current for a learner of category by the
+// attempts of closed, the last closed first, closed before the moment, against
+// graphs: the pools as they stood then, on the current versions.
+func (s *Service) passedBefore(current []*modulepackage.Package, category formatv0.AgeCategory, closed []store.ClosedAttempt,
+	graphs learnermodel.Graphs, moment time.Time) passing {
+	return s.tasksPassed(current, category, firstTriesOf(closedBefore(closed, moment), graphs))
+}
+
 // tasksPassed is the passing of the skills of the modules current — each at
 // its current version for the learner, each skill of its graph whose
 // assessability is a verdict — for a learner of category, by the closed
@@ -208,7 +295,8 @@ func (p passing) state(skill string, state *v1.SkillState) {
 // learner and that AI admitted for the category on platform AI may check, the
 // quota and the platform's limit aside, so that neither comes and goes with a
 // day: a task the learner can never be given keeps no skill from passing by
-// the others.
+// the others. The pool's band is the highest of the tasks that suit the
+// learner, those platform AI may not check among them.
 func (s *Service) tasksPassed(current []*modulepackage.Package, category formatv0.AgeCategory, f firstTries) passing {
 	out := passing{}
 	for _, pkg := range current {
@@ -221,29 +309,46 @@ func (s *Service) tasksPassed(current []*modulepackage.Package, category formatv
 			}
 		}
 		for local, task := range pkg.View.Tasks {
-			if !s.begins(pkg, task, category, "", true) {
+			if !packages.Suits(pkg, task, category) {
 				continue
 			}
+			band := taskBand(pkg, task)
+			given := s.begins(pkg, task, category, "", true)
 			for _, skill := range skillsOf(id, module.PrimarySkills(task)) {
 				c, ok := out[skill]
 				if !ok {
 					continue
 				}
-				full := model.TaskID(id, local)
-				tried, right := f.first(full, skill)
-				c.tasks++
-				if tried {
-					c.tried++
+				if band.Place > c.band.Place {
+					c.band = band
 				}
-				if right {
-					c.right++
-				}
-				if f.solved(full, skill) {
-					c.solved++
+				if given {
+					full := model.TaskID(id, local)
+					tried, right := f.first(full, skill)
+					c.tasks++
+					if tried {
+						c.tried++
+					}
+					if right {
+						c.right++
+					}
+					if f.solved(full, skill) {
+						c.solved++
+					}
 				}
 				out[skill] = c
 			}
 		}
 	}
 	return out
+}
+
+// taskBand is the band of the task of pkg, by its place in the manifest from 1;
+// the zero BandRef of a band the manifest does not name.
+func taskBand(pkg *modulepackage.Package, task formatv0.Task) learnermodel.BandRef {
+	i := slices.IndexFunc(pkg.View.Manifest.Bands, func(b formatv0.Band) bool { return b.ID == task.Band })
+	if i < 0 {
+		return learnermodel.BandRef{}
+	}
+	return learnermodel.BandRef{Place: int32(i + 1), ID: string(task.Band)}
 }

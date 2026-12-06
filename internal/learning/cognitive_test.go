@@ -222,15 +222,7 @@ func TestTheWindowStartIsTheSkillsMasteredThen(t *testing.T) {
 
 	w := bandedWorld(t)
 	l := w.learner(t)
-	w.exec(t, `UPDATE profiles SET grade = 6, created_at = now() - interval '60 days' WHERE id = $1`, l.child)
-	for _, band := range []string{"grades-1-2", "grades-3-4", "grades-5-6"} {
-		if _, err := w.progress.SetModuleLevel(l.ctx, &v1.SetModuleLevelRequest{ProfileId: l.child, ModuleId: module, Band: band}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range 5 {
-		w.compare(t, l, l.child)
-	}
+	w.masterComparing(t, l, l.child)
 	comparing := module + "/skill/comparing"
 	now, err := w.cognitiveMap(l, l.child, v1.Action_ACTION_LEARNING, "Asia/Tokyo")
 	if err != nil {

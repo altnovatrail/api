@@ -29,10 +29,11 @@ const practiceCap = 30 * time.Minute
 // the period, of the window and of the current week the request, by the
 // replays of the history: each week's as the history reads it, and the start
 // of the window, the end of the 28 days before it, replayed from the log as
-// the map's window start is. The attempts are those of tasks of modules begun
-// in the period, of any module, connected or not since: their days and their
-// minutes, from the beginning to the last action, 30 at most each, the sum
-// rounded down; and, of those that give evidence the learner model reads but
+// the map's window start is. A skill mastered by its tasks alone is mastered
+// and never due. The attempts are those of tasks of modules begun in the
+// period, of any module, connected or not since: their days and their minutes,
+// from the beginning to the last action, 30 at most each, the sum rounded
+// down; and, of those that give evidence the learner model reads but
 // for one closed "unchecked", those that had help — a wrong answer, which
 // gives a rung of the hint ladder, or a technique or the leading question on
 // request — and, of the others, those closed correct with no wrong answer.
@@ -140,7 +141,8 @@ func (s *Service) portraitOf(ctx context.Context, tx pgx.Tx, profileID string, c
 		answer.LongestDuePracticedAt = timestamppb.New(time.Unix(longest, 0))
 	}
 	if win.older {
-		then, err := s.model.Read(weeks.history.At[0], win.start, weeks.ids)
+		then, err := s.readModel(weeks.history.At[0], win.start, weeks.ids,
+			s.passedBefore(weeks.pkgs, category, weeks.closed, weeks.graphs, win.start))
 		if err != nil {
 			return portrait{}, err
 		}

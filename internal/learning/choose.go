@@ -167,8 +167,10 @@ func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, categ
 
 // engineInput is what the engine reads of the profile at now, on the modules
 // of the engine pkgs, its state settled, by the route of ownKey with the AI
-// open or not: the readout, each module with its pool and its lessons
-// (candidates), and the profile's records (history). It says too whether a
+// open or not: each module with its pool and its lessons (candidates), the
+// profile's records (history), and the readout, with each skill whose tasks
+// are all done by those records mastered: the engine holds it mastered for the
+// queue and gives it as no repetition. It says too whether a
 // task was left out of a pool, and whether a run waits, only for AI that is not
 // admitted or closed. The model refusing the state, or a task it cannot
 // describe, is errNoChoice.
@@ -179,11 +181,7 @@ func (s *Service) engineInput(ctx context.Context, tx pgx.Tx, profileID string, 
 		ids[i] = string(pkg.View.Manifest.ID)
 		current[ids[i]] = pkg
 	}
-	read, err := s.model.Read(settled, now, ids)
-	if err != nil {
-		return engine.Input{}, false, false, &errNoChoice{err}
-	}
-	in = engine.Input{Time: now.Unix(), Readout: read}
+	in = engine.Input{Time: now.Unix()}
 	graphs := s.model.Graphs(ids)
 	for _, pkg := range pkgs {
 		m, left, err := s.candidates(pkg, graphs[string(pkg.View.Manifest.ID)].Graph, category, ownKey, aiOpen)
@@ -192,8 +190,12 @@ func (s *Service) engineInput(ctx context.Context, tx pgx.Tx, profileID string, 
 		}
 		in.Modules, narrowed = append(in.Modules, m), narrowed || left
 	}
-	if held, err = s.history(ctx, tx, profileID, category, ownKey, aiOpen, current, graphs, settled, &in); err != nil {
+	held, pass, err := s.history(ctx, tx, profileID, category, ownKey, aiOpen, current, graphs, settled, &in)
+	if err != nil {
 		return engine.Input{}, false, false, err
+	}
+	if in.Readout, err = s.readModel(settled, now, ids, pass); err != nil {
+		return engine.Input{}, false, false, &errNoChoice{err}
 	}
 	return in, narrowed, held, nil
 }
@@ -448,11 +450,11 @@ var runEndsOf = map[string]engine.RunEnd{
 // again, the engine gets the run again. A run on a package the image does not
 // give is no such run: opened, it ends "unchecked". history says too whether a
 // run waits only for AI that is not admitted or closed, so that nothing to give
-// says why.
-func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, aiOpen bool, current map[string]*modulepackage.Package, graphs learnermodel.Graphs, settled model.Settled, in *engine.Input) (bool, error) {
+// says why, and gives the pools of the skills it counted the tasks passed by.
+func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, aiOpen bool, current map[string]*modulepackage.Package, graphs learnermodel.Graphs, settled model.Settled, in *engine.Input) (bool, passing, error) {
 	runs, err := store.ProfileRuns(ctx, tx, profileID)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	held := false
 	for _, r := range runs {
@@ -475,7 +477,7 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 			// opened, it ends "unchecked".
 			wait, byAI, err := s.waits(ctx, tx, profileID, r.ID, pkg, lesson, category, ownKey, aiOpen)
 			if err != nil {
-				return false, err
+				return false, nil, err
 			}
 			if wait {
 				held = held || byAI
@@ -488,7 +490,7 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 
 	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	last := map[string]engine.SkillIssue{}
 	firsts := firstTries{}
@@ -518,7 +520,7 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 	}
 	issued, err := store.IssuedSkills(ctx, tx, profileID)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	for _, is := range issued {
 		for _, skill := range translated(graphs, []string{is.Skill}) {
@@ -530,26 +532,27 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 			last[skill] = issue
 		}
 	}
-	s.tasksPassed(slices.Collect(maps.Values(current)), category, firsts).issues(last)
+	pass := s.tasksPassed(slices.Collect(maps.Values(current)), category, firsts)
+	pass.issues(last)
 	for _, skill := range slices.Sorted(maps.Keys(last)) {
 		in.Summary.Skills = append(in.Summary.Skills, last[skill])
 	}
 	counts, err := store.ChoicesByModule(ctx, tx, profileID)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	for _, c := range counts {
 		in.Summary.Modules = append(in.Summary.Modules, engine.ModuleChoices{Module: c.ModuleID, Choices: c.Choices})
 	}
 	solutions, err := store.SolutionsSent(ctx, tx, profileID)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	for _, sol := range solutions {
 		in.Summary.Tasks = append(in.Summary.Tasks, engine.TaskSolution{
 			Task: model.TaskID(formatv0.ModuleID(sol.ModuleID), formatv0.TaskID(sol.TaskID)), SolutionSentAt: sol.At.Unix()})
 	}
-	return held, nil
+	return held, pass, nil
 }
 
 // choiceRow is the row of the engine's choice c, made on the modules of the

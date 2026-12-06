@@ -78,12 +78,8 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 		pkg, local := skillOf(p.weeks.pkgs, sk.Skill)
 		skills[sk.Skill] = &letterSkill{id: sk.Skill, pkg: pkg, local: local, read: sk}
 	}
-	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
-	if err != nil {
-		return tutor.LetterRequest{}, err
-	}
 	tasks := newSkillTasks()
-	s.countTasks(p.weeks.history.Now.Closed(closed), window, s.model.Graphs(p.weeks.ids), func(skill string) *skillTasks {
+	s.countTasks(p.weeks.closed, window, p.weeks.graphs, func(skill string) *skillTasks {
 		if skills[skill] == nil {
 			return nil
 		}

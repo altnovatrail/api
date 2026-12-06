@@ -197,10 +197,12 @@ func TestTheAbilityProfileIsEachAreaInEachModule(t *testing.T) {
 			mastered[sk.Skill] = sk.Mastered
 		}
 	}
-	if logic.GetMasteredSkills() != map[bool]int32{true: 1}[mastered[comparing]] ||
-		numbers.GetMasteredSkills() != map[bool]int32{true: 1}[mastered[adding]] {
-		t.Errorf("the skills mastered = %d and %d, want those learner-model reads mastered: %v", logic.GetMasteredSkills(),
-			numbers.GetMasteredSkills(), mastered)
+	// Comparing has one of its two tasks solved, and is mastered as learner-model
+	// reads it; adding has its one task solved, and is mastered by its tasks
+	// though the model does not read it so.
+	if logic.GetMasteredSkills() != map[bool]int32{true: 1}[mastered[comparing]] || mastered[adding] || numbers.GetMasteredSkills() != 1 {
+		t.Errorf("the skills mastered = %d and %d, want comparing as learner-model reads it and adding by its tasks: %v",
+			logic.GetMasteredSkills(), numbers.GetMasteredSkills(), mastered)
 	}
 	learnerAnswer, err := w.abilityProfile(l, l.child, v1.Action_ACTION_LEARNING, "UTC")
 	if err != nil {
@@ -458,23 +460,10 @@ func TestAnAbilityWithNoTaskHasNoLevel(t *testing.T) {
 func TestTheSkillsMasteredOfAllAreOneCountInEveryRead(t *testing.T) {
 	t.Parallel()
 
-	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", func(path string, data []byte) []byte {
-		return twoAreas(path, threeBands(path, data))
-	})
-	set := packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"})
-	w := worldOn(t, set, gate(t, "", config.RungFull), nil)
-	w.current, w.connected = pkg, []string{module}
+	w := editedWorld(t, func(path string, data []byte) []byte { return twoAreas(path, threeBands(path, data)) })
 	l := w.learner(t)
-	w.exec(t, `UPDATE profiles SET grade = 6, created_at = now() - interval '60 days' WHERE id = $1`, l.child)
-	for _, band := range []string{"grades-1-2", "grades-3-4", "grades-5-6"} {
-		if _, err := w.progress.SetModuleLevel(l.ctx, &v1.SetModuleLevelRequest{ProfileId: l.child, ModuleId: module, Band: band}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	// Comparing, of logic, is mastered; adding, of numbers, has no task.
-	for range 5 {
-		w.compare(t, l, l.child)
-	}
+	w.masterComparing(t, l, l.child)
 
 	var skills, mastered, untried int32
 	for key, a := range w.abilitiesOf(t, l, l.child) {

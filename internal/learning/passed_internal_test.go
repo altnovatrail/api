@@ -4,9 +4,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altnovatrail/engine"
 	learnermodel "github.com/altnovatrail/learner-model"
@@ -74,6 +76,12 @@ func ownSkills(path string, data []byte) []byte {
 	return []byte(strings.Replace(s, "check: {kind: choice, key: \"30\"}", "check: {kind: choice, key: \"30\"}\n    skills: {primary: [adding]}", 1))
 }
 
+// counts is the counts of the pool p alone, with no band.
+func counts(p pool) pool {
+	p.band = learnermodel.BandRef{}
+	return p
+}
+
 // poolsOf is the pool of each skill of the module choices, for a learner of
 // category, by the closed attempts, the last closed first, on the deployment
 // of s.
@@ -132,7 +140,7 @@ func TestATaskTheDeploymentDoesNotGiveHoldsNoSkillBack(t *testing.T) {
 		if got := passedOf(s, pkg, tc.category, pick); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: passed = %v, want %v", name, got, tc.want)
 		}
-		if got := poolsOf(s, pkg, tc.category, pick)[adding]; got != tc.pool {
+		if got := counts(poolsOf(s, pkg, tc.category, pick)[adding]); got != tc.pool {
 			t.Errorf("%s: the pool of adding = %+v, want %+v", name, got, tc.pool)
 		}
 	}
@@ -228,7 +236,7 @@ func TestTasksPassedAreCountedByFirstTries(t *testing.T) {
 		"an adult, grown-ups never tried":        {adult, both, pool{tasks: 3, tried: 2, right: 2, solved: 2}},
 		"an adult, pairs left, the others right": {adult, []store.ClosedAttempt{left, closedOn(t, "grown-ups", on, right), closedOn(t, "greater", on, right)}, pool{tasks: 3, tried: 3, right: 2, solved: 2}},
 	} {
-		if got := poolsOf(s, pkg, tc.category, tc.closed...)[comparing]; got != tc.want {
+		if got := counts(poolsOf(s, pkg, tc.category, tc.closed...)[comparing]); got != tc.want {
 			t.Errorf("%s: the pool of comparing = %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -275,7 +283,7 @@ func TestATaskIsSolvedOnceAnAttemptOfItClosedCorrect(t *testing.T) {
 		}{[]store.ClosedAttempt{closedAs(missed, reason)}, tried}
 	}
 	for name, tc := range cases {
-		if got := poolsOf(s, pkg, formatv0.AgeCategoryUnder13, tc.closed...)[comparing]; got != tc.want {
+		if got := counts(poolsOf(s, pkg, formatv0.AgeCategoryUnder13, tc.closed...)[comparing]); got != tc.want {
 			t.Errorf("%s: the pool of comparing = %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -316,5 +324,60 @@ func TestASkillsStateTakesWhatItsPoolSays(t *testing.T) {
 		if pass.state(skill, got); !proto.Equal(got, want) {
 			t.Errorf("the state of %s = %v, want %v", skill, got, want)
 		}
+	}
+}
+
+// A skill whose tasks are all done is mastered in what reading gives, whatever
+// the model says of it: with the band of its pool, never due for review, and
+// in its state neither a review nor a cautious probability. A skill the model
+// has mastered keeps the model's band, probability and review; one with a task
+// unsolved, one with no tasks and one of a module not read stay as they are;
+// and one with no practice gets a reading of its mastery alone, in its place.
+func TestEveryTaskDoneMastersTheSkillInTheReading(t *testing.T) {
+	t.Parallel()
+
+	const halving, sharing = "example/choices/skill/halving", "example/choices/skill/sharing"
+	band := learnermodel.BandRef{Place: 2, ID: "grades-3-4"}
+	own := learnermodel.SkillReadout{Skill: comparing, EvidenceCount: 9, LastPractice: 300, Mastered: true,
+		MasteryBand: learnermodel.BandRef{Place: 1, ID: "grades-1-2"}, CautiousProbability: 0.8, Review: learnermodel.ReviewDate{At: 500}}
+	read := learnermodel.Readout{Modules: []learnermodel.ModuleReadout{{Module: "example/choices", HasEvidence: true, Skills: []learnermodel.SkillReadout{
+		{Skill: adding, EvidenceCount: 4, LastPractice: 100, Estimate: 1.5},
+		own,
+		{Skill: halving, EvidenceCount: 2, LastPractice: 200},
+	}}}}
+	done := pool{tasks: 2, tried: 2, solved: 2, band: band}
+	passing{adding: done, comparing: done, halving: {tasks: 2, tried: 2, right: 2, solved: 1, band: band}, sharing: done,
+		"example/choices/skill/telling": {band: band}, "example/other/skill/counting": done}.master(&read)
+
+	if len(read.Modules) != 1 || len(read.Modules[0].Skills) != 4 {
+		t.Fatalf("the reading = %+v, want the one module with its three skills and sharing", read.Modules)
+	}
+	skills := read.Modules[0].Skills
+	if got := []string{skills[0].Skill, skills[1].Skill, skills[2].Skill, skills[3].Skill}; !slices.Equal(got, []string{adding, comparing, halving, sharing}) {
+		t.Fatalf("the skills = %v, want them in the order of their IDs", got)
+	}
+	later := time.Unix(1<<40, 0)
+	for _, sk := range []learnermodel.SkillReadout{skills[0], skills[3]} {
+		if !sk.Mastered || sk.MasteryBand != band || due(sk, later) || sk.CautiousProbability != 0 || !byTasksAlone(sk) {
+			t.Errorf("%s = %+v, want it mastered at %v by its tasks alone, never due", sk.Skill, sk, band)
+		}
+	}
+	if got := skillState("adding", skills[0]); got.GetMasteryBand() != band.ID || got.GetReviewDue() || got.ReviewDate != nil ||
+		got.CautiousProbability != nil || got.GetEvidenceCount() != 4 || got.GetEstimate() != 1.5 || got.LastPracticedAt == nil {
+		t.Errorf("the state of adding = %v, want its band and its practice, no review and no cautious probability", got)
+	}
+	if got := skillState("sharing", skills[3]); got.GetMasteryBand() != band.ID || got.ReviewDate != nil || got.CautiousProbability != nil ||
+		got.GetEvidenceCount() != 0 || got.Estimate != nil || got.LastPracticedAt != nil {
+		t.Errorf("the state of sharing = %v, want its band alone", got)
+	}
+	if !reflect.DeepEqual(skills[1], own) || byTasksAlone(skills[1]) || !due(skills[1], later) {
+		t.Errorf("comparing = %+v, want the model's own %+v", skills[1], own)
+	}
+	if got := skillState("comparing", skills[1]); got.GetMasteryBand() != "grades-1-2" || got.GetCautiousProbability() != 0.8 ||
+		!got.GetReviewDate().AsTime().Equal(time.Unix(500, 0)) {
+		t.Errorf("the state of comparing = %v, want the model's band, cautious probability and review date", got)
+	}
+	if skills[2].Mastered {
+		t.Errorf("halving = %+v with a task unsolved, want it not mastered", skills[2])
 	}
 }
