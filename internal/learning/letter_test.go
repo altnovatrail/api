@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/altnovatrail/tutor"
@@ -18,24 +19,35 @@ import (
 	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/debug"
 	"github.com/altnovatrail/api/internal/learning"
+	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/quota"
 	"github.com/altnovatrail/api/internal/store"
 	"github.com/altnovatrail/api/internal/tutorstub"
 )
 
 // letters is the writer of the portrait's letters of a test: whether it is
-// closed, what it gives, and the requests it was given.
+// closed, to all or to the learners of one age category, what it gives, and the
+// requests it was given.
 type letters struct {
 	mu     sync.Mutex
 	closed bool
+	shut   formatv0.AgeCategory
 	next   func(ctx context.Context, r tutor.LetterRequest) tutor.LetterAnswer
 	given  []tutor.LetterRequest
 }
 
-func (ls *letters) admits(formatv0.AgeCategory, string) bool {
+func (ls *letters) admits(category formatv0.AgeCategory, _ string) bool {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-	return !ls.closed
+	return !ls.closed && category != ls.shut
+}
+
+// shutTo closes the writer to the learners of category alone, and with none
+// opens it to all again.
+func (ls *letters) shutTo(category formatv0.AgeCategory) {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	ls.shut = category
 }
 
 func (ls *letters) write(ctx context.Context, r tutor.LetterRequest) tutor.LetterAnswer {
@@ -94,11 +106,38 @@ var letterDay = time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
 // price, at the moment at.
 func newLetterWorld(t *testing.T, ls *letters, price quota.Micro, at time.Time) *world {
 	t.Helper()
-	w := worldOf(t, gate(t, adultFacts, config.RungAuthor), []learning.Option{learning.WithLetters(ls.admits, ls.write),
+	w := worldOf(t, gate(t, adultFacts, config.RungAuthor), letterOptions(ls, price))
+	w.clock.set(at)
+	return w
+}
+
+// letterOptions are the options of a world whose letters ls writes, where
+// every call costs price.
+func letterOptions(ls *letters, price quota.Micro) []learning.Option {
+	return []learning.Option{learning.WithLetters(ls.admits, ls.write),
 		learning.WithPrice(func(tutor.Call, tutor.Route) tutor.CallPrice {
 			return tutor.CallPrice{ExpectedUSD: price.Dollars(), Expected: true}
-		})})
-	w.clock.set(at)
+		})}
+}
+
+// The module choices for a learner of every age the letter tests take, one of
+// 13 to 17 too, whom the module as written does not name: built once.
+var (
+	everyAgeOnce sync.Once
+	everyAge     *modulepackage.Package
+)
+
+// newEveryAgeLetterWorld is newLetterWorld at letterDay, at the price the
+// world expects, on the module choices for a learner of 13 to 17 too.
+func newEveryAgeLetterWorld(t *testing.T, ls *letters) *world {
+	t.Helper()
+	everyAgeOnce.Do(func() {
+		everyAge = packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.As(module, "[under_13, from_consent_to_18, adult]"))
+	})
+	set := packagestest.Set(t, packagestest.Entry{Pkg: everyAge, Release: "v0.2.0"})
+	w := worldOn(t, set, gate(t, adultFacts, config.RungAuthor), letterOptions(ls, expected))
+	w.current, w.connected = everyAge, []string{module}
+	w.clock.set(letterDay)
 	return w
 }
 
@@ -435,36 +474,128 @@ func TestARepeatBesideTheCallIsStillGoing(t *testing.T) {
 	}
 }
 
-// A learning action reads and writes the letter of a profile of the category
-// adult alone; at a child's it is permission_denied with no Refusal, and an
-// adult's action reads a child's. The letter goes with the profile.
-func TestTheLetterIsTheAdults(t *testing.T) {
+// learnersLetter is WritePortraitLetter of the profile by a learning action in
+// UTC, for the occasion.
+func (w *world) learnersLetter(l learner, profile string, occasion v1.LetterOccasion) (*v1.WritePortraitLetterResponse, error) {
+	return w.progress.WritePortraitLetter(l.ctx, &v1.WritePortraitLetterRequest{ProfileId: profile, Action: v1.Action_ACTION_LEARNING,
+		TimeZone: "UTC", IdempotencyKey: uuid.NewString(), Occasion: occasion})
+}
+
+// The learner the letter is about reads and writes it by a learning action at a
+// profile of every age category — an adult, a learner of 13 to 17 and a child
+// under 13 —, as an adult's action does at each: the learner's opening writes
+// the letter of the month, by the admission of the profile's own category and
+// from its quota, and "Refresh" is shut and open by the same causes.
+func TestTheLearnerOfAnyAgeReadsAndWritesTheirLetter(t *testing.T) {
+	t.Parallel()
+
+	ls := &letters{}
+	w := newEveryAgeLetterWorld(t, ls)
+	l := w.learner(t)
+	teen := w.child(t, l, "from_consent_to_18", true)
+	w.exec(t, `INSERT INTO connected_modules (profile_id, module_id) VALUES ($1, $2)`, teen, module)
+	for i, tc := range []struct {
+		name, profile string
+		category      formatv0.AgeCategory
+	}{
+		{"an adult", l.adult, formatv0.AgeCategoryAdult},
+		{"a learner of 13 to 17", teen, formatv0.AgeCategoryFromConsentTo18},
+		{"a child under 13", l.child, formatv0.AgeCategoryUnder13},
+	} {
+		// Each profile on days of its own, later than the last: the account's family
+		// day never goes back.
+		day := letterDay.AddDate(0, 0, 2*i)
+		w.clock.set(day)
+		w.portrait(t, l, tc.profile, 10)
+		read := func() *v1.GetPortraitLetterResponse {
+			t.Helper()
+			got, err := w.readLetter(l, tc.profile, v1.Action_ACTION_LEARNING, "UTC")
+			if err != nil {
+				t.Fatalf("%s reads their letter: %v", tc.name, err)
+			}
+			return got
+		}
+		if got := read(); got.GetClosed() != v1.Cause_CAUSE_UNSPECIFIED || !got.GetDue() || got.GetLetter() != nil {
+			t.Errorf("%s with a portrait and no letter = %v; want the month's due", tc.name, got)
+		}
+		calls := ls.count()
+		ls.shutTo(tc.category)
+		if got := read(); got.GetClosed() != v1.Cause_CAUSE_NOT_ADMITTED || got.GetDue() {
+			t.Errorf("%s whose category the AI is closed to = %v; want not admitted", tc.name, got)
+		}
+		shut, err := w.learnersLetter(l, tc.profile, v1.LetterOccasion_LETTER_OCCASION_MONTH)
+		if err != nil || shut.GetOutcome().GetCause() != v1.Cause_CAUSE_NOT_ADMITTED || shut.GetLetter() != nil || ls.count() != calls {
+			t.Errorf("%s writes with the AI closed to the category = %v, %v; want not admitted with no call", tc.name, shut, err)
+		}
+		ls.shutTo("")
+		written, err := w.learnersLetter(l, tc.profile, v1.LetterOccasion_LETTER_OCCASION_MONTH)
+		if err != nil || len(written.GetLetter().GetParagraphs()) != 3 || written.GetOutcome() != nil || ls.count() != calls+1 {
+			t.Fatalf("%s opens the portrait = %v, %v; want the month's letter by one call", tc.name, written, err)
+		}
+		if r := ls.last(); formatv0.AgeCategory(r.Route.Category) != tc.category {
+			t.Errorf("the letter of %s went by the category %q", tc.name, r.Route.Category)
+		}
+		if p, _ := w.counted(t, l.accountID, tc.profile); p.Spent != expected || p.Reserved != 0 {
+			t.Errorf("the quota of %s spent %+v, want one letter", tc.name, p)
+		}
+		if got := read(); !got.GetLetter().GetWrittenAt().AsTime().Equal(day) || got.GetClosed() != v1.Cause_CAUSE_NO_NEW_TASKS || got.GetDue() {
+			t.Errorf("%s reads the letter written = %v; want it, with no new task", tc.name, got)
+		}
+		adults, err := w.readLetter(l, tc.profile, v1.Action_ACTION_ADULT, "UTC")
+		if err != nil || !adults.GetLetter().GetWrittenAt().AsTime().Equal(day) {
+			t.Errorf("an adult reads the letter of %s = %v, %v; want the same letter", tc.name, adults, err)
+		}
+		_, err = w.learnersLetter(l, tc.profile, v1.LetterOccasion_LETTER_OCCASION_REFRESH)
+		refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_NEW_TASKS)
+		w.answerAt(t, l, tc.profile, day.Add(10*time.Minute), day.Add(time.Hour))
+		_, err = w.learnersLetter(l, tc.profile, v1.LetterOccasion_LETTER_OCCASION_REFRESH)
+		refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_LETTER_TODAY)
+		next := day.AddDate(0, 0, 1)
+		w.clock.set(next)
+		if got := read(); got.GetClosed() != v1.Cause_CAUSE_UNSPECIFIED || got.GetDue() {
+			t.Errorf("%s the next day = %v; want Refresh open", tc.name, got)
+		}
+		refreshed, err := w.learnersLetter(l, tc.profile, v1.LetterOccasion_LETTER_OCCASION_REFRESH)
+		if err != nil || !refreshed.GetLetter().GetWrittenAt().AsTime().Equal(next) || ls.count() != calls+2 {
+			t.Errorf("Refresh of %s = %v, %v after %d calls", tc.name, refreshed, err, ls.count()-calls)
+		}
+	}
+}
+
+// A learning action is a learning request: at a profile whose consent is not
+// confirmed, or whose age is to be given again, it neither reads nor writes
+// the letter, while an adult's reading gets the cause. An own key is the
+// owner's alone, whoever asks. The letter goes with the profile.
+func TestTheLearnersLetterWaitsForTheConsentAndTheAge(t *testing.T) {
 	t.Parallel()
 
 	ls := &letters{}
 	w := newLetterWorld(t, ls, expected, letterDay)
 	l := w.learner(t)
-	_, err := w.readLetter(l, l.child, v1.Action_ACTION_LEARNING, "UTC")
-	refusedAs(t, err, connect.CodePermissionDenied, v1.Cause_CAUSE_UNSPECIFIED)
-	_, err = w.progress.WritePortraitLetter(l.ctx, &v1.WritePortraitLetterRequest{ProfileId: l.child, Action: v1.Action_ACTION_LEARNING,
-		TimeZone: "UTC", IdempotencyKey: uuid.NewString(), Occasion: v1.LetterOccasion_LETTER_OCCASION_MONTH})
-	refusedAs(t, err, connect.CodePermissionDenied, v1.Cause_CAUSE_UNSPECIFIED)
-	if c, _ := closedOf(t, w, l, l.child); c != v1.Cause_CAUSE_NO_PORTRAIT {
-		t.Errorf("an adult reads a child's: %v", c)
+	waiting := w.child(t, l, "under_13", false)
+	teen := w.child(t, l, "from_consent_to_18", true)
+	w.exec(t, `UPDATE profiles SET country = 'AT' WHERE id = $1`, teen)
+	w.exec(t, `UPDATE consents SET applied = 13 WHERE profile_id = $1`, teen)
+	for profile, cause := range map[string]v1.Cause{waiting: v1.Cause_CAUSE_NO_CONSENT, teen: v1.Cause_CAUSE_AGE_NEEDED} {
+		_, err := w.readLetter(l, profile, v1.Action_ACTION_LEARNING, "UTC")
+		refusedAs(t, err, connect.CodeFailedPrecondition, cause)
+		_, err = w.learnersLetter(l, profile, v1.LetterOccasion_LETTER_OCCASION_MONTH)
+		refusedAs(t, err, connect.CodeFailedPrecondition, cause)
+		if c, _ := closedOf(t, w, l, profile); c != cause {
+			t.Errorf("an adult's reading: %v, want %v", c, cause)
+		}
 	}
-	_, err = w.progress.GetPortraitLetter(l.ctx, &v1.GetPortraitLetterRequest{ProfileId: l.child, Action: v1.Action_ACTION_ADULT,
+	if ls.count() != 0 {
+		t.Errorf("%d letters written for a profile that waits", ls.count())
+	}
+	_, err := w.progress.GetPortraitLetter(l.ctx, &v1.GetPortraitLetterRequest{ProfileId: l.child, Action: v1.Action_ACTION_LEARNING,
 		TimeZone: "UTC", OwnKeyProvider: "anthropic"})
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_KEY_NOT_FOR_PROFILE)
-	w.portrait(t, l, l.adult, 10)
-	if _, err := w.progress.WritePortraitLetter(l.ctx, &v1.WritePortraitLetterRequest{ProfileId: l.adult,
-		Action: v1.Action_ACTION_LEARNING, TimeZone: "UTC", IdempotencyKey: uuid.NewString(),
-		Occasion: v1.LetterOccasion_LETTER_OCCASION_MONTH}); err != nil {
+	w.portrait(t, l, l.child, 10)
+	if _, err := w.learnersLetter(l, l.child, v1.LetterOccasion_LETTER_OCCASION_MONTH); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := w.readLetter(l, l.adult, v1.Action_ACTION_LEARNING, "UTC"); err != nil || got.GetLetter() == nil {
-		t.Errorf("the adult learner's own letter = %v, %v", got, err)
-	}
-	w.exec(t, `DELETE FROM profiles WHERE id = $1`, l.adult)
+	w.exec(t, `DELETE FROM profiles WHERE id = $1`, l.child)
 	var n int
 	if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM portrait_letters`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("%d letters after the profile went, %v", n, err)

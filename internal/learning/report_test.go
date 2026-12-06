@@ -93,11 +93,11 @@ func TestAProblemIsReported(t *testing.T) {
 }
 
 // "Something is wrong here" under the portrait's letter is a report of no
-// attempt, by the letter's reader: an adult's action at any profile, a
-// learning action at a profile of the category adult alone. Its words go up to
-// 8000 code points; an attempt it names, an action of neither, a rung and
-// words out of bounds are invalid_argument. A repeat is the same report, and
-// the deletion of the profile keeps it with no ID.
+// attempt, by an adult's action at any profile, or a learning action at a
+// profile of the category adult alone: a child, who reads the letter, reports
+// none. Its words go up to 8000 code points; an attempt it names, an action
+// of neither, a rung and words out of bounds are invalid_argument. A repeat is
+// the same report, and the deletion of the profile keeps it with no ID.
 func TestAProblemWithTheLetterIsReported(t *testing.T) {
 	t.Parallel()
 

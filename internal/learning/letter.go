@@ -37,17 +37,18 @@ type letterWriter interface {
 	WriteLetter(ctx context.Context, r tutor.LetterRequest, own string) tutor.LetterAnswer
 }
 
-// letterReader is who reads or writes the portrait's letter of a profile, by
-// the rights of letterLearner: an adult's action with can_view, which the
-// checks before the handler hold, or a learning action at a profile of the
-// category adult alone. A profile whose consent is not confirmed, or whose age
-// is to be given again, is refused for a learning action and for a write; an
-// adult's reading gets the cause instead, as the first reason no letter may be
-// written.
+// letterReader is who reads or writes the portrait's letter of a profile: the
+// learner it is about, a learning action at a profile of any age category, a
+// child's too, or an adult's action at any profile of the account, each by its
+// right, which the checks before the handler hold. A profile whose consent is
+// not confirmed, or whose age is to be given again, is refused for a learning
+// action and for a write; an adult's reading gets the cause instead, as the
+// first reason no letter may be written.
 func (s *Service) letterReader(ctx context.Context, action v1.Action, profileID string, writes bool) (formatv0.AgeCategory, v1.Cause, error) {
-	l, err := letterLearner(ctx, s.db, action, profileID)
+	caller, _ := rpc.CallerFrom(ctx)
+	l, err := store.LearnerOf(ctx, s.db, caller.AccountID, profileID)
 	if err != nil {
-		return "", 0, err
+		return "", 0, refused(ctx, err)
 	}
 	category := formatv0.AgeCategory(l.AgeCategory)
 	var cause v1.Cause
@@ -61,24 +62,6 @@ func (s *Service) letterReader(ctx context.Context, action v1.Action, profileID 
 		return "", 0, rpc.Refuse(ctx, connect.CodeFailedPrecondition, cause)
 	}
 	return category, cause, nil
-}
-
-// letterLearner is the learner of the profile whose portrait's letter a
-// request of action reads, writes or reports, read in q, by its rights: an adult's action
-// at any profile of the account, a learning action at a profile of the
-// category adult alone, which at another profile is permission_denied with no
-// Refusal. An action of neither the checks before the handler refuse. Its
-// consent it leaves to the caller.
-func letterLearner(ctx context.Context, q store.Querier, action v1.Action, profileID string) (store.Learner, error) {
-	caller, _ := rpc.CallerFrom(ctx)
-	l, err := store.LearnerOf(ctx, q, caller.AccountID, profileID)
-	if err != nil {
-		return store.Learner{}, refused(ctx, err)
-	}
-	if action == v1.Action_ACTION_LEARNING && formatv0.AgeCategory(l.AgeCategory) != formatv0.AgeCategoryAdult {
-		return store.Learner{}, connect.NewError(connect.CodePermissionDenied, "")
-	}
-	return l, nil
 }
 
 // letterState is where a profile's letter stands at a moment by a time zone:
