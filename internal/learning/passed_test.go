@@ -40,6 +40,12 @@ func postsWorld(t *testing.T) *world {
 	return ownWorld(t, "posts", posts, gate(t, "", "full"))
 }
 
+// tasksOf is how many tasks the pool of the skill holds and how many of them
+// have had an attempt, as its state gives them.
+func tasksOf(s *v1.SkillState) [2]int32 {
+	return [2]int32{s.GetPoolTasks(), s.GetAttemptedTasks()}
+}
+
 // skillMapOf is the skill map of the module, posts when none is given, for the
 // profile, by the skill's local ID.
 func (w *world) skillMapOf(t *testing.T, l learner, profile string, module ...string) map[string]*v1.SkillState {
@@ -63,19 +69,23 @@ func (w *world) skillMapOf(t *testing.T, l learner, profile string, module ...st
 // every other one right. Counting is not mastered, yet its tasks are passed —
 // each was tried, and more than half right at the first try —, so the map says
 // so and the engine opens the gaps between posts, which come after it. The task
-// for adults alone is no task of the child's.
+// for adults alone is no task of the child's: the map counts seven tasks of
+// counting for the child and eight for the adult, and a task as attempted once
+// an attempt of it is closed, however often the engine gives it again — the
+// attempt a wrong answer leaves open counts when the next task closes it.
 func TestTasksPassedOpenTheSkillAfterThemThoughItIsNotMastered(t *testing.T) {
 	t.Parallel()
 
 	w := postsWorld(t)
 	l := w.learner(t)
 	tried := map[string]bool{}
+	open := 0
 	for step := 0; len(tried) < 7; step++ {
 		if step == 30 {
 			t.Fatalf("the engine gave %d tasks of counting in %d choices, want 7", len(tried), step)
 		}
-		if got := w.skillMapOf(t, l, l.child)["count-objects"]; got.GetTasksPassed() {
-			t.Fatalf("counting is passed after %d tasks", len(tried))
+		if got := w.skillMapOf(t, l, l.child)["count-objects"]; got.GetTasksPassed() || tasksOf(got) != [2]int32{7, int32(len(tried) - open)} {
+			t.Fatalf("counting = %v after %d tasks, %d of them open, want the closed of 7 and not passed", got, len(tried), open)
 		}
 		c, err := w.chooseNext(l, l.child)
 		if err != nil {
@@ -92,8 +102,10 @@ func TestTasksPassedOpenTheSkillAfterThemThoughItIsNotMastered(t *testing.T) {
 		}
 		key, _ := strconv.Atoi(n)
 		answer := key + 1
+		open = 0
 		if !tried[task] && len(tried) < 3 {
 			answer++
+			open = 1
 		}
 		tried[task] = true
 		if _, err := w.submit(l, l.child, attempt, tap(1, 1, strconv.Itoa(answer))); err != nil {
@@ -102,11 +114,14 @@ func TestTasksPassedOpenTheSkillAfterThemThoughItIsNotMastered(t *testing.T) {
 	}
 
 	skills := w.skillMapOf(t, l, l.child)
-	if got := skills["count-objects"]; !got.GetTasksPassed() || got.GetMasteryBand() != "" {
-		t.Errorf("counting = %v, want its tasks passed and not mastered", got)
+	if got := skills["count-objects"]; !got.GetTasksPassed() || got.GetMasteryBand() != "" || tasksOf(got) != [2]int32{7, 7} {
+		t.Errorf("counting = %v, want its 7 tasks passed and not mastered", got)
 	}
-	if got := skills["posts-and-gaps"]; got.GetTasksPassed() {
-		t.Errorf("the gaps between posts = %v, want their tasks not passed", got)
+	if got := skills["posts-and-gaps"]; got.GetTasksPassed() || tasksOf(got) != [2]int32{2, 0} {
+		t.Errorf("the gaps between posts = %v, want their 2 tasks not passed, none tried", got)
+	}
+	if got := w.skillMapOf(t, l, l.adult)["count-objects"]; tasksOf(got) != [2]int32{8, 0} {
+		t.Errorf("an adult's counting = %v, want 8 tasks, none tried", got)
 	}
 	c, err := w.chooseNext(l, l.child)
 	if err != nil {
@@ -124,7 +139,7 @@ func TestTasksPassedOpenTheSkillAfterThemThoughItIsNotMastered(t *testing.T) {
 // The stand's case: a deployment whose facts admit AI to read handwriting for
 // an adult alone admits none for a child, so the gaps between posts, whose one
 // task is written by hand, have no tasks for the child — on the map, not
-// passed — and some for the adult. Once the child passes patterns, the gaps
+// passed, none of none — and one for the adult. Once the child passes patterns, the gaps
 // hold taking turns back no more, and the engine gives its task.
 func TestASkillWithNoTasksHoldsNoSkillAfterIt(t *testing.T) {
 	t.Parallel()
@@ -132,16 +147,16 @@ func TestASkillWithNoTasksHoldsNoSkillAfterIt(t *testing.T) {
 	w := ownWorld(t, "turns", turns, gate(t, adultFacts, config.RungAuthor))
 	l := w.learner(t)
 	child := w.skillMapOf(t, l, l.child, turns)
-	if got := child["posts-and-gaps"]; !got.GetNoTasks() || got.GetTasksPassed() {
+	if got := child["posts-and-gaps"]; !got.GetNoTasks() || got.GetTasksPassed() || tasksOf(got) != [2]int32{} {
 		t.Errorf("a child's gaps = %v, want no tasks, not passed", got)
 	}
 	for _, skill := range []string{"patterns", "taking-turns"} {
-		if got := child[skill]; got.GetNoTasks() || got.GetTasksPassed() {
-			t.Errorf("a child's %s = %v, want tasks, not passed", skill, got)
+		if got := child[skill]; got.GetNoTasks() || got.GetTasksPassed() || got.GetPoolTasks() == 0 || got.GetAttemptedTasks() != 0 {
+			t.Errorf("a child's %s = %v, want tasks, none tried, not passed", skill, got)
 		}
 	}
-	if got := w.skillMapOf(t, l, l.adult, turns)["posts-and-gaps"]; got.GetNoTasks() {
-		t.Errorf("an adult's gaps = %v, want tasks", got)
+	if got := w.skillMapOf(t, l, l.adult, turns)["posts-and-gaps"]; got.GetNoTasks() || tasksOf(got) != [2]int32{1, 0} {
+		t.Errorf("an adult's gaps = %v, want one task, not tried", got)
 	}
 
 	for range 2 {
@@ -162,8 +177,8 @@ func TestASkillWithNoTasksHoldsNoSkillAfterIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := w.skillMapOf(t, l, l.child, turns)["patterns"]; !got.GetTasksPassed() {
-		t.Fatalf("patterns = %v, want passed", got)
+	if got := w.skillMapOf(t, l, l.child, turns)["patterns"]; !got.GetTasksPassed() || tasksOf(got) != [2]int32{2, 2} {
+		t.Fatalf("patterns = %v, want both tasks passed", got)
 	}
 	c, err := w.chooseNext(l, l.child)
 	if err != nil {

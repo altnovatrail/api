@@ -11,7 +11,9 @@ import (
 	"github.com/altnovatrail/engine"
 	learnermodel "github.com/altnovatrail/learner-model"
 	"github.com/altnovatrail/module-kit/modulepackage"
+	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/types/formatv0"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/altnovatrail/api/internal/admission"
 	"github.com/altnovatrail/api/internal/config"
@@ -64,11 +66,24 @@ func ownSkills(path string, data []byte) []byte {
 	return []byte(strings.Replace(s, "check: {kind: choice, key: \"30\"}", "check: {kind: choice, key: \"30\"}\n    skills: {primary: [adding]}", 1))
 }
 
-// passedOf is the skills whose tasks are passed in the module choices, for a
-// learner of category, by the closed attempts, the last closed first, on the
-// deployment of s.
+// poolsOf is the pool of each skill of the module choices, for a learner of
+// category, by the closed attempts, the last closed first, on the deployment
+// of s.
+func poolsOf(s *Service, pkg *modulepackage.Package, category formatv0.AgeCategory, closed ...store.ClosedAttempt) passing {
+	return s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, choicesGraphs))
+}
+
+// passedOf is the skills whose tasks are passed in the module choices, as
+// poolsOf counts them.
 func passedOf(s *Service, pkg *modulepackage.Package, category formatv0.AgeCategory, closed ...store.ClosedAttempt) []string {
-	return slices.Sorted(maps.Keys(s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, choicesGraphs)).passed))
+	pools := poolsOf(s, pkg, category, closed...)
+	var out []string
+	for _, skill := range slices.Sorted(maps.Keys(pools)) {
+		if pools[skill].passed() {
+			out = append(out, skill)
+		}
+	}
+	return out
 }
 
 // factsAt is the gate of a deployment with the facts given, at the stage rung,
@@ -86,26 +101,31 @@ func factsAt(t *testing.T, facts, rung string) *admission.Gate {
 // admitted, pick alone, which a tap checks — apples and parity, which AI reads,
 // and table, on a workbook page no task is solved on, are never given —, so
 // pick right passes it. Where AI reads handwriting for an adult, apples is an
-// adult's too, and pick alone passes it no more; a child's pool stays pick.
+// adult's too, and pick alone passes it no more; a child's pool stays pick. The
+// pool counts the tasks given alone, and pick as the one with a try.
 func TestATaskTheDeploymentDoesNotGiveHoldsNoSkillBack(t *testing.T) {
 	t.Parallel()
 
 	pkg := packagestest.Own(t, "choices")
 	pick := closedOn(t, "pick", []string{adding}, learnermodel.VerdictCorrect)
-	want := []string{adding}
+	want, alone := []string{adding}, pool{tasks: 1, tried: 1, right: 1}
 	for name, tc := range map[string]struct {
 		gate     *admission.Gate
 		category formatv0.AgeCategory
 		want     []string
+		pool     pool
 	}{
-		"no AI, a child":          {noAI(t), formatv0.AgeCategoryUnder13, want},
-		"no AI, an adult":         {noAI(t), formatv0.AgeCategoryAdult, want},
-		"AI for adults, a child":  {factsAt(t, adultReading, config.RungAuthor), formatv0.AgeCategoryUnder13, want},
-		"AI for adults, an adult": {factsAt(t, adultReading, config.RungAuthor), formatv0.AgeCategoryAdult, nil},
+		"no AI, a child":          {noAI(t), formatv0.AgeCategoryUnder13, want, alone},
+		"no AI, an adult":         {noAI(t), formatv0.AgeCategoryAdult, want, alone},
+		"AI for adults, a child":  {factsAt(t, adultReading, config.RungAuthor), formatv0.AgeCategoryUnder13, want, alone},
+		"AI for adults, an adult": {factsAt(t, adultReading, config.RungAuthor), formatv0.AgeCategoryAdult, nil, pool{tasks: 2, tried: 1, right: 1}},
 	} {
 		s := &Service{admits: gateTutor{tc.gate}}
 		if got := passedOf(s, pkg, tc.category, pick); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: passed = %v, want %v", name, got, tc.want)
+		}
+		if got := poolsOf(s, pkg, tc.category, pick)[adding]; got != tc.pool {
+			t.Errorf("%s: the pool of adding = %+v, want %+v", name, got, tc.pool)
 		}
 	}
 }
@@ -179,27 +199,65 @@ func TestTasksPassedAreCountedByFirstTries(t *testing.T) {
 	if got := passedOf(s, pkg, formatv0.AgeCategoryFrom13ToConsent, pairsRight, closedOn(t, "greater", on, right)); len(got) != 0 {
 		t.Errorf("a learner with no tasks = %v, want none", got)
 	}
-	none := s.tasksPassed([]*modulepackage.Package{pkg}, formatv0.AgeCategoryFrom13ToConsent, firstTries{}).noTasks
-	if got := slices.Sorted(maps.Keys(none)); !slices.Equal(got, []string{adding, comparing}) {
-		t.Errorf("no tasks from 13 = %v, want %v", got, []string{adding, comparing})
+	if got, want := poolsOf(s, pkg, formatv0.AgeCategoryFrom13ToConsent, pairsRight), (passing{adding: {}, comparing: {}}); !maps.Equal(got, want) {
+		t.Errorf("the pools from 13 = %+v, want %+v, each empty", got, want)
 	}
-	if got := s.tasksPassed([]*modulepackage.Package{pkg}, child, firstTries{}).noTasks; len(got) != 0 {
-		t.Errorf("a child's no tasks = %v, want none", got)
+
+	// The count behind each: how many tasks the pool holds, how many have a try
+	// and at how many it got the skill right. The template's two attempts are
+	// one task with a try, the task for adults alone is in an adult's pool and
+	// not in a child's, and a task left with no verdict has a try.
+	both := append([]store.ClosedAttempt{pairsRight}, greaterTwice...)
+	for name, tc := range map[string]struct {
+		category formatv0.AgeCategory
+		closed   []store.ClosedAttempt
+		want     pool
+	}{
+		"a child with no attempt":                {child, nil, pool{tasks: 2}},
+		"a child, the template alone, twice":     {child, greaterTwice, pool{tasks: 2, tried: 1, right: 1}},
+		"a child, the template twice and pairs":  {child, both, pool{tasks: 2, tried: 2, right: 2}},
+		"an adult, grown-ups never tried":        {adult, both, pool{tasks: 3, tried: 2, right: 2}},
+		"an adult, pairs left, the others right": {adult, []store.ClosedAttempt{left, closedOn(t, "grown-ups", on, right), closedOn(t, "greater", on, right)}, pool{tasks: 3, tried: 3, right: 2}},
+	} {
+		if got := poolsOf(s, pkg, tc.category, tc.closed...)[comparing]; got != tc.want {
+			t.Errorf("%s: the pool of comparing = %+v, want %+v", name, got, tc.want)
+		}
 	}
 }
 
 // The summary of issues gives the engine a skill with no tasks as one with its
-// tasks passed, beside one passed, and keeps what it holds of either.
+// tasks passed, beside one passed, and keeps what it holds of either; a skill
+// whose pool is tried in part it leaves as it is.
 func TestASkillWithNoTasksGoesToTheEngineAsPassed(t *testing.T) {
 	t.Parallel()
 
 	last := map[string]engine.SkillIssue{comparing: {Skill: comparing, Issued: true, LastIssued: 7}}
-	passing{passed: map[string]bool{comparing: true}, noTasks: map[string]bool{adding: true}}.issues(last)
+	passing{comparing: {tasks: 1, tried: 1, right: 1}, adding: {}, "example/choices/skill/halving": {tasks: 2, tried: 1, right: 1}}.issues(last)
 	want := map[string]engine.SkillIssue{
 		comparing: {Skill: comparing, Issued: true, LastIssued: 7, TasksPassed: true},
 		adding:    {Skill: adding, TasksPassed: true},
 	}
 	if !maps.Equal(last, want) {
 		t.Errorf("the summary = %+v, want %+v", last, want)
+	}
+}
+
+// A skill's state takes of its pool whether its tasks are passed, whether it
+// has none, and the two numbers; a skill with no pool counted keeps them unset,
+// and is not taken for one with no tasks.
+func TestASkillsStateTakesWhatItsPoolSays(t *testing.T) {
+	t.Parallel()
+
+	pass := passing{comparing: {tasks: 3, tried: 3, right: 2}, adding: {}, "example/choices/skill/halving": {tasks: 2, tried: 1}}
+	for skill, want := range map[string]*v1.SkillState{
+		comparing:                       {TasksPassed: true, PoolTasks: 3, AttemptedTasks: 3},
+		adding:                          {NoTasks: true},
+		"example/choices/skill/halving": {PoolTasks: 2, AttemptedTasks: 1},
+		"example/choices/skill/unknown": {},
+	} {
+		got := &v1.SkillState{}
+		if pass.state(skill, got); !proto.Equal(got, want) {
+			t.Errorf("the state of %s = %v, want %v", skill, got, want)
+		}
 	}
 }

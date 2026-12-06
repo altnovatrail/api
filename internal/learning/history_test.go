@@ -41,17 +41,41 @@ func (w *world) cachedHistory(t *testing.T, profile string) (ends []time.Time, l
 	return ends, lastSeq, row
 }
 
-// comparings is the evidence of the skill comparing of the module choices in a
-// week, or -1 with no such skill.
-func comparings(week *v1.HistoryWeek) int32 {
+// comparingOf is the state of the skill comparing of the module choices in a
+// week, or nil with no such skill.
+func comparingOf(week *v1.HistoryWeek) *v1.SkillState {
 	for _, m := range week.GetModules() {
 		for _, s := range m.GetSkills() {
 			if m.GetModuleId() == module && s.GetSkill() == "comparing" {
-				return s.GetEvidenceCount()
+				return s
 			}
 		}
 	}
+	return nil
+}
+
+// comparings is the evidence of the skill comparing of the module choices in a
+// week, or -1 with no such skill.
+func comparings(week *v1.HistoryWeek) int32 {
+	if s := comparingOf(week); s != nil {
+		return s.GetEvidenceCount()
+	}
 	return -1
+}
+
+// triedOf is, week by week, how many tasks of comparing have had an attempt;
+// the pool of comparing is the template greater and the task pairs in each.
+func triedOf(t *testing.T, h *v1.GetMapHistoryResponse) []int32 {
+	t.Helper()
+	var out []int32
+	for i, week := range h.GetWeeks() {
+		s := comparingOf(week)
+		if s.GetPoolTasks() != 2 || s.GetNoTasks() {
+			t.Errorf("week %d: comparing = %v, want a pool of 2 tasks", i, s)
+		}
+		out = append(out, s.GetAttemptedTasks())
+	}
+	return out
 }
 
 // beginnings is the moments the weeks begin at.
@@ -74,7 +98,9 @@ func mondayBefore(at time.Time, zone *time.Location, back int) time.Time {
 // The history is twelve weeks from Monday to Monday by the zone, the current
 // one last and the map of the request. A piece of evidence at midnight on a
 // Monday is of the week that begins then, and of the one before by a zone where
-// that moment is still Sunday. The replays are kept, under the ends of the
+// that moment is still Sunday; so is its attempt, which a week counts of its
+// task from then on, in a pool that is the request's in every week, and the
+// template tried again is the same task. The replays are kept, under the ends of the
 // weeks and the last evidence, and kept again by a request of another zone or
 // after new evidence; the zone is in no row and no line of a request.
 func TestTheHistoryIsTheMapWeekByWeek(t *testing.T) {
@@ -110,6 +136,9 @@ func TestTheHistoryIsTheMapWeekByWeek(t *testing.T) {
 		t.Errorf("the evidence of comparing by week = %d, %d, %d; want it from the week that begins with it",
 			comparings(weeks[9]), comparings(weeks[10]), comparings(weeks[11]))
 	}
+	if tried := triedOf(t, got); !slices.Equal(tried, []int32{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1}) {
+		t.Errorf("the tasks of comparing tried by week = %v, want one from the week of its attempt", tried)
+	}
 	now, err := w.cognitiveMap(l, l.child, v1.Action_ACTION_LEARNING, "Europe/Berlin")
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +158,7 @@ func TestTheHistoryIsTheMapWeekByWeek(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if comparings(london.GetWeeks()[9]) != 1 {
+	if comparings(london.GetWeeks()[9]) != 1 || triedOf(t, london)[9] != 1 {
 		t.Errorf("by London the week before has comparing %d times, want once: the evidence was on its Sunday", comparings(london.GetWeeks()[9]))
 	}
 	ends, _, londonRow := w.cachedHistory(t, l.child)
@@ -146,6 +175,9 @@ func TestTheHistoryIsTheMapWeekByWeek(t *testing.T) {
 	again, err := w.history(l, l.child, v1.Action_ACTION_ADULT, "Europe/London")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if tried := triedOf(t, again); tried[11] != 1 {
+		t.Errorf("the template tried again makes %d tasks of comparing tried, want one", tried[11])
 	}
 	if _, seq, _ := w.cachedHistory(t, l.child); seq <= berlinSeq || comparings(again.GetWeeks()[11]) != 2 || comparings(again.GetWeeks()[10]) != 1 {
 		t.Errorf("after new evidence the cache is through %d, from %d, and the last weeks have comparing %d and %d times",

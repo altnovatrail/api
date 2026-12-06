@@ -24,10 +24,11 @@ import (
 //
 // A past week is the learner model replayed over the log up to midnight on the
 // Monday after it, read at that moment through the modules' current versions
-// with the learner's grade now, and its tasks passed are counted of the
-// attempts closed before then on the pool of the current version; the modules,
-// their order and their digests are the map's, in every week. The checks, the
-// consent, the age and the time zone go as for the map.
+// with the learner's grade now, and its tasks passed and its tasks with a try
+// are counted of the attempts closed before then on the pool of the current
+// version, the same pool in every week; the modules, their order and their
+// digests are the map's, in every week. The checks, the consent, the age and
+// the time zone go as for the map.
 //
 // It reads in one read-only snapshot, as the map does, and writes nothing but
 // the end of the goal, which checkGoal checks before it, and the cache of the

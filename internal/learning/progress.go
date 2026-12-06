@@ -138,8 +138,8 @@ func offered(teachers map[formatv0.AnchorSkillID][]formatv0.ModuleID, connected 
 
 // skillMap is the map of the module of view, of the package digest: the state
 // of each skill of its graph with a verdict, by local ID — with no practice, the
-// count of its evidence alone —, whether its tasks are passed and whether it has no
-// tasks, by full ID in pass, and of each anchor skill its graph names as a
+// count of its evidence alone —, with what its pool says of its tasks, by full
+// ID in pass, and of each anchor skill its graph names as a
 // prerequisite or a skill it teaches, with the modules offered that teach it.
 func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Readout, pass passing, offers func(anchor string) []string) *v1.GetSkillMapResponse {
 	out := &v1.GetSkillMapResponse{PackageDigest: digest}
@@ -169,9 +169,10 @@ func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Read
 
 // skillStates is the state of each skill of the graph of view whose
 // assessability is a verdict, by local ID — with no practice, the count of its
-// evidence alone —, as read gives it, with whether its tasks are passed and
-// whether it has no tasks, by full ID in pass; a skill with a rubric or without
-// assessment has none. It is the step of a module that the skill map and the
+// evidence alone —, as read gives it, with what its pool says of its tasks —
+// whether they are passed, whether it has none, how many it holds and how many
+// have a try —, by full ID in pass; a skill with a rubric or without assessment
+// has none. It is the step of a module that the skill map and the
 // cognitive map share.
 func skillStates(view formatv0.CanonicalView, read learnermodel.Readout, pass passing) []*v1.SkillState {
 	practised := map[string]learnermodel.SkillReadout{}
@@ -187,7 +188,7 @@ func skillStates(view formatv0.CanonicalView, read learnermodel.Readout, pass pa
 	for _, id := range verdictSkills(view) {
 		full := model.SkillID(view.Manifest.ID, id)
 		state := skillState(id, practised[full])
-		state.TasksPassed, state.NoTasks = pass.passed[full], pass.noTasks[full]
+		pass.state(full, state)
 		out = append(out, state)
 	}
 	return out

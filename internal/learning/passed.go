@@ -8,6 +8,7 @@ import (
 	learnermodel "github.com/altnovatrail/learner-model"
 	"github.com/altnovatrail/module-kit/module"
 	"github.com/altnovatrail/module-kit/modulepackage"
+	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/types/formatv0"
 
 	"github.com/altnovatrail/api/internal/model"
@@ -123,21 +124,48 @@ func firstTriesOf(closed []store.ClosedAttempt, graphs learnermodel.Graphs) firs
 	return f
 }
 
-// passing is, of the skills of the modules current by full ID, those whose
-// tasks are passed and those with no tasks: an empty pool. No skill is in both.
-type passing struct{ passed, noTasks map[string]bool }
+// pool is a skill's pool counted by the first tries: how many tasks it holds,
+// how many of them have a try, and at how many the try got the skill right.
+type pool struct{ tasks, tried, right int32 }
+
+// empty says whether the skill has no tasks: the pool holds none.
+func (p pool) empty() bool { return p.tasks == 0 }
+
+// passed says whether the skill's tasks are passed: each task of the pool has a
+// try, and at more than half of them the try got the skill right. An empty
+// pool is not passed.
+func (p pool) passed() bool { return !p.empty() && p.tried == p.tasks && 2*p.right > p.tasks }
+
+// passing is the pool of each skill of the modules current whose assessability
+// is a verdict, by full ID: the one count that says whether a skill's tasks are
+// passed, whether it has no tasks, how many it has and how many have a try.
+type passing map[string]pool
 
 // issues sets, in the summary of issues last by skill, TasksPassed of each
 // skill whose tasks are passed or that has no tasks: the engine's rule "open"
 // counts either as a prerequisite, and an empty pool gives none of its tasks.
 func (p passing) issues(last map[string]engine.SkillIssue) {
-	for _, skills := range []map[string]bool{p.passed, p.noTasks} {
-		for skill := range skills {
-			issue := last[skill]
-			issue.Skill, issue.TasksPassed = skill, true
-			last[skill] = issue
+	for skill, c := range p {
+		if !c.passed() && !c.empty() {
+			continue
 		}
+		issue := last[skill]
+		issue.Skill, issue.TasksPassed = skill, true
+		last[skill] = issue
 	}
+}
+
+// state sets, in the state of the skill of the full ID, what its pool says of
+// its tasks: whether they are passed, whether it has none, how many the pool
+// holds and how many of them have a try. A skill with no pool counted keeps
+// them unset.
+func (p passing) state(skill string, state *v1.SkillState) {
+	c, ok := p[skill]
+	if !ok {
+		return
+	}
+	state.TasksPassed, state.NoTasks = c.passed(), c.empty()
+	state.PoolTasks, state.AttemptedTasks = c.tasks, c.tried
 }
 
 // tasksPassed is the passing of the skills of the modules current — each at
@@ -152,14 +180,13 @@ func (p passing) issues(last map[string]engine.SkillIssue) {
 // platform's limit aside, so that neither comes and goes with a day: a task the
 // learner can never be given keeps no skill from passing by the others.
 func (s *Service) tasksPassed(current []*modulepackage.Package, category formatv0.AgeCategory, f firstTries) passing {
-	type count struct{ pool, tried, right int }
-	counts := map[string]*count{}
+	out := passing{}
 	for _, pkg := range current {
 		id := pkg.View.Manifest.ID
 		if pkg.View.SkillGraph != nil {
 			for local, skill := range pkg.View.SkillGraph.Skills {
 				if skill.Assessability == formatv0.SkillAssessabilityVerdict {
-					counts[model.SkillID(id, string(local))] = &count{}
+					out[model.SkillID(id, string(local))] = pool{}
 				}
 			}
 		}
@@ -168,28 +195,20 @@ func (s *Service) tasksPassed(current []*modulepackage.Package, category formatv
 				continue
 			}
 			for _, skill := range skillsOf(id, module.PrimarySkills(task)) {
-				c := counts[skill]
-				if c == nil {
+				c, ok := out[skill]
+				if !ok {
 					continue
 				}
 				tried, right := f.first(model.TaskID(id, local), skill)
-				c.pool++
+				c.tasks++
 				if tried {
 					c.tried++
 				}
 				if right {
 					c.right++
 				}
+				out[skill] = c
 			}
-		}
-	}
-	out := passing{passed: map[string]bool{}, noTasks: map[string]bool{}}
-	for skill, c := range counts {
-		switch {
-		case c.pool == 0:
-			out.noTasks[skill] = true
-		case c.tried == c.pool && 2*c.right > c.pool:
-			out.passed[skill] = true
 		}
 	}
 	return out
