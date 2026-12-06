@@ -1,11 +1,13 @@
 package learning
 
 import (
+	"slices"
 	"testing"
 
 	learnermodel "github.com/altnovatrail/learner-model"
 
 	"github.com/altnovatrail/api/internal/packages/packagestest"
+	"github.com/altnovatrail/api/internal/store"
 )
 
 // An ability's level is its skills' chances weighed by their evidence, as a
@@ -92,17 +94,36 @@ func TestTheTrapOfTheHardestIsByTheCurrentCatalog(t *testing.T) {
 
 	pkg := packagestest.Own(t, "choices")
 	const skill = "example/choices/skill/adding"
-	a := &ability{abilityKey: abilityKey{area: "numbers", module: "example/choices"}, pkg: pkg, traps: map[string]map[string]int{}}
+	a := &ability{abilityKey: abilityKey{area: "numbers", module: "example/choices"}, pkg: pkg, counted: newSkillTasks()}
 	if got := a.trapOf(skill); got != nil {
 		t.Errorf("the trap of a skill with none found = %v", got)
 	}
-	a.traps[skill] = map[string]int{"example/choices/trap/first-seen": 2, "example/choices/trap/digits-joined": 2}
+	a.counted.traps[skill] = map[string]int{"example/choices/trap/first-seen": 2, "example/choices/trap/digits-joined": 2}
 	if got := a.trapOf(skill); got.GetTrap() != "example/choices/trap/digits-joined" ||
 		got.GetDescription() != "Wrote the two numbers side by side instead of adding them." {
 		t.Errorf("the trap of two found as often = %v, want the first by ID with its description", got)
 	}
-	a.traps[skill]["example/choices/trap/gone"] = 3
+	a.counted.traps[skill]["example/choices/trap/gone"] = 3
 	if got := a.trapOf(skill); got != nil {
 		t.Errorf("the trap the catalog no longer has = %v, want none", got)
+	}
+}
+
+// A skill's tasks count a hint before the first try, and its traps every one
+// found, whichever the trap; a skill with a trap and no task is no skill tried.
+func TestTheTasksOfASkillCountAHintFirstAndEveryTrap(t *testing.T) {
+	t.Parallel()
+
+	c := newSkillTasks()
+	c.take("a", store.Practice{Hinted: true, FirstTry: true})
+	c.take("a", store.Practice{FirstTry: true})
+	c.take("a", store.Practice{})
+	for _, trap := range []string{"t1", "t2", "t2", "t3", "t4"} {
+		c.found("a", trap)
+	}
+	c.found("b", "t1")
+	want := []triedSkill{{id: "a", answered: 3, firstTry: 1, hinted: 1, seen: 5}}
+	if got := c.skills(); !slices.Equal(got, want) {
+		t.Errorf("the skills tried = %+v, want %+v", got, want)
 	}
 }

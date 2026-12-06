@@ -53,6 +53,16 @@ func twoAreas(path string, data []byte) []byte {
 	return data
 }
 
+// retiring is an edit for OwnEdited: the module of twoAreas at a major version
+// that renames the skill adding summing and retires it.
+func retiring(path string, data []byte) []byte {
+	data = bytes.ReplaceAll(twoAreas(path, data), []byte("adding"), []byte("summing"))
+	if path == "skill-graph.yaml" {
+		data = append(data, "retired_skills:\n  adding:\n    replaced_by: [summing]\n"...)
+	}
+	return data
+}
+
 // areasWorld is the world of the module choices with two areas, current.
 func areasWorld(t *testing.T) *world {
 	t.Helper()

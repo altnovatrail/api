@@ -109,7 +109,7 @@ func (s *Service) abilitiesOf(ctx context.Context, tx pgx.Tx, profileID string, 
 		return nil, err
 	}
 	abilities := areasOf(pkgs)
-	s.countTasks(abilities, looked.Closed(closed), practice, s.model.Graphs(ids), win)
+	s.countAbilities(abilities, looked.Closed(closed), practice, s.model.Graphs(ids), win)
 	out := make([]*v1.ModuleAbility, 0, len(abilities.list))
 	for _, a := range abilities.list {
 		out = append(out, a.answer(read, then))
@@ -139,7 +139,7 @@ func (s *Service) areaLevel(ctx context.Context, tx pgx.Tx, profileID string, pk
 		return 0, 0, err
 	}
 	abilities := areasOf(pkgs)
-	s.countTasks(abilities, state.Closed(closed), practice, s.model.Graphs(ids), win)
+	s.countAbilities(abilities, state.Closed(closed), practice, s.model.Graphs(ids), win)
 	var sum, weight int64
 	tasks := 0
 	for _, a := range abilities.list {
@@ -177,25 +177,25 @@ type ability struct {
 	// tasks, firstTry and hinted count the ability's tasks, and before those
 	// begun before the start of the window of a profile older than it.
 	tasks, firstTry, hinted, before int
-	// tried is each skill's tasks, by full ID, and traps how many times the
-	// ability's tasks found each trap of the skill, by the trap's full ID.
-	tried map[string]*triedSkill
-	traps map[string]map[string]int
+	// counted is the tasks of each of the ability's skills and the traps they
+	// found.
+	counted *skillTasks
 }
 
 // abilities is the abilities of the map's modules, by the area's code and then
-// the module's ID, and each skill with a verdict, by full ID, with its
-// ability.
+// the module's ID; each skill with a verdict, by full ID, with its ability; and
+// each ability by the count of its skills' tasks.
 type abilities struct {
 	list  []*ability
 	skill map[string]*ability
+	pool  map[*skillTasks]*ability
 }
 
 // areasOf is the abilities of the modules pkgs: each area of a skill with a
 // verdict of each module's current version, by the package's skill_areas. A
 // skill with no area there is in none.
 func areasOf(pkgs []*modulepackage.Package) abilities {
-	out := abilities{skill: map[string]*ability{}}
+	out := abilities{skill: map[string]*ability{}, pool: map[*skillTasks]*ability{}}
 	byKey := map[abilityKey]*ability{}
 	for _, pkg := range pkgs {
 		module := pkg.View.Manifest.ID
@@ -207,8 +207,9 @@ func areasOf(pkgs []*modulepackage.Package) abilities {
 			key := abilityKey{area: string(area), module: string(module)}
 			a := byKey[key]
 			if a == nil {
-				a = &ability{abilityKey: key, pkg: pkg, tried: map[string]*triedSkill{}, traps: map[string]map[string]int{}}
+				a = &ability{abilityKey: key, pkg: pkg, counted: newSkillTasks()}
 				byKey[key] = a
+				out.pool[a.counted] = a
 				out.list = append(out.list, a)
 			}
 			a.skills = append(a.skills, local)
@@ -221,66 +222,20 @@ func areasOf(pkgs []*modulepackage.Package) abilities {
 	return out
 }
 
-// countTasks counts the tasks of the abilities from the closed attempts with
-// their evidence, the evidence owed folded, and the practice, against the
-// graphs of the current versions, in the window win: an attempt counts when
-// its practice counts for the answers, as the indicators count it, and then
-// for each ability of a skill primary in one of its items — an item's own
-// skills taking the place of the task's —, as the current version names the
-// skills: a retired skill's evidence goes to those that replaced it. The traps
-// it found count for each skill of theirs whose ability the attempt counts
-// for.
-func (s *Service) countTasks(abilities abilities, closed []store.ClosedAttempt, practice []store.Practice, graphs learnermodel.Graphs,
-	win window) {
-	answered := map[string]store.Practice{}
-	for _, p := range practice {
-		if p.Answered && s.model.Reads(p.PackageDigest, p.Journaled) {
-			answered[p.ID] = p
+// countAbilities counts the tasks of the abilities from the closed attempts
+// with their evidence, the evidence owed folded, and the practice, against the
+// graphs of the current versions, in the window win, by countTasks: each
+// ability is the pool of its skills, so an attempt counts once for each ability
+// of a skill primary in one of its items, and the traps it found for each
+// skill of theirs whose ability it counts for.
+func (s *Service) countAbilities(abilities abilities, closed []store.ClosedAttempt, practice []store.Practice,
+	graphs learnermodel.Graphs, win window) {
+	s.countTasks(closed, practice, graphs, func(skill string) *skillTasks {
+		if a := abilities.skill[skill]; a != nil {
+			return a.counted
 		}
-	}
-	for _, a := range closed {
-		p, ok := answered[a.ID]
-		if !ok || a.Evidence == nil {
-			continue
-		}
-		e, err := learnermodel.DecodeEvidence(a.Evidence)
-		if err != nil {
-			continue
-		}
-		t := tallyOfEvidence(e, graphs)
-		counted := map[*ability]bool{}
-		for skill := range t {
-			ab := abilities.skill[skill]
-			if ab == nil {
-				continue
-			}
-			tried := ab.tried[skill]
-			if tried == nil {
-				tried = &triedSkill{id: skill}
-				ab.tried[skill] = tried
-			}
-			tried.answered++
-			if !p.Hinted && p.FirstTry {
-				tried.firstTry++
-			}
-			if !counted[ab] {
-				counted[ab] = true
-				ab.count(p, win)
-			}
-		}
-		for _, found := range e.Traps {
-			for _, skill := range translated(graphs, found.Skills) {
-				ab := abilities.skill[skill]
-				if ab == nil || !counted[ab] {
-					continue
-				}
-				if ab.traps[skill] == nil {
-					ab.traps[skill] = map[string]int{}
-				}
-				ab.traps[skill][found.ID]++
-			}
-		}
-	}
+		return nil
+	}, func(pool *skillTasks, p store.Practice) { abilities.pool[pool].count(p, win) })
 }
 
 // count takes into the ability's tasks the one whose practice is p, in the
@@ -322,16 +277,7 @@ func (a *ability) answer(read learnermodel.Readout, then *learnermodel.Readout) 
 			out.MasteredSkills++
 		}
 	}
-	for _, sk := range a.tried {
-		sk.seen = 0
-		for _, n := range a.traps[sk.id] {
-			sk.seen += n
-		}
-	}
-	tried := make([]triedSkill, 0, len(a.tried))
-	for _, sk := range a.tried {
-		tried = append(tried, *sk)
-	}
+	tried := a.counted.skills()
 	if hard, ok := hardestOf(tried); ok {
 		out.HardestSkill, out.HardestMissed = hard.id, int32(hard.missed())
 		out.HardestTrap = a.trapOf(hard.id)
@@ -445,7 +391,7 @@ func strongest(tried []triedSkill, levelOf func(skill string) (int32, bool), har
 // module's current version: none when none was found, or the catalog has it
 // no more.
 func (a *ability) trapOf(skill string) *v1.AbilityTrap {
-	seen := a.traps[skill]
+	seen := a.counted.traps[skill]
 	var trap string
 	for id, n := range seen {
 		if trap == "" || cmp.Or(cmp.Compare(n, seen[trap]), strings.Compare(trap, id)) > 0 {

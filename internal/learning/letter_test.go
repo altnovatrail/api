@@ -667,6 +667,63 @@ func TestTheRequestOfTheLetterHoldsAggregatesAlone(t *testing.T) {
 	}
 }
 
+// The letter and the profile of abilities count a task for the skills that its
+// module's current version names: after a major version that renamed adding
+// summing, the window's answers on the version before are summing's in both,
+// and both name it the hardest, with its trap.
+func TestTheLetterAndTheAbilitiesNameOneHardestSkillAfterARetiredOne(t *testing.T) {
+	t.Parallel()
+
+	ls := &letters{}
+	g := gate(t, adultFacts, config.RungAuthor)
+	before := packagestest.OwnEdited(t, "choices", "1.0.0", twoAreas)
+	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: before, Release: "v0.2.0"}), g, letterOptions(ls, expected))
+	w.current, w.connected = before, []string{module}
+	l := w.learner(t)
+	// Ten answers of pick, a task of adding, six of them after the wrong
+	// answer of the trap first-seen.
+	w.exec(t, `UPDATE profiles SET created_at = $2 WHERE id = $1`, l.adult, letterDay.AddDate(0, 0, -100))
+	for i := range 10 {
+		w.clock.set(letterDay.AddDate(0, 0, -1-i%5))
+		if i < 6 {
+			w.solve(t, l, l.adult, "five")
+		} else {
+			w.solve(t, l, l.adult)
+		}
+	}
+	w.clock.set(letterDay)
+
+	// The release after: its tag is later, so the state kept under the first is
+	// computed again, by the graph of 2.0.0.
+	after := packagestest.OwnEdited(t, "choices", "2.0.0", retiring)
+	set := packagestest.Set(t, packagestest.Entry{Pkg: before, Release: "v0.2.0"}, packagestest.Entry{Pkg: after, Release: "v0.3.0"})
+	set.Release = "v9.1.0"
+	w = w.released(t, set, g, letterOptions(ls, expected))
+	if got, err := w.writeLetter(l, l.adult, v1.LetterOccasion_LETTER_OCCASION_MONTH, uuid.NewString()); err != nil || got.GetLetter() == nil {
+		t.Fatalf("the month's letter = %v, %v", got, err)
+	}
+	const summing, trap = module + "/skill/summing", module + "/trap/first-seen"
+	numbers := w.abilitiesOf(t, l, l.adult)["numbers "+module]
+	if numbers.GetHardestSkill() != summing || numbers.GetHardestMissed() != 6 || numbers.GetHardestTrap().GetTrap() != trap {
+		t.Errorf("the hardest of numbers = %q missed %d, its trap %v; want summing missed six times, with first-seen",
+			numbers.GetHardestSkill(), numbers.GetHardestMissed(), numbers.GetHardestTrap())
+	}
+	r := ls.last()
+	if r.Hard != numbers.GetHardestSkill() {
+		t.Errorf("the letter's hard skill = %q, the profile's hardest %q; want one skill", r.Hard, numbers.GetHardestSkill())
+	}
+	var counted tutor.LetterSkill
+	for _, sk := range r.Skills {
+		if sk.ID == summing {
+			counted = sk
+		}
+	}
+	if counted.Answered != 10 || counted.FirstTry != 4 || counted.Hinted != 6 || len(counted.Traps) != 1 || counted.Traps[0].Seen != 6 {
+		t.Errorf("the letter's summing = %+v of %+v; want the ten answers of adding, four right at the first try, the trap seen six times",
+			counted, r.Skills)
+	}
+}
+
 func (d *debugStub) WriteLetter(ctx context.Context, r tutor.LetterRequest, own string) tutor.LetterAnswer {
 	answer := d.Stub.WriteLetter(ctx, r, own)
 	d.recorded("WriteLetter", r.Route, tutor.CallLetter, "{}", 0)

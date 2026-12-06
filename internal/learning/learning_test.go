@@ -232,11 +232,30 @@ func worldOn(t *testing.T, set *packages.Set, g *admission.Gate, opts []learning
 		t.Fatal(err)
 	}
 	t.Cleanup(rights.Close)
+	w := &world{pool: storetest.DB(t), rights: rights, signin: &authntest.Fake{}, clock: &clock{}, log: &lockedBuffer{}}
+	w.serve(t, set, g, opts, wrap...)
+	return w
+}
+
+// released is the world after a release of modules: the packages of set served
+// on w's database, rights, sign-in and clock, to the learners w has.
+func (w *world) released(t *testing.T, set *packages.Set, g *admission.Gate, opts []learning.Option) *world {
+	t.Helper()
+	next := &world{pool: w.pool, rights: w.rights, signin: w.signin, clock: w.clock, log: &lockedBuffer{}, connected: w.connected}
+	next.serve(t, set, g, opts)
+	return next
+}
+
+// serve gives w the service of the packages of set whose attempts ask g, with
+// opts, and the clients of its server.
+func (w *world) serve(t *testing.T, set *packages.Set, g *admission.Gate, opts []learning.Option, wrap ...func(*pgxpool.Pool) rpc.DB) {
+	t.Helper()
+
 	cat, err := catalog.New(set)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{pool: storetest.DB(t), rights: rights, signin: &authntest.Fake{}, clock: &clock{}, log: &lockedBuffer{}}
+	rights := w.rights
 	var db rpc.DB = w.pool
 	if len(wrap) > 0 {
 		db = wrap[0](w.pool)
@@ -266,7 +285,6 @@ func worldOn(t *testing.T, set *packages.Set, g *admission.Gate, opts []learning
 	w.progress = apiv1connect.NewProgressServiceClient(transport)
 	w.works = apiv1connect.NewWorkServiceClient(transport)
 	w.paper = apiv1connect.NewPaperServiceClient(transport)
-	return w
 }
 
 // learner is a signed-in owner with an account, the owner's profile, an adult's,
