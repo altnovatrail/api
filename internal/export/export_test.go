@@ -230,7 +230,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if err := store.EndGoal(ctx, tx, profile, store.GoalEnd{Area: "logic", Reason: store.GoalReached, EndedAt: setAt.Add(-time.Hour)}, setAt); err != nil {
+		if err := store.EndGoal(ctx, tx, profile, store.GoalEnd{Area: "logic", Reason: store.GoalNothingLeft, EndedAt: setAt.Add(-time.Hour)}, setAt); err != nil {
 			return err
 		}
 		if _, err = m.SetGoal(ctx, tx, profile, s, []learnermodel.GoalItem{{Area: "numbers"}}, setAt); err != nil {
@@ -367,16 +367,16 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	// The profile's goal is the one in force, its area with its month, beside the
 	// ends of 30 days; the goal set is an entry of the log with neither module nor package, and every other entry
 	// names both. The state names the module of the log, not the goal set's.
-	if g, ok := got["format"].(float64); !ok || g != 10 {
-		t.Errorf("the profile's format = %v, want 10", got["format"])
+	if g, ok := got["format"].(float64); !ok || g != 11 {
+		t.Errorf("the profile's format = %v, want 11", got["format"])
 	}
 	if g, ok := got["goal"].(map[string]any); !ok || g["area"] != "numbers" || g["set_at"] != setAt.Format(time.RFC3339) ||
 		g["until"] != setAt.AddDate(0, 0, 28).Format(time.RFC3339) {
 		t.Errorf("the profile's goal = %v, want the area numbers with its month", got["goal"])
 	}
 	if e, ok := got["goal_ends"].([]any); !ok || len(e) != 1 || e[0].(map[string]any)["area"] != "logic" ||
-		e[0].(map[string]any)["reason"] != "reached" || e[0].(map[string]any)["ended_at"] != setAt.Add(-time.Hour).Format(time.RFC3339) {
-		t.Errorf("the profile's ends of the goal = %v, want logic reached an hour ago", got["goal_ends"])
+		e[0].(map[string]any)["reason"] != "nothing_left" || e[0].(map[string]any)["ended_at"] != setAt.Add(-time.Hour).Format(time.RFC3339) {
+		t.Errorf("the profile's ends of the goal = %v, want logic with nothing left an hour ago", got["goal_ends"])
 	}
 	goalSets := 0
 	for _, e := range got["evidence"].([]any) {

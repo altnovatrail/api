@@ -47,13 +47,14 @@ func (s *Service) Progress(db rpc.DB, rights canner) *ProgressService {
 }
 
 // GetSkillMap is the state of the skills of a connected module's current
-// version, as learner-model reads it at the time of the request: by a learning
-// action, whose profile's consent is confirmed, or by an adult's view, with the
-// right can_view, which the handler checks — the checks before it hold
-// can_learn alone. A module not connected is "not found", and one with no
-// current version for the learner says so, as one the deployment's list leaves
-// out does. Each anchor skill has the modules of the index that teach it, suit
-// the learner, are on the list and are not connected.
+// version, as learner-model reads it at the time of the request, a skill whose
+// tasks are all done mastered whatever it reads: by a learning action, whose
+// profile's consent is confirmed, or by an adult's view, with the right
+// can_view, which the handler checks — the checks before it hold can_learn
+// alone. A module not connected is "not found", and one with no current
+// version for the learner says so, as one the deployment's list leaves out
+// does. Each anchor skill has the modules of the index that teach it, suit the
+// learner, are on the list and are not connected.
 func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRequest) (*v1.GetSkillMapResponse, error) {
 	s := p.s
 	profileID := req.GetProfileId()
@@ -95,15 +96,10 @@ func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRe
 		if err != nil {
 			return err
 		}
-		read, err := s.model.Read(settled, now, s.engineIDs(connected, category))
+		read, pass, err := s.readModule(ctx, tx, profileID, pkg, category, connected, settled, now)
 		if err != nil {
 			return err
 		}
-		closed, err := store.ClosedAttempts(ctx, tx, profileID, string(module))
-		if err != nil {
-			return err
-		}
-		pass := s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, s.model.Graphs([]string{string(module)})))
 		answer = skillMap(pkg.View, string(pkg.Digest), read, pass, offered(teachers, connected))
 		band, set, err := s.levelOf(ctx, tx, profileID, read, string(module))
 		if err != nil {
@@ -116,6 +112,22 @@ func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRe
 		return nil, err
 	}
 	return answer, nil
+}
+
+// readModule reads the profile's settled state at now for the module of pkg,
+// one of connected, in tx: the pool of each of its skills for a learner of
+// category, by the module's closed attempts, and the model with the skills of
+// the module whose tasks are all done mastered.
+func (s *Service) readModule(ctx context.Context, tx pgx.Tx, profileID string, pkg *modulepackage.Package, category formatv0.AgeCategory,
+	connected []store.ConnectedModule, settled model.Settled, now time.Time) (learnermodel.Readout, passing, error) {
+	module := string(pkg.View.Manifest.ID)
+	closed, err := store.ClosedAttempts(ctx, tx, profileID, module)
+	if err != nil {
+		return learnermodel.Readout{}, nil, err
+	}
+	pass := s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, s.model.Graphs([]string{module})))
+	read, err := s.readModel(settled, now, s.engineIDs(connected, category), pass)
+	return read, pass, err
 }
 
 // offered gives, of an anchor skill, the modules of teachers that teach it and
@@ -138,8 +150,8 @@ func offered(teachers map[formatv0.AnchorSkillID][]formatv0.ModuleID, connected 
 
 // skillMap is the map of the module of view, of the package digest: the state
 // of each skill of its graph with a verdict, by local ID — with no practice, the
-// count of its evidence alone —, whether its tasks are passed and whether it has no
-// tasks, by full ID in pass, and of each anchor skill its graph names as a
+// count of its evidence alone —, with what its pool says of its tasks, by full
+// ID in pass, and of each anchor skill its graph names as a
 // prerequisite or a skill it teaches, with the modules offered that teach it.
 func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Readout, pass passing, offers func(anchor string) []string) *v1.GetSkillMapResponse {
 	out := &v1.GetSkillMapResponse{PackageDigest: digest}
@@ -169,8 +181,9 @@ func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Read
 
 // skillStates is the state of each skill of the graph of view whose
 // assessability is a verdict, by local ID — with no practice, the count of its
-// evidence alone —, as read gives it, with whether its tasks are passed and
-// whether it has no tasks, by full ID in pass; a skill with a rubric or without
+// evidence alone —, as read gives it, with what its pool says of its tasks —
+// whether they are passed, whether it has none, how many it holds and how many
+// the learner solved —, by full ID in pass; a skill with a rubric or without
 // assessment has none. It is the step of a module that the skill map and the
 // cognitive map share.
 func skillStates(view formatv0.CanonicalView, read learnermodel.Readout, pass passing) []*v1.SkillState {
@@ -187,7 +200,7 @@ func skillStates(view formatv0.CanonicalView, read learnermodel.Readout, pass pa
 	for _, id := range verdictSkills(view) {
 		full := model.SkillID(view.Manifest.ID, id)
 		state := skillState(id, practised[full])
-		state.TasksPassed, state.NoTasks = pass.passed[full], pass.noTasks[full]
+		pass.state(full, state)
 		out = append(out, state)
 	}
 	return out
@@ -213,18 +226,22 @@ func verdictSkills(view formatv0.CanonicalView) []string {
 // skillState is the state of the skill id, by what reading gave of it: the
 // count of its evidence, and, once practised, its estimate, uncertainty and
 // retention, and, once mastered, its band, its cautious probability and its
-// review date.
+// review date. A skill mastered by its tasks alone has its band, and neither
+// a cautious probability nor a review, due or dated: the model gives it none.
 func skillState(id string, r learnermodel.SkillReadout) *v1.SkillState {
 	out := &v1.SkillState{Skill: id, EvidenceCount: int32(r.EvidenceCount)}
-	if r.EvidenceCount == 0 {
-		return out
+	if r.EvidenceCount > 0 {
+		out.LastPracticedAt = timestamppb.New(time.Unix(r.LastPractice, 0))
+		out.Estimate, out.Uncertainty, out.Retention = &r.Estimate, &r.Uncertainty, &r.Retention
 	}
-	out.LastPracticedAt = timestamppb.New(time.Unix(r.LastPractice, 0))
-	out.Estimate, out.Uncertainty, out.Retention = &r.Estimate, &r.Uncertainty, &r.Retention
 	if !r.Mastered {
 		return out
 	}
-	out.MasteryBand, out.CautiousProbability = r.MasteryBand.ID, &r.CautiousProbability
+	out.MasteryBand = r.MasteryBand.ID
+	if byTasksAlone(r) {
+		return out
+	}
+	out.CautiousProbability = &r.CautiousProbability
 	if r.Review.Already {
 		out.ReviewDue = true
 	} else {

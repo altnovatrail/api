@@ -27,19 +27,23 @@ func TestTheMigrationRemovesEveryGoalSaved(t *testing.T) {
 
 	ctx := t.Context()
 	url := storetest.URL(t, false)
-	before := fstest.MapFS{}
+	// The migration alone, on the schema before it: the migrations after it are not this test's.
+	before, with := fstest.MapFS{}, fstest.MapFS{}
 	files := os.DirFS("migrations")
 	entries, err := fs.ReadDir(files, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.Name() < "0041" {
+		if e.Name() < "0042" {
 			data, err := fs.ReadFile(files, e.Name())
 			if err != nil {
 				t.Fatal(err)
 			}
-			before[e.Name()] = &fstest.MapFile{Data: data}
+			with[e.Name()] = &fstest.MapFile{Data: data}
+			if e.Name() < "0041" {
+				before[e.Name()] = with[e.Name()]
+			}
 		}
 	}
 	if _, version, err := store.MigrateFiles(ctx, url, before); err != nil || version != 40 {
@@ -74,7 +78,7 @@ func TestTheMigrationRemovesEveryGoalSaved(t *testing.T) {
 		}
 	}
 
-	if applied, version, err := store.Migrate(ctx, url); err != nil || applied != 1 || version != 41 {
+	if applied, version, err := store.MigrateFiles(ctx, url, with); err != nil || applied != 1 || version != 41 {
 		t.Fatalf("the migration = %d at %d, %v; want one, at 41", applied, version, err)
 	}
 	if n, g, e := count(t, pool, "goal_items"), count(t, pool, "goals"), count(t, pool, "goal_ends"); n != 0 || g != 0 || e != 0 {

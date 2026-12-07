@@ -228,9 +228,10 @@ func (s *Service) account(view store.View) *v1.Account {
 // goalEndReasons is each reason of a goal's end of the schema in the
 // contract's words.
 var goalEndReasons = map[string]v1.GoalEndReason{
-	store.GoalReached:   v1.GoalEndReason_GOAL_END_REASON_REACHED,
-	store.GoalMonthOver: v1.GoalEndReason_GOAL_END_REASON_MONTH_OVER,
-	store.GoalRemoved:   v1.GoalEndReason_GOAL_END_REASON_REMOVED,
+	store.GoalReached:     v1.GoalEndReason_GOAL_END_REASON_REACHED,
+	store.GoalNothingLeft: v1.GoalEndReason_GOAL_END_REASON_NOTHING_LEFT,
+	store.GoalMonthOver:   v1.GoalEndReason_GOAL_END_REASON_MONTH_OVER,
+	store.GoalRemoved:     v1.GoalEndReason_GOAL_END_REASON_REMOVED,
 }
 
 func (s *Service) profile(p store.Profile) *v1.Profile {

@@ -28,17 +28,42 @@ func threeBands(path string, data []byte) []byte {
 	return data
 }
 
-// bandedWorld is the world of the module choices with three bands, current.
-func bandedWorld(t *testing.T) *world {
+// editedWorld is the world of the module choices as edit gives it, current; no
+// AI is admitted.
+func editedWorld(t *testing.T, edit func(path string, data []byte) []byte) *world {
 	t.Helper()
-	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", threeBands)
-	if len(pkg.View.Manifest.Bands) != 3 {
-		t.Fatalf("the module has %d bands, want 3", len(pkg.View.Manifest.Bands))
-	}
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", edit)
 	set := packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"})
 	w := worldOn(t, set, gate(t, "", config.RungFull), nil)
 	w.current, w.connected = pkg, []string{module}
 	return w
+}
+
+// bandedWorld is the world of the module choices with three bands, current.
+func bandedWorld(t *testing.T) *world {
+	t.Helper()
+	w := editedWorld(t, threeBands)
+	if len(w.current.View.Manifest.Bands) != 3 {
+		t.Fatalf("the module has %d bands, want 3", len(w.current.View.Manifest.Bands))
+	}
+	return w
+}
+
+// masterComparing brings the profile, of grade 6 and 60 days old, to the
+// model's own mastery of comparing in a world of three bands: an adult sets the
+// module's level band by band to the highest, and the template greater is
+// solved five times at once.
+func (w *world) masterComparing(t *testing.T, l learner, profile string) {
+	t.Helper()
+	w.exec(t, `UPDATE profiles SET grade = 6, created_at = now() - interval '60 days' WHERE id = $1`, profile)
+	for _, band := range []string{"grades-1-2", "grades-3-4", "grades-5-6"} {
+		if _, err := w.progress.SetModuleLevel(l.ctx, &v1.SetModuleLevelRequest{ProfileId: profile, ModuleId: module, Band: band}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 5 {
+		w.compare(t, l, profile)
+	}
 }
 
 // corrections is how many corrections of a level the profile's journal holds.

@@ -291,31 +291,45 @@ func (s *Service) goalInput(ctx context.Context, tx pgx.Tx, profileID string, ca
 
 // goalEnd is the end of goal at now, on the engine's input in of the preview
 // of the goal, of the modules of the engine pkgs, and the profile's state:
-// its month over first, ended at its until; then its result, ended at now in
-// whole seconds — no skill of its area left for the engine within reach, as
-// engine.AreaLeft says, and only then, so that the level is counted only for
-// an area with a skill left, the area's ability level over every module of
-// the map, as app adds the modules of the profile of abilities up, of
-// reachedLevel or more on fewTasks tasks or more. False while it stands. The
-// engine refusing in leaves the result unjudged.
+// its month over first, ended at its until; then, ended at now in whole
+// seconds, its result — the area's ability level over every module of the map,
+// as app adds the modules of the profile of abilities up, of reachedLevel or
+// more on fewTasks tasks or more —, and only then nothing of its area left to
+// do, no skill of it left for the engine, as engine.AreaLeft says. False while
+// it stands. The engine refusing in leaves both unjudged.
 func (s *Service) goalEnd(ctx context.Context, tx pgx.Tx, profileID string, goal store.Goal, in engine.Input, pkgs []*modulepackage.Package,
 	state model.Settled, now time.Time) (store.GoalEnd, bool, error) {
 	if end, over := monthOver(goal, now); over {
 		return end, true, nil
 	}
-	reached := store.GoalEnd{Area: goal.Area, Reason: store.GoalReached, EndedAt: now.Truncate(time.Second)}
 	left, err := engine.AreaLeft(in)
-	switch {
-	case err != nil:
+	if err != nil {
 		return store.GoalEnd{}, false, nil
-	case !left:
-		return reached, true, nil
 	}
 	level, tasks, err := s.areaLevel(ctx, tx, profileID, pkgs, in.Readout, state, goal.Area, now)
-	if err != nil || !reachedBy(level, tasks) {
+	if err != nil {
 		return store.GoalEnd{}, false, err
 	}
-	return reached, true, nil
+	reason, ended := resultOf(level, tasks, left)
+	if !ended {
+		return store.GoalEnd{}, false, nil
+	}
+	return store.GoalEnd{Area: goal.Area, Reason: reason, EndedAt: now.Truncate(time.Second)}, true, nil
+}
+
+// resultOf is why a goal ends past its month, by its area's ability level on
+// its tasks and by whether a skill of the area is left for the engine: reached
+// by the level, whatever is left, since a level reached is the learner's
+// success; else nothing left once no skill is, which is none. False while
+// neither holds.
+func resultOf(level int32, tasks int, left bool) (string, bool) {
+	switch {
+	case reachedBy(level, tasks):
+		return store.GoalReached, true
+	case !left:
+		return store.GoalNothingLeft, true
+	}
+	return "", false
 }
 
 // reachedBy says whether an area's ability level on its tasks reaches a goal.

@@ -21,7 +21,7 @@ import (
 
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	observationv1 "github.com/altnovatrail/spec/contracts/novatrail/observation/v1"
-	"github.com/altnovatrail/spec/types/exportv10"
+	"github.com/altnovatrail/spec/types/exportv11"
 	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -110,7 +110,7 @@ func (x *Exporter) Profile(ctx context.Context, tx pgx.Tx, accountID, profileID 
 	if err != nil {
 		return nil, err
 	}
-	return x.zip(nil, []exportv10.Profile{p}, submissions)
+	return x.zip(nil, []exportv11.Profile{p}, submissions)
 }
 
 // Account is api.zip of the export of the account and every profile of it.
@@ -119,7 +119,7 @@ func (x *Exporter) Account(ctx context.Context, tx pgx.Tx, accountID string) ([]
 	if err != nil {
 		return nil, err
 	}
-	var profiles []exportv10.Profile
+	var profiles []exportv11.Profile
 	submissions := false
 	for _, id := range a.ProfileIds {
 		p, sent, err := x.profile(ctx, tx, accountID, string(id))
@@ -132,17 +132,17 @@ func (x *Exporter) Account(ctx context.Context, tx pgx.Tx, accountID string) ([]
 }
 
 // profile is the file of the profile, and whether it has a submission.
-func (x *Exporter) profile(ctx context.Context, tx pgx.Tx, accountID, profileID string) (exportv10.Profile, bool, error) {
+func (x *Exporter) profile(ctx context.Context, tx pgx.Tx, accountID, profileID string) (exportv11.Profile, bool, error) {
 	e, err := store.ExportProfile(ctx, tx, accountID, profileID)
 	if err != nil {
-		return exportv10.Profile{}, false, err
+		return exportv11.Profile{}, false, err
 	}
 	p := e.Profile
 	submissions := false
 	for _, a := range e.Attempts {
 		attempt, err := x.attempt(ctx, a, e.Observations[string(a.AttemptID)])
 		if err != nil {
-			return exportv10.Profile{}, false, err
+			return exportv11.Profile{}, false, err
 		}
 		submissions = submissions || len(attempt.Submissions) > 0
 		p.Attempts = append(p.Attempts, attempt)
@@ -150,25 +150,25 @@ func (x *Exporter) profile(ctx context.Context, tx pgx.Tx, accountID, profileID 
 	for _, a := range e.PaperAttempts {
 		attempt, err := x.paperAttempt(a, e.Observations[string(a.Attempt.AttemptID)])
 		if err != nil {
-			return exportv10.Profile{}, false, err
+			return exportv11.Profile{}, false, err
 		}
 		submissions = submissions || len(attempt.Submissions) > 0
 		p.PaperAttempts = append(p.PaperAttempts, attempt)
 	}
 	for i, data := range e.Evidence {
 		if p.Evidence[i].Evidence, err = x.json(x.evidence, data); err != nil {
-			return exportv10.Profile{}, false, err
+			return exportv11.Profile{}, false, err
 		}
 	}
 	state := e.State
 	if state == nil {
 		// A profile with no state yet has the empty one, the fold of no evidence.
 		if state, err = learnermodel.EncodeState(learnermodel.State{Kind: learnermodel.StateKind}); err != nil {
-			return exportv10.Profile{}, false, fmt.Errorf("export: the empty state: %w", err)
+			return exportv11.Profile{}, false, fmt.Errorf("export: the empty state: %w", err)
 		}
 	}
 	if p.State.State, err = x.json(x.state, state); err != nil {
-		return exportv10.Profile{}, false, err
+		return exportv11.Profile{}, false, err
 	}
 	p.State.Modules = x.modules(p.Evidence)
 	return p, submissions, nil
@@ -176,7 +176,7 @@ func (x *Exporter) profile(ctx context.Context, tx pgx.Tx, accountID, profileID 
 
 // modules is each module of the log with the version whose graph the state
 // was computed by: the current version of the image, or none.
-func (x *Exporter) modules(journal []exportv10.EvidenceEntry) []exportv10.StateEntryModule {
+func (x *Exporter) modules(journal []exportv11.EvidenceEntry) []exportv11.StateEntryModule {
 	var ids []string
 	for _, e := range journal {
 		// A goal set is of no module.
@@ -185,9 +185,9 @@ func (x *Exporter) modules(journal []exportv10.EvidenceEntry) []exportv10.StateE
 		}
 	}
 	slices.Sort(ids)
-	modules := []exportv10.StateEntryModule{}
+	modules := []exportv11.StateEntryModule{}
 	for _, id := range ids {
-		m := exportv10.StateEntryModule{ModuleID: id}
+		m := exportv11.StateEntryModule{ModuleID: id}
 		if pkg, ok := x.set.Current(formatv0.ModuleID(id)); ok {
 			version := string(pkg.Inventory.Version)
 			m.ModuleVersion = &version
@@ -198,11 +198,11 @@ func (x *Exporter) modules(journal []exportv10.EvidenceEntry) []exportv10.StateE
 }
 
 // attempt is the attempt a, with what its submissions and its package tell.
-func (x *Exporter) attempt(ctx context.Context, a store.ExportedAttempt, observations map[int64][]byte) (exportv10.Attempt, error) {
+func (x *Exporter) attempt(ctx context.Context, a store.ExportedAttempt, observations map[int64][]byte) (exportv11.Attempt, error) {
 	out := a.Attempt
 	told, err := x.model.Tell(ctx, a.Owed)
 	if err != nil {
-		return exportv10.Attempt{}, err
+		return exportv11.Attempt{}, err
 	}
 	out.Traps = told.Traps
 	if a.Owed.RequestedTechniques {
@@ -217,7 +217,7 @@ func (x *Exporter) attempt(ctx context.Context, a store.ExportedAttempt, observa
 	for i, answer := range a.Owed.Answers {
 		s, err := x.submission(out.Submissions[i], answer, observations[out.Submissions[i].Number])
 		if err != nil {
-			return exportv10.Attempt{}, err
+			return exportv11.Attempt{}, err
 		}
 		out.Submissions[i] = s
 	}
@@ -227,12 +227,12 @@ func (x *Exporter) attempt(ctx context.Context, a store.ExportedAttempt, observa
 // paperAttempt is the open attempt of a task from paper a, with what its
 // submissions tell, but nothing of the Check it keeps, whose hidden solution
 // and answer never reach the device.
-func (x *Exporter) paperAttempt(a store.ExportedPaperAttempt, observations map[int64][]byte) (exportv10.PaperAttempt, error) {
+func (x *Exporter) paperAttempt(a store.ExportedPaperAttempt, observations map[int64][]byte) (exportv11.PaperAttempt, error) {
 	out := a.Attempt
 	for i, answer := range a.Answers {
 		s, err := x.submission(out.Submissions[i], answer, observations[out.Submissions[i].Number])
 		if err != nil {
-			return exportv10.PaperAttempt{}, err
+			return exportv11.PaperAttempt{}, err
 		}
 		out.Submissions[i] = s
 	}
@@ -243,34 +243,34 @@ func (x *Exporter) paperAttempt(a store.ExportedPaperAttempt, observations map[i
 // hold: the verdict of each item and answer slot, what was read, the cause of
 // its outcome, and the taps, which the answer of a submission of taps alone
 // holds as its values.
-func (x *Exporter) submission(s exportv10.Submission, answer, observation []byte) (exportv10.Submission, error) {
+func (x *Exporter) submission(s exportv11.Submission, answer, observation []byte) (exportv11.Submission, error) {
 	var res v1.SubmitWorkResponse
 	if err := proto.Unmarshal(answer, &res); err != nil {
-		return exportv10.Submission{}, fmt.Errorf("export: read a submission: %w", err)
+		return exportv11.Submission{}, fmt.Errorf("export: read a submission: %w", err)
 	}
-	s.Items, s.TappedChoices, s.WrongAnswers = []exportv10.SubmissionItem{}, []exportv10.SubmissionTappedChoice{}, int64(res.GetWrongAnswers())
+	s.Items, s.TappedChoices, s.WrongAnswers = []exportv11.SubmissionItem{}, []exportv11.SubmissionTappedChoice{}, int64(res.GetWrongAnswers())
 	if res.GetOutcome() != nil && res.GetOutcome().GetCause() != v1.Cause_CAUSE_UNSPECIFIED {
-		s.Outcome = &exportv10.SubmissionOutcome{Cause: res.GetOutcome().GetCause().String()}
+		s.Outcome = &exportv11.SubmissionOutcome{Cause: res.GetOutcome().GetCause().String()}
 	}
 	for _, item := range res.GetItems() {
-		out := exportv10.SubmissionItem{Verdict: exportv10.SubmissionItemVerdict(item.GetVerdict()),
-			AnswerSlots: []exportv10.SubmissionItemAnswerSlot{}}
+		out := exportv11.SubmissionItem{Verdict: exportv11.SubmissionItemVerdict(item.GetVerdict()),
+			AnswerSlots: []exportv11.SubmissionItemAnswerSlot{}}
 		for _, slot := range item.GetAnswerSlots() {
 			place, err := protoJSON.Marshal(slot.GetAnswerSlot())
 			if err != nil {
-				return exportv10.Submission{}, fmt.Errorf("export: write an answer slot: %w", err)
+				return exportv11.Submission{}, fmt.Errorf("export: write an answer slot: %w", err)
 			}
-			at := exportv10.SubmissionItemAnswerSlot{AnswerSlot: place,
-				Verdict: exportv10.SubmissionItemAnswerSlotVerdict(slot.GetVerdict())}
+			at := exportv11.SubmissionItemAnswerSlot{AnswerSlot: place,
+				Verdict: exportv11.SubmissionItemAnswerSlotVerdict(slot.GetVerdict())}
 			if r := slot.GetReason(); r != "" {
-				reason := exportv10.SubmissionItemAnswerSlotReason(r)
+				reason := exportv11.SubmissionItemAnswerSlotReason(r)
 				at.Reason = &reason
 			}
 			if slot.Value != nil {
 				value := slot.GetValue()
 				at.Value = &value
 				if observation == nil {
-					s.TappedChoices = append(s.TappedChoices, exportv10.SubmissionTappedChoice{AnswerSlot: place, Value: value})
+					s.TappedChoices = append(s.TappedChoices, exportv11.SubmissionTappedChoice{AnswerSlot: place, Value: value})
 				}
 			}
 			out.AnswerSlots = append(out.AnswerSlots, at)
@@ -280,11 +280,11 @@ func (x *Exporter) submission(s exportv10.Submission, answer, observation []byte
 	if observation != nil {
 		var o observationv1.Observation
 		if err := proto.Unmarshal(observation, &o); err != nil {
-			return exportv10.Submission{}, fmt.Errorf("export: read an observation: %w", err)
+			return exportv11.Submission{}, fmt.Errorf("export: read an observation: %w", err)
 		}
 		data, err := protoJSON.Marshal(&o)
 		if err != nil {
-			return exportv10.Submission{}, fmt.Errorf("export: write an observation: %w", err)
+			return exportv11.Submission{}, fmt.Errorf("export: write an observation: %w", err)
 		}
 		raw := json.RawMessage(data)
 		s.Observation = &raw
@@ -296,19 +296,19 @@ func (x *Exporter) submission(s exportv10.Submission, answer, observation []byte
 // what an item that gave none got, by its last reason.
 var (
 	verdicts = map[learnermodel.Verdict]string{learnermodel.VerdictCorrect: "correct", learnermodel.VerdictNotYet: "not_yet"}
-	reasons  = map[learnermodel.UnverdictedReason]exportv10.AttemptItemUnverdictedReasons{
-		learnermodel.UnverdictedUnreadableBlank: exportv10.AttemptItemUnverdictedReasonsUnreadableBlank,
-		learnermodel.UnverdictedUnreadableOther: exportv10.AttemptItemUnverdictedReasonsUnreadableOther,
-		learnermodel.UnverdictedUnchecked:       exportv10.AttemptItemUnverdictedReasonsUnchecked,
+	reasons  = map[learnermodel.UnverdictedReason]exportv11.AttemptItemUnverdictedReasons{
+		learnermodel.UnverdictedUnreadableBlank: exportv11.AttemptItemUnverdictedReasonsUnreadableBlank,
+		learnermodel.UnverdictedUnreadableOther: exportv11.AttemptItemUnverdictedReasonsUnreadableOther,
+		learnermodel.UnverdictedUnchecked:       exportv11.AttemptItemUnverdictedReasonsUnchecked,
 	}
 )
 
 // attemptItem is what came of an item, as the export writes it: an item with
 // no verdict of correct or not yet has its last reason's — unreadable, or
 // unchecked, which an item never submitted is too.
-func attemptItem(item learnermodel.ItemAnswer) exportv10.AttemptItem {
-	out := exportv10.AttemptItem{Place: int64(item.Place), Submitted: item.Submitted,
-		UnverdictedReasons:             []exportv10.AttemptItemUnverdictedReasons{},
+func attemptItem(item learnermodel.ItemAnswer) exportv11.AttemptItem {
+	out := exportv11.AttemptItem{Place: int64(item.Place), Submitted: item.Submitted,
+		UnverdictedReasons:             []exportv11.AttemptItemUnverdictedReasons{},
 		WrongAnswersBeforeFirstVerdict: int64(item.WrongBeforeFirst), WrongAnswersBeforeFirstCorrect: int64(item.WrongBeforeFirstCorrect)}
 	none := "unchecked"
 	for _, r := range item.Unverdicted {
@@ -319,12 +319,12 @@ func attemptItem(item learnermodel.ItemAnswer) exportv10.AttemptItem {
 			none = "unchecked"
 		}
 	}
-	out.FirstVerdict, out.FinalVerdict = exportv10.AttemptItemFirstVerdict(none), exportv10.AttemptItemFinalVerdict(none)
+	out.FirstVerdict, out.FinalVerdict = exportv11.AttemptItemFirstVerdict(none), exportv11.AttemptItemFinalVerdict(none)
 	if item.HasFirstVerdict {
-		out.FirstVerdict = exportv10.AttemptItemFirstVerdict(verdicts[item.FirstVerdict])
+		out.FirstVerdict = exportv11.AttemptItemFirstVerdict(verdicts[item.FirstVerdict])
 	}
 	if item.HasFinalVerdict {
-		out.FinalVerdict = exportv10.AttemptItemFinalVerdict(verdicts[item.FinalVerdict])
+		out.FinalVerdict = exportv11.AttemptItemFinalVerdict(verdicts[item.FinalVerdict])
 	}
 	return out
 }
@@ -347,7 +347,7 @@ func (x *Exporter) json(t protoreflect.MessageType, data []byte) (json.RawMessag
 // state, and the observation's when a submission is there. Its entries are
 // deflated, in the order of their names, at the same time, so that one export
 // is the same bytes.
-func (x *Exporter) zip(account *exportv10.Account, profiles []exportv10.Profile, submissions bool) ([]byte, error) {
+func (x *Exporter) zip(account *exportv11.Account, profiles []exportv11.Profile, submissions bool) ([]byte, error) {
 	entries := map[string][]byte{}
 	if account != nil {
 		data, err := json.Marshal(account)

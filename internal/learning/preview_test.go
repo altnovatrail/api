@@ -189,8 +189,8 @@ func inArea(area string, gaps bool, skills ...int) func(path string, data []byte
 }
 
 // The preview holds five skills at most, each once, of the goal's area: a
-// skill not open, the gaps between posts after s1, is in none, nor is s6,
-// whose one task the last attempt closed was of.
+// skill not open, the gaps between posts after s1, is in none, nor are s5 and
+// s6, each mastered by its one task, solved.
 func TestThePreviewHoldsFiveSkills(t *testing.T) {
 	t.Parallel()
 
@@ -198,7 +198,7 @@ func TestThePreviewHoldsFiveSkills(t *testing.T) {
 	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"}), gate(t, "", config.RungFull), nil)
 	w.current, w.connected = pkg, []string{posts}
 	l := w.learner(t)
-	for k := 4; k <= 6; k++ {
+	for k := 5; k <= 6; k++ {
 		w.countRight(t, l, l.child, k)
 	}
 	if _, err := w.setGoal(l, l.child, area("logic")); err != nil {
@@ -208,9 +208,9 @@ func TestThePreviewHoldsFiveSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 5 || slices.Contains(got, wide("s6")) || slices.Contains(got, wide("posts-and-gaps")) ||
-		len(slices.Compact(slices.Sorted(slices.Values(got)))) != 5 {
-		t.Errorf("the preview = %v, want five skills of logic, each once, neither s6 nor the gaps", got)
+	if len(got) != 5 || slices.Contains(got, wide("s5")) || slices.Contains(got, wide("s6")) ||
+		slices.Contains(got, wide("posts-and-gaps")) || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 5 {
+		t.Errorf("the preview = %v, want five skills of logic, each once, none of s5, s6 and the gaps", got)
 	}
 }
 
@@ -282,7 +282,7 @@ func TestADraftIsRefused(t *testing.T) {
 // A skill with no tasks in the pool of the learner's category is in no preview,
 // as on the skill map: s8, whose one task is for adults alone, is in an
 // adult's preview of space and not in a child's — whose goal of space, with no
-// skill left within reach, the preview ends as reached, writing its end alone.
+// skill left, the preview ends with nothing left to do, writing its end alone.
 func TestASkillWithNoTasksIsNotPreviewed(t *testing.T) {
 	t.Parallel()
 
@@ -298,8 +298,8 @@ func TestASkillWithNoTasksIsNotPreviewed(t *testing.T) {
 		t.Errorf("the child's preview = %v, %v; want none, s8 having no task for a child", child, err)
 	}
 	if p := w.profileIn(t, l, l.child); p.GetGoal() != nil || len(p.GetGoalEnds()) != 1 ||
-		p.GetGoalEnds()[0].GetReason() != v1.GoalEndReason_GOAL_END_REASON_REACHED || p.GetGoalEnds()[0].GetArea() != "space" {
-		t.Errorf("the child's goal after the preview = %v, ends %v; want none, and space reached", p.GetGoal(), p.GetGoalEnds())
+		p.GetGoalEnds()[0].GetReason() != v1.GoalEndReason_GOAL_END_REASON_NOTHING_LEFT || p.GetGoalEnds()[0].GetArea() != "space" {
+		t.Errorf("the child's goal after the preview = %v, ends %v; want none, and space with nothing left", p.GetGoal(), p.GetGoalEnds())
 	}
 	adult, err := w.preview(t, l, l.adult, v1.Action_ACTION_LEARNING)
 	if err != nil {

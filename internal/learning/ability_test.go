@@ -53,6 +53,16 @@ func twoAreas(path string, data []byte) []byte {
 	return data
 }
 
+// retiring is an edit for OwnEdited: the module of twoAreas at a major version
+// that renames the skill adding summing and retires it.
+func retiring(path string, data []byte) []byte {
+	data = bytes.ReplaceAll(twoAreas(path, data), []byte("adding"), []byte("summing"))
+	if path == "skill-graph.yaml" {
+		data = append(data, "retired_skills:\n  adding:\n    replaced_by: [summing]\n"...)
+	}
+	return data
+}
+
 // areasWorld is the world of the module choices with two areas, current.
 func areasWorld(t *testing.T) *world {
 	t.Helper()
@@ -187,10 +197,12 @@ func TestTheAbilityProfileIsEachAreaInEachModule(t *testing.T) {
 			mastered[sk.Skill] = sk.Mastered
 		}
 	}
-	if logic.GetMasteredSkills() != map[bool]int32{true: 1}[mastered[comparing]] ||
-		numbers.GetMasteredSkills() != map[bool]int32{true: 1}[mastered[adding]] {
-		t.Errorf("the skills mastered = %d and %d, want those learner-model reads mastered: %v", logic.GetMasteredSkills(),
-			numbers.GetMasteredSkills(), mastered)
+	// Comparing has one of its two tasks solved, and is mastered as learner-model
+	// reads it; adding has its one task solved, and is mastered by its tasks
+	// though the model does not read it so.
+	if logic.GetMasteredSkills() != map[bool]int32{true: 1}[mastered[comparing]] || mastered[adding] || numbers.GetMasteredSkills() != 1 {
+		t.Errorf("the skills mastered = %d and %d, want comparing as learner-model reads it and adding by its tasks: %v",
+			logic.GetMasteredSkills(), numbers.GetMasteredSkills(), mastered)
 	}
 	learnerAnswer, err := w.abilityProfile(l, l.child, v1.Action_ACTION_LEARNING, "UTC")
 	if err != nil {
@@ -438,5 +450,55 @@ func TestAnAbilityWithNoTaskHasNoLevel(t *testing.T) {
 	if numbers.GetTaskCount() != 0 || numbers.Level != nil || numbers.LevelLow != nil || numbers.LevelHigh != nil ||
 		numbers.WindowStartLevel != nil || numbers.GetWindowStartTaskCount() != 0 {
 		t.Errorf("numbers with no task = %v, want no level", numbers)
+	}
+}
+
+// The skills mastered and all of them are one count in the three reads of the
+// cognitive map's tabs — the pairs of the profile of abilities added up, the
+// states of the map, and the indicators —, the skill of an area with no task
+// counted too, and one with a rubric in none.
+func TestTheSkillsMasteredOfAllAreOneCountInEveryRead(t *testing.T) {
+	t.Parallel()
+
+	w := editedWorld(t, func(path string, data []byte) []byte { return twoAreas(path, threeBands(path, data)) })
+	l := w.learner(t)
+	// Comparing, of logic, is mastered; adding, of numbers, has no task.
+	w.masterComparing(t, l, l.child)
+
+	var skills, mastered, untried int32
+	for key, a := range w.abilitiesOf(t, l, l.child) {
+		skills, mastered = skills+a.GetSkillCount(), mastered+a.GetMasteredSkills()
+		if a.GetTaskCount() == 0 {
+			untried += a.GetSkillCount()
+		} else if key != "logic "+module {
+			t.Errorf("%s has %d tasks, want tasks of logic alone", key, a.GetTaskCount())
+		}
+	}
+	m, err := w.cognitiveMap(l, l.child, v1.Action_ACTION_LEARNING, "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var onMap, masteredOnMap int32
+	for _, states := range m.GetModules() {
+		for _, s := range states.GetSkills() {
+			onMap++
+			if s.GetMasteryBand() != "" {
+				masteredOnMap++
+			}
+		}
+	}
+	indicators, err := w.indicators(l, l.child, v1.Action_ACTION_LEARNING, "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if untried != 1 {
+		t.Fatalf("the areas with no task have %d skills, want adding alone", untried)
+	}
+	if skills != 2 || onMap != skills {
+		t.Errorf("the profile counts %d skills and the map %d, want the two with a verdict in both", skills, onMap)
+	}
+	if counted := indicators.GetCurrent().GetMastered(); mastered != 1 || masteredOnMap != mastered || counted != mastered {
+		t.Errorf("mastered: %d by the profile, %d on the map, %d by the indicators; want comparing alone in each", mastered,
+			masteredOnMap, counted)
 	}
 }

@@ -32,7 +32,8 @@ func modulesOf(m *v1.GetCognitiveMapResponse) []string {
 }
 
 // The cognitive map gives each module of the engine with the digest of its
-// current version and the state of its skills as the skill map gives it, the
+// current version and the state of its skills as the skill map gives it — how
+// many tasks a skill has and how many of them the learner solved among it —, the
 // skill with a rubric without one, to the learner and to the adult alike.
 func TestTheCognitiveMapIsTheSkillMapOfEveryModule(t *testing.T) {
 	t.Parallel()
@@ -56,6 +57,9 @@ func TestTheCognitiveMapIsTheSkillMapOfEveryModule(t *testing.T) {
 	skills := got.GetModules()[0].GetSkills()
 	if len(skills) != 2 || skills[0].GetSkill() != "adding" || skills[1].GetSkill() != "comparing" || skills[1].GetEvidenceCount() != 1 {
 		t.Errorf("the skills = %v, want adding and comparing, telling with its rubric left out", skills)
+	}
+	if tasksOf(skills[0]) != [2]int32{1, 0} || tasksOf(skills[1]) != [2]int32{2, 1} {
+		t.Errorf("the tasks of the skills = %v, want none of adding's one solved and one of comparing's two", skills)
 	}
 	for i, s := range skills {
 		if !proto.Equal(s, skillMap.GetSkills()[i]) {
@@ -218,15 +222,7 @@ func TestTheWindowStartIsTheSkillsMasteredThen(t *testing.T) {
 
 	w := bandedWorld(t)
 	l := w.learner(t)
-	w.exec(t, `UPDATE profiles SET grade = 6, created_at = now() - interval '60 days' WHERE id = $1`, l.child)
-	for _, band := range []string{"grades-1-2", "grades-3-4", "grades-5-6"} {
-		if _, err := w.progress.SetModuleLevel(l.ctx, &v1.SetModuleLevelRequest{ProfileId: l.child, ModuleId: module, Band: band}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range 5 {
-		w.compare(t, l, l.child)
-	}
+	w.masterComparing(t, l, l.child)
 	comparing := module + "/skill/comparing"
 	now, err := w.cognitiveMap(l, l.child, v1.Action_ACTION_LEARNING, "Asia/Tokyo")
 	if err != nil {

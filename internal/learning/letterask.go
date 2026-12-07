@@ -36,9 +36,6 @@ type letterSkill struct {
 	local   formatv0.SkillID
 	read    learnermodel.SkillReadout
 	counted tutor.LetterSkill
-	// seen is how many times the window's attempts found a trap of the skill,
-	// every trap counted, before trapsOf keeps the letter's few.
-	seen int
 }
 
 // letterRequestOf is the request of the portrait's letter of the profile, of the
@@ -49,6 +46,11 @@ type letterSkill struct {
 // essays with feedback, and the books of the reading lists of the map's modules
 // that serve them —, never the learner's work, the pseudonym or an identifier.
 // The tasks and the essays of the window it rests on come beside it.
+//
+// The skills' tasks and traps, and the skill where it is hard, are counted as
+// the profile of abilities counts an ability's, by countTasks and hardestOf,
+// over the window's answers, with the skills the letter may name as one pool:
+// so the letter and the tab Skills never part on what a task counts for.
 func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, p portrait,
 	now time.Time, language string, route tutor.Route) (tutor.LetterRequest, error) {
 	r := tutor.LetterRequest{Route: route, Window: countsOf(p.answer.GetCurrent()), Language: language,
@@ -57,7 +59,7 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 		c := countsOf(prev)
 		r.Previous = &c
 	}
-	answered := map[string]store.Practice{}
+	var window []store.Practice
 	for _, a := range p.practice {
 		if a.StartedAt.Before(p.win.start) || !a.StartedAt.Before(p.win.end) {
 			continue
@@ -65,9 +67,7 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 		if a.Essay {
 			r.Essays++
 		}
-		if a.Answered && s.model.Reads(a.PackageDigest, a.Journaled) {
-			answered[a.ID] = a
-		}
+		window = append(window, a)
 	}
 	if len(p.weeks.pkgs) == 0 {
 		return r, nil
@@ -78,43 +78,13 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 		pkg, local := skillOf(p.weeks.pkgs, sk.Skill)
 		skills[sk.Skill] = &letterSkill{id: sk.Skill, pkg: pkg, local: local, read: sk}
 	}
-	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
-	if err != nil {
-		return tutor.LetterRequest{}, err
-	}
-	traps := map[string]map[string]int{}
-	for _, a := range p.weeks.history.Now.Closed(closed) {
-		practised, ok := answered[a.ID]
-		if !ok || a.Evidence == nil {
-			continue
+	tasks := newSkillTasks()
+	s.countTasks(p.weeks.closed, window, p.weeks.graphs, func(skill string) *skillTasks {
+		if skills[skill] == nil {
+			return nil
 		}
-		e, err := learnermodel.DecodeEvidence(a.Evidence)
-		if err != nil {
-			continue
-		}
-		for _, id := range e.Task.Primary {
-			if sk := skills[id]; sk != nil {
-				sk.counted.Answered++
-				switch {
-				case practised.Hinted:
-					sk.counted.Hinted++
-				case practised.FirstTry:
-					sk.counted.FirstTry++
-				}
-			}
-		}
-		for _, t := range e.Traps {
-			for _, id := range t.Skills {
-				if skills[id] == nil {
-					continue
-				}
-				if traps[id] == nil {
-					traps[id] = map[string]int{}
-				}
-				traps[id][t.ID]++
-			}
-		}
-	}
+		return tasks
+	}, nil)
 	goal, held, err := store.GoalOf(ctx, tx, profileID)
 	if err != nil {
 		return tutor.LetterRequest{}, err
@@ -128,6 +98,9 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 	}
 	var chosen []*letterSkill
 	for _, sk := range skills {
+		if tried := tasks.tried[sk.id]; tried != nil {
+			sk.counted.Answered, sk.counted.FirstTry, sk.counted.Hinted = tried.answered, tried.firstTry, tried.hinted
+		}
 		if sk.counted.Answered == 0 && !(sk.read.Mastered && due(sk.read, now)) {
 			continue
 		}
@@ -135,13 +108,12 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 		sk.counted.MasteredInWindow = sk.read.Mastered && !before[sk.id]
 		sk.counted.Title = string(sk.pkg.View.SkillGraph.Skills[sk.local].Title)
 		sk.counted.Area = string(sk.pkg.View.SkillAreas[sk.local])
-		sk.counted.Traps = trapsOf(p.weeks.pkgs, traps[sk.id])
-		for _, n := range traps[sk.id] {
-			sk.seen += n
-		}
+		sk.counted.Traps = trapsOf(p.weeks.pkgs, tasks.traps[sk.id])
 		chosen = append(chosen, sk)
 	}
-	r.Hard = hardest(chosen)
+	if hard, ok := hardestOf(tasks.skills()); ok {
+		r.Hard = hard.id
+	}
 	slices.SortFunc(chosen, func(a, b *letterSkill) int {
 		return cmp.Or(compareTrue(a.id == r.Hard, b.id == r.Hard),
 			cmp.Compare(b.counted.Answered, a.counted.Answered), strings.Compare(a.id, b.id))
@@ -240,21 +212,6 @@ func trapsOf(pkgs []*modulepackage.Package, seen map[string]int) []tutor.LetterT
 		}
 	}
 	return out
-}
-
-// hardest is the skill where it is hard of the letter's skills, over the
-// window's answers, by the rule the profile of abilities shares, hardestOf.
-// None when no skill holds.
-func hardest(skills []*letterSkill) string {
-	tried := make([]triedSkill, len(skills))
-	for i, sk := range skills {
-		tried[i] = triedSkill{id: sk.id, answered: sk.counted.Answered, firstTry: sk.counted.FirstTry, seen: sk.seen}
-	}
-	best, ok := hardestOf(tried)
-	if !ok {
-		return ""
-	}
-	return best.id
 }
 
 // compareTrue orders what is true first.

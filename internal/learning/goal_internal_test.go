@@ -10,6 +10,8 @@ import (
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/types/formatv0"
+
+	"github.com/altnovatrail/api/internal/store"
 )
 
 // The closed list of areas is the codes of areas.yaml of the module format at
@@ -86,8 +88,8 @@ func TestAGoalIsOneAreaOfTheList(t *testing.T) {
 }
 
 // A goal is reached by its result at a level of 80 or more on 20 tasks or
-// more, and the level over the modules is their mean weighed by their tasks,
-// rounded half up.
+// more, which comes before nothing left of its area, and the level over the
+// modules is their mean weighed by their tasks, rounded half up.
 func TestAGoalIsReachedAtEightyOnTwentyTasks(t *testing.T) {
 	t.Parallel()
 
@@ -98,6 +100,27 @@ func TestAGoalIsReachedAtEightyOnTwentyTasks(t *testing.T) {
 	}{{80, 20, true}, {100, 41, true}, {79, 20, false}, {80, 19, false}, {0, 0, false}} {
 		if got := reachedBy(c.level, c.tasks); got != c.want {
 			t.Errorf("reachedBy(%d, %d) = %v, want %v", c.level, c.tasks, got, c.want)
+		}
+	}
+	// Past its month a goal ends by its level first, and only then by nothing left
+	// of its area: both at once is reached, and nothing left below the level is no
+	// success.
+	for _, c := range []struct {
+		level  int32
+		tasks  int
+		left   bool
+		reason string
+	}{
+		{80, 20, true, store.GoalReached},
+		{80, 20, false, store.GoalReached},
+		{100, 19, false, store.GoalNothingLeft},
+		{79, 40, false, store.GoalNothingLeft},
+		{0, 0, false, store.GoalNothingLeft},
+		{79, 40, true, ""},
+		{0, 0, true, ""},
+	} {
+		if got, ended := resultOf(c.level, c.tasks, c.left); got != c.reason || ended != (c.reason != "") {
+			t.Errorf("resultOf(%d, %d, %v) = %q, %v; want %q", c.level, c.tasks, c.left, got, ended, c.reason)
 		}
 	}
 	for _, c := range []struct {

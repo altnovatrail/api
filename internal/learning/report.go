@@ -5,8 +5,10 @@ import (
 	"errors"
 	"unicode/utf8"
 
+	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
+	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -54,9 +56,8 @@ var (
 // nor an age to give again refuses it. A repeat under its key is the same
 // report. The replies "opening" and "answer" are of a task from paper alone: on
 // an attempt of a module they are invalid_argument. A report of the letter
-// names no attempt, and goes by its action as reading the letter goes: an
-// attempt it names is invalid_argument, and a learning action at a profile not
-// of the category adult permission_denied.
+// names no attempt, and an attempt it names is invalid_argument; who reports it
+// is letterReporter's.
 func (a *AttemptService) ReportProblem(ctx context.Context, req *v1.ReportProblemRequest) (*v1.ReportProblemResponse, error) {
 	reply, ok := replies[req.GetReply()]
 	if !ok {
@@ -98,7 +99,7 @@ func (a *AttemptService) ReportProblem(ctx context.Context, req *v1.ReportProble
 	answer, err := rpc.Once(ctx, s.db, rpc.Key{Method: apiv1connect.AttemptServiceReportProblemProcedure}, req,
 		func(tx pgx.Tx, accountID string) (*v1.ReportProblemResponse, store.KeyTarget, error) {
 			if letter {
-				if _, err := letterLearner(ctx, tx, req.GetAction(), profileID); err != nil {
+				if err := letterReporter(ctx, tx, req.GetAction(), profileID); err != nil {
 					return nil, store.KeyTarget{}, err
 				}
 			} else {
@@ -123,4 +124,23 @@ func (a *AttemptService) ReportProblem(ctx context.Context, req *v1.ReportProble
 		return nil, refused(ctx, err)
 	}
 	return answer, nil
+}
+
+// letterReporter lets through who reports a problem with the portrait's letter
+// of the profile, read in q: an adult's action at any profile of the account,
+// or a learning action at a profile of the category adult, the adult learner's
+// own. A learning action at a profile of another category is permission_denied
+// with no Refusal, though it reads the letter: a child tells a grown-up of a
+// letter that seems wrong, and the adult reports it. An action of neither the
+// checks before the handler refuse, and no report waits for the consent.
+func letterReporter(ctx context.Context, q store.Querier, action v1.Action, profileID string) error {
+	caller, _ := rpc.CallerFrom(ctx)
+	l, err := store.LearnerOf(ctx, q, caller.AccountID, profileID)
+	if err != nil {
+		return refused(ctx, err)
+	}
+	if action == v1.Action_ACTION_LEARNING && formatv0.AgeCategory(l.AgeCategory) != formatv0.AgeCategoryAdult {
+		return connect.NewError(connect.CodePermissionDenied, "")
+	}
+	return nil
 }

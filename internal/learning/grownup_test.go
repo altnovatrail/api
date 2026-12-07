@@ -219,8 +219,9 @@ func TestGrownUpModeRefusesWhatTheContractRefuses(t *testing.T) {
 // call of the drawing, with the picture app drew of the task as its statement,
 // the attempt left open. The attempt it acted on keeps that it did, and
 // nothing else of the request: its verdict is shown, its key given once it is
-// solved, and it gives no evidence, while one solved without the mode, or one
-// whose drawing gave no act, gives its own.
+// solved, and it gives no evidence and leaves its task not solved on the skill
+// map, while one solved without the mode, or one whose drawing gave no act,
+// gives its own and solves the task.
 func TestGrownUpModeOnATaskOfAModuleGivesNoEvidence(t *testing.T) {
 	t.Parallel()
 
@@ -251,6 +252,9 @@ func TestGrownUpModeOnATaskOfAModuleGivesNoEvidence(t *testing.T) {
 	if n := w.evidenceOf(t, drawn); n != 0 {
 		t.Errorf("the attempt grown-up mode acted on gives %d pieces of evidence, want none", n)
 	}
+	if got := w.skillMapOf(t, l, l.adult, module)["adding"]; got.GetSolvedTasks() != 0 {
+		t.Errorf("adding after the attempt grown-up mode acted on = %v, want no task solved", got)
+	}
 
 	// A drawing that gives no act marks nothing.
 	d.answer(tutor.GrownUpAnswer{Outcome: tutor.Outcome{Kind: tutor.Failed}})
@@ -264,6 +268,9 @@ func TestGrownUpModeOnATaskOfAModuleGivesNoEvidence(t *testing.T) {
 	}
 	if n := w.evidenceOf(t, failed); n != 1 {
 		t.Errorf("an attempt the drawing gave no act on gives %d pieces of evidence, want 1", n)
+	}
+	if got := w.skillMapOf(t, l, l.adult, module)["adding"]; got.GetSolvedTasks() != 1 {
+		t.Errorf("adding after the attempt the drawing gave no act on = %v, want its task solved", got)
 	}
 	if n := w.evidenceOf(t, w.solve(t, l, l.adult)); n != 1 {
 		t.Errorf("an attempt solved without the mode gives %d pieces of evidence, want 1", n)

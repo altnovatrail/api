@@ -23,7 +23,8 @@ import (
 // version and the state of its skills as GetSkillMap gives it; and, once the
 // profile is older than the window of the indicators, the skills of those
 // modules mastered at its start, midnight of its first day by the time zone of
-// the request. A profile with no such module gets none.
+// the request: by the model, or by their tasks all done by the attempts closed
+// before it. A profile with no such module gets none.
 //
 // The checks take the right by the action — the learner's can_learn, an
 // adult's can_view —; the learner's action is refused for the consent and the
@@ -77,20 +78,21 @@ func (p *ProgressService) GetCognitiveMap(ctx context.Context, req *v1.GetCognit
 		if err != nil {
 			return err
 		}
-		read, err := s.model.Read(looked, now, ids)
-		if err != nil {
-			return err
-		}
 		closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
 		if err != nil {
 			return err
 		}
-		pass := s.tasksPassed(pkgs, category, firstTriesOf(looked.Closed(closed), s.model.Graphs(ids)))
+		closed, graphs := looked.Closed(closed), s.model.Graphs(ids)
+		pass := s.tasksPassed(pkgs, category, firstTriesOf(closed, graphs))
+		read, err := s.readModel(looked, now, ids, pass)
+		if err != nil {
+			return err
+		}
 		answer.Modules = moduleSkills(pkgs, read, pass)
 		if !older {
 			return nil
 		}
-		then, err := s.model.Before(log, win.start, ids)
+		then, err := s.readModelBefore(log, win.start, ids, s.passedBefore(pkgs, category, closed, graphs, win.start))
 		if err != nil {
 			return err
 		}
