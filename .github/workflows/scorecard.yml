@@ -19,4 +19,4 @@ jobs:
       contents: read
       security-events: write
       id-token: write
-    uses: altnovatrail/.github/.github/workflows/scorecard.yml@715094abb7c5d6dbcfa37f374ded17621d1288d5 # v0.1.36
+    uses: altnovatrail/.github/.github/workflows/scorecard.yml@af2e166dac9b32c0b7bbe0050a19a2840ef07e2f # v0.1.37
