@@ -59,8 +59,10 @@ func TestAGoalIsOneAreaWithItsMonthAndItsEnds(t *testing.T) {
 		}
 	}
 
+	const keptMargin = 10 * time.Minute
 	old := store.GoalEnd{Area: "space", Reason: store.GoalReached, EndedAt: now.Add(-store.GoalEndsKept - time.Second)}
-	kept := store.GoalEnd{Area: "space", Reason: store.GoalMonthOver, EndedAt: now.Add(-store.GoalEndsKept + time.Second)}
+	// The export reads the database's clock, later than now by the test's own run: a margin it never spends.
+	kept := store.GoalEnd{Area: "space", Reason: store.GoalMonthOver, EndedAt: now.Add(-store.GoalEndsKept + keptMargin)}
 	if _, err := pool.Exec(ctx, `INSERT INTO goal_ends (profile_id, area, reason, ended_at) VALUES ($1, $2, $3, $4), ($1, $5, $6, $7)`,
 		profileID, old.Area, old.Reason, old.EndedAt, kept.Area, kept.Reason, kept.EndedAt); err != nil {
 		t.Fatal(err)
@@ -73,8 +75,8 @@ func TestAGoalIsOneAreaWithItsMonthAndItsEnds(t *testing.T) {
 	if want := []store.GoalEnd{removed, kept}; err != nil || p.Goal != nil || !sameEnds(p.GoalEnds, want) {
 		t.Errorf("after the end the goal = %+v, ends %+v, %v; want none and %+v", p.Goal, p.GoalEnds, err, want)
 	}
-	if got := store.LiveGoalEnds(p.GoalEnds, now.Add(2*time.Second)); !sameEnds(got, []store.GoalEnd{removed}) {
-		t.Errorf("the ends of 30 days two seconds later = %+v, want the newest alone", got)
+	if got := store.LiveGoalEnds(p.GoalEnds, now.Add(keptMargin+time.Second)); !sameEnds(got, []store.GoalEnd{removed}) {
+		t.Errorf("the ends of 30 days past the margin = %+v, want the newest alone", got)
 	}
 	for _, bad := range []store.GoalEnd{{Reason: store.GoalRemoved, EndedAt: now}, {Area: "logic", Reason: "lost", EndedAt: now}} {
 		if err := write(func(tx pgx.Tx) error { return store.EndGoal(ctx, tx, profileID, bad, now) }); err == nil {
@@ -115,7 +117,7 @@ func TestAGoalIsOneAreaWithItsMonthAndItsEnds(t *testing.T) {
 		t.Errorf("the exported goal = %+v, ends %+v; want none, and numbers with nothing left after logic", exported.Profile.Goal, e)
 	}
 
-	if err := store.DropGoalEnds(ctx, pool, accountID, now.Add(time.Second)); err != nil {
+	if err := store.DropGoalEnds(ctx, pool, accountID, now.Add(keptMargin+time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, pool, "goal_ends"); n != 2 {
