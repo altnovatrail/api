@@ -9,8 +9,10 @@
 package catalog
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/altnovatrail/module-kit/module"
 	"github.com/altnovatrail/module-kit/openview"
@@ -37,13 +39,15 @@ type Catalog struct {
 
 // views is what PackageService gives of a package: the open view of each part
 // it has, nil for a part it has not, the tiers and areas of its skills, its example
-// tasks, how many tasks it holds, in all and by skill, and how many lessons.
+// tasks, the examples of each skill, how many tasks it holds, in all and by
+// skill, and how many lessons.
 // The solving steps of a package are no view of it: no screen leads them.
 type views struct {
 	manifest, skillGraph, techniques *v1.OpenView
 	tiers                            map[string]int32
 	areas                            map[string]string
 	examples                         []*v1.Example
+	skillExamples                    map[string]*v1.SkillExamples
 	taskCount, lessonCount           int32
 	skillTaskCounts                  map[string]int32
 }
@@ -76,6 +80,9 @@ func viewsOf(view formatv0.CanonicalView) (views, error) {
 		return views{}, err
 	}
 	if v.examples, err = examplesOf(view, version); err != nil {
+		return views{}, err
+	}
+	if v.skillExamples, err = skillExamplesOf(view, version); err != nil {
 		return views{}, err
 	}
 	v.taskCount = int32(len(view.Tasks))
@@ -129,6 +136,87 @@ func examplesOf(view formatv0.CanonicalView, version string) ([]*v1.Example, err
 		examples = append(examples, &v1.Example{Task: open, BandId: string(task.Band), Difficulty: int32(task.Difficulty), SkillIds: skills})
 	}
 	return examples, nil
+}
+
+// skillExampleLimit is how many examples the card of a skill shows at most.
+const skillExampleLimit = 3
+
+// skillExamplesOf is the examples of each skill that has any, by its local ID,
+// each task by its open view, in the order skillExampleTasks gives.
+func skillExamplesOf(view formatv0.CanonicalView, version string) (map[string]*v1.SkillExamples, error) {
+	chosen := skillExampleTasks(view)
+	if len(chosen) == 0 {
+		return nil, nil
+	}
+	opened := map[formatv0.TaskID]*v1.OpenView{}
+	examples := make(map[string]*v1.SkillExamples, len(chosen))
+	for skill, ids := range chosen {
+		tasks := make([]*v1.OpenView, 0, len(ids))
+		for _, id := range ids {
+			open, ok := opened[id]
+			if !ok {
+				task := view.Tasks[id]
+				var err error
+				if open, err = openOf(&task, openview.Task, version); err != nil {
+					return nil, err
+				}
+				opened[id] = open
+			}
+			tasks = append(tasks, open)
+		}
+		examples[string(skill)] = &v1.SkillExamples{Tasks: tasks}
+	}
+	return examples, nil
+}
+
+// skillExampleTasks is, for each skill, up to skillExampleLimit tasks of which
+// it is a primary skill. A template would need a seed, a task with age
+// categories of its own would reach a viewer it does not suit, and a workbook
+// task shows its lines only in its items, so none of them is an example. The
+// order is fixed, so that every reader gets the same: a picture first, since the
+// card shows the task at a glance, and a choice with no picture last, since its
+// options are closed and its statement alone reads as a bare question; then the
+// easiest first, by the place of the band in the manifest, the difficulty and
+// the ID.
+func skillExampleTasks(view formatv0.CanonicalView) map[formatv0.SkillID][]formatv0.TaskID {
+	bands := make(map[formatv0.BandID]int, len(view.Manifest.Bands))
+	for i, band := range view.Manifest.Bands {
+		bands[band.ID] = i
+	}
+	var ids []formatv0.TaskID
+	for id, task := range view.Tasks {
+		if task.Template == nil && len(task.AgeCategories) == 0 && task.Canvas.Kind != formatv0.CanvasKindWorkbook {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(a, b formatv0.TaskID) int {
+		ta, tb := view.Tasks[a], view.Tasks[b]
+		return cmp.Or(cmp.Compare(lookOf(ta), lookOf(tb)), cmp.Compare(bands[ta.Band], bands[tb.Band]),
+			cmp.Compare(ta.Difficulty, tb.Difficulty), cmp.Compare(a, b))
+	})
+	chosen := map[formatv0.SkillID][]formatv0.TaskID{}
+	for _, id := range ids {
+		for _, skill := range module.PrimarySkills(view.Tasks[id]) {
+			if len(chosen[skill]) < skillExampleLimit {
+				chosen[skill] = append(chosen[skill], id)
+			}
+		}
+	}
+	return chosen
+}
+
+// lookOf is the rank of a task by how its statement shows on the card: 0 with
+// a picture, 2 with none and an answer slot bound choice, 1 otherwise.
+func lookOf(task formatv0.Task) int {
+	if slices.ContainsFunc(task.Statement, func(part formatv0.StatementPart) bool { return part.Picture != nil }) {
+		return 0
+	}
+	for _, item := range task.Items {
+		if slices.ContainsFunc(item.AnswerSlots, func(slot formatv0.AnswerSlot) bool { return slot.Binding == formatv0.AnswerSlotBindingChoice }) {
+			return 2
+		}
+	}
+	return 1
 }
 
 // openOf is the open view of part as the contract carries it, the JSON of the

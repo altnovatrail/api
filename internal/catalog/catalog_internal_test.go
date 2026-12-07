@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -77,6 +78,7 @@ func TestAPackageWhoseViewsDoNotBuildFailsTheCatalog(t *testing.T) {
 		"template example":   {Manifest: withExample, Tasks: map[formatv0.TaskID]formatv0.Task{"x": {Template: &formatv0.Template{}}}},
 		"example's task":     {Manifest: withExample, Tasks: map[formatv0.TaskID]formatv0.Task{"x": {}}},
 		"example for adults": {Manifest: withExample, Tasks: map[formatv0.TaskID]formatv0.Task{"x": {AgeCategories: []formatv0.AgeCategory{formatv0.AgeCategoryAdult}}}},
+		"skill's example":    {Manifest: valid, Tasks: map[formatv0.TaskID]formatv0.Task{"x": {Skills: formatv0.Skills{Primary: []formatv0.SkillID{"a"}}, Items: []formatv0.Item{{}}}}},
 	} {
 		set := &packages.Set{Packages: map[formatv0.Digest]*modulepackage.Package{"sha256:x": {View: view}}}
 		if _, err := New(set); err == nil {
@@ -102,5 +104,59 @@ func TestTheOpenViewOfASkillGraphHoldsTheAreasWritten(t *testing.T) {
 	}
 	if graph.Skills["plot"]["area"] != "logic" || graph.Skills["sentence"]["area"] != nil {
 		t.Errorf("the open view of the graph = %s, want the plot's area alone", v.skillGraph.GetJson())
+	}
+}
+
+// The examples of a skill are the tasks it is primary to, by an item of its
+// own too, but for a template, a task with age categories of its own and a
+// workbook task: a picture first, a choice with no picture last, then by the
+// place of the band, not its ID, the difficulty and the ID, up to three. A
+// skill with none of them is no key.
+func TestTheExamplesOfASkillAreChosenInAFixedOrder(t *testing.T) {
+	t.Parallel()
+
+	on := func(skill formatv0.SkillID, band formatv0.BandID, difficulty int64) formatv0.Task {
+		return formatv0.Task{Skills: formatv0.Skills{Primary: []formatv0.SkillID{skill}}, Band: band, Difficulty: difficulty,
+			Items: []formatv0.Item{{AnswerSlots: []formatv0.AnswerSlot{{Binding: formatv0.AnswerSlotBindingAnywhere}}}}}
+	}
+	choice := on("a", "first", 1)
+	choice.Items = append(choice.Items, formatv0.Item{AnswerSlots: []formatv0.AnswerSlot{{Binding: formatv0.AnswerSlotBindingChoice}}})
+	path := formatv0.TaskPicturePath("pictures/a.png")
+	pictured := choice
+	pictured.Band, pictured.Difficulty = "later", 5
+	pictured.Statement = []formatv0.StatementPart{{Picture: &path}}
+	template := on("a", "first", 1)
+	template.Template = &formatv0.Template{}
+	adults := on("a", "first", 1)
+	adults.AgeCategories = []formatv0.AgeCategory{formatv0.AgeCategoryAdult}
+	workbook := on("a", "first", 1)
+	workbook.Canvas.Kind = formatv0.CanvasKindWorkbook
+	itemOwn := on("a", "first", 1)
+	itemOwn.Items = append(itemOwn.Items, formatv0.Item{Skills: &formatv0.Skills{Primary: []formatv0.SkillID{"b"}}})
+	templateOfD := on("d", "first", 1)
+	templateOfD.Template = &formatv0.Template{}
+
+	view := formatv0.CanonicalView{
+		Manifest: formatv0.Manifest{Bands: []formatv0.Band{{ID: "first"}, {ID: "later"}}},
+		Tasks: map[formatv0.TaskID]formatv0.Task{
+			"a-choice": choice, "a-later": on("a", "later", 1), "b-harder": on("a", "first", 2), "c-pictured": pictured,
+			"d-easy": on("a", "first", 1), "e-easy": on("a", "first", 1), "item-own": itemOwn,
+			"a-template": template, "a-adults": adults, "a-workbook": workbook, "c-only": on("c", "first", 1), "d-template": templateOfD,
+		},
+	}
+	for _, step := range []struct {
+		drop []formatv0.TaskID
+		want string
+	}{
+		{nil, "map[a:[c-pictured d-easy e-easy] b:[item-own] c:[c-only]]"},
+		{[]formatv0.TaskID{"c-pictured", "d-easy", "e-easy"}, "map[a:[item-own b-harder a-later] b:[item-own] c:[c-only]]"},
+		{[]formatv0.TaskID{"item-own"}, "map[a:[b-harder a-later a-choice] c:[c-only]]"},
+	} {
+		for _, id := range step.drop {
+			delete(view.Tasks, id)
+		}
+		if got := fmt.Sprint(skillExampleTasks(view)); got != step.want {
+			t.Errorf("skillExampleTasks without %v = %s, want %s", step.drop, got, step.want)
+		}
 	}
 }

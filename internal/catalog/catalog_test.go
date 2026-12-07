@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -336,7 +338,7 @@ func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 }
 
 // A version the image no longer gives, a digest it does not know and one that
-// is no digest are refused, by each of the four.
+// is no digest are refused, by each of the five.
 func TestTheOpenViewsAreRefusedForWhatTheImageDoesNotGive(t *testing.T) {
 	t.Parallel()
 
@@ -357,6 +359,10 @@ func TestTheOpenViewsAreRefusedForWhatTheImageDoesNotGive(t *testing.T) {
 		},
 		"examples": func(d string) error {
 			_, err := w.packages.GetExamples(ctx, &v1.GetExamplesRequest{PackageDigest: d})
+			return err
+		},
+		"skill examples": func(d string) error {
+			_, err := w.packages.GetSkillExamples(ctx, &v1.GetSkillExamplesRequest{PackageDigest: d})
 			return err
 		},
 	}
@@ -392,6 +398,10 @@ func TestAnOpenViewIsCachedForADayAndARefusalIsNot(t *testing.T) {
 	res, body = w.get(t, connectGet("GetExamples", `{"package_digest":"`+string(w.older.Digest)+`"}`))
 	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "public, max-age=86400" {
 		t.Errorf("GET of the examples = %d, Cache-Control %q: %s", res.StatusCode, res.Header.Get("Cache-Control"), body)
+	}
+	res, body = w.get(t, connectGet("GetSkillExamples", `{"package_digest":"`+string(w.solver.Digest)+`"}`))
+	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "public, max-age=86400" {
+		t.Errorf("GET of the skill examples = %d, Cache-Control %q: %s", res.StatusCode, res.Header.Get("Cache-Control"), body)
 	}
 	for _, digest := range []string{string(w.newer.Digest), unknown, "x"} {
 		res, body := w.get(t, connectGet("GetManifest", `{"package_digest":"`+digest+`"}`))
@@ -485,6 +495,77 @@ func TestTheExamplesAndTheCountsOfTasksComeWithoutAToken(t *testing.T) {
 	empty, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: string(w.older.Digest)})
 	if err != nil || empty.GetTaskCount() != 0 || empty.GetSkillTaskCounts() != nil || empty.GetLessonCount() != 0 {
 		t.Errorf("the counts of a module with no tasks = %v, %v", empty, err)
+	}
+}
+
+// pictured is an edit for OwnEdited: the task pick, an answer slot bound
+// choice, gets a picture in its statement, and apples a difficulty of 2; a
+// line it does not find fails the test, not the order it checks.
+func pictured(t *testing.T) func(path string, data []byte) []byte {
+	return func(path string, data []byte) []byte {
+		var line, with string
+		switch path {
+		case "tasks/pick.yaml":
+			line = "  - text: \"Which is more: three and four together, or five?\"\n"
+			with = line + "  - picture: pictures/dot.png\n    alt: A dot.\n    width: 40\n    height: 40\n"
+		case "tasks/apples.yaml":
+			line, with = "difficulty: 1\n", "difficulty: 2\n"
+		default:
+			return data
+		}
+		if !bytes.Contains(data, []byte(line)) {
+			t.Fatalf("%s has no line %q", path, line)
+		}
+		return bytes.Replace(data, []byte(line), []byte(with), 1)
+	}
+}
+
+// The examples of each skill come without a token, under its local ID, each
+// task by its open view: a picture first, a choice with no picture last, then
+// the easiest, up to three. A template, a task for adults alone and a workbook
+// task are none, and a package with no tasks gets no skill.
+func TestTheExamplesOfEachSkillComeWithoutAToken(t *testing.T) {
+	t.Parallel()
+
+	choices := packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Then(itemSkills, pictured(t)))
+	w := newWorldWith(t, []packagestest.Entry{{Pkg: choices, Release: "v0.2.0"}})
+	ctx := t.Context()
+	res, err := w.packages.GetSkillExamples(ctx, &v1.GetSkillExamplesRequest{PackageDigest: string(choices.Digest)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"adding": {"pick", "parity", "apples"}, "comparing": {"pairs"}, "telling": {"story"}}
+	if len(res.GetSkills()) != len(want) {
+		t.Errorf("GetSkillExamples gives the skills %v, want %v", slices.Sorted(maps.Keys(res.GetSkills())), slices.Sorted(maps.Keys(want)))
+	}
+	for skill, ids := range want {
+		var got []string
+		for _, task := range res.GetSkills()[skill].GetTasks() {
+			var open map[string]any
+			if err := json.Unmarshal(task.GetJson(), &open); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, fmt.Sprint(open["id"]))
+			if task.GetModuleFormatVersion() != "0.6" {
+				t.Errorf("the example %s of %s is of the format %q", open["id"], skill, task.GetModuleFormatVersion())
+			}
+			for _, closed := range []string{"key", "solution", "trap_values", "skills", "band", "difficulty"} {
+				if strings.Contains(string(task.GetJson()), `"`+closed+`"`) {
+					t.Errorf("the open view of the example %s holds %q", open["id"], closed)
+				}
+			}
+		}
+		if !slices.Equal(got, ids) {
+			t.Errorf("the examples of %s = %v, want %v", skill, got, ids)
+		}
+	}
+	if first := res.GetSkills()["adding"].GetTasks(); len(first) == 0 || !strings.Contains(string(first[0].GetJson()), `"picture":"pictures/dot.png"`) {
+		t.Errorf("the first example of adding lacks its picture: %v", first)
+	}
+
+	none, err := w.packages.GetSkillExamples(ctx, &v1.GetSkillExamplesRequest{PackageDigest: string(w.older.Digest)})
+	if err != nil || len(none.GetSkills()) != 0 {
+		t.Errorf("GetSkillExamples of a module with no tasks = %v, %v", none, err)
 	}
 }
 

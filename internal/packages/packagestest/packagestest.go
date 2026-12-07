@@ -5,7 +5,8 @@
 //
 // The vectors of packages hold no answer slot bound choice, so the package
 // holds modules of its own too, synthetic, under modules/: choices, whose tasks
-// a tap checks, with one that AI would read and one with a rubric; and posts,
+// a tap checks, with one that AI would read and one with a rubric, and a
+// picture no task shows, which a test may put in a statement; and posts,
 // a skill of seven tasks a tap checks for every learner and one for adults alone,
 // and a skill of two after it; and turns, a skill after two: one of two tasks a
 // tap checks, and one whose one task AI would read.

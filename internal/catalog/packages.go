@@ -13,10 +13,10 @@ import (
 )
 
 // PackageService gives what a package gives by its digest: the open views of its
-// manifest, skill graph, technique catalog and example tasks, which go without
-// a token by Connect GET and are cached for a day, and which digests the image
-// still gives. GetSolvingSteps, which no screen asks any more, answers unimplemented:
-// the checks before the handler know it not.
+// manifest, skill graph, technique catalog, example tasks and examples of each
+// skill, which go without a token by Connect GET and are cached for a day, and
+// which digests the image still gives. GetSolvingSteps, which no screen asks any
+// more, answers unimplemented: the checks before the handler know it not.
 type PackageService struct {
 	apiv1connect.UnimplementedPackageServiceHandler
 	c *Catalog
@@ -65,6 +65,17 @@ func (s *PackageService) GetExamples(ctx context.Context, req *v1.GetExamplesReq
 		return nil, err
 	}
 	return &v1.GetExamplesResponse{Examples: v.examples}, nil
+}
+
+// GetSkillExamples gives the examples of each skill of the package, by the
+// local ID of the skill: none when no task can be one. They are no attempt
+// either, so the request writes nothing and names no profile.
+func (s *PackageService) GetSkillExamples(ctx context.Context, req *v1.GetSkillExamplesRequest) (*v1.GetSkillExamplesResponse, error) {
+	v, err := s.c.given(ctx, req.GetPackageDigest())
+	if err != nil {
+		return nil, err
+	}
+	return &v1.GetSkillExamplesResponse{Skills: v.skillExamples}, nil
 }
 
 // CheckPackages gives each digest of the request, in its order, with whether the
