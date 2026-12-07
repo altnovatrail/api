@@ -10,7 +10,7 @@ require (
 	github.com/altnovatrail/module-kit v0.5.0
 	github.com/altnovatrail/spec v0.30.0
 	github.com/altnovatrail/spec/contracts v0.30.0
-	github.com/altnovatrail/tutor v0.1.75
+	github.com/altnovatrail/tutor v0.1.76
 	github.com/fergusstrange/embedded-postgres/v2 v2.0.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0

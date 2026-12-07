@@ -58,8 +58,8 @@ github.com/altnovatrail/spec v0.30.0 h1:JdrwXrG0OCPvK1qMRgjbHswdkBtpWLX+gD0eJvgc
 github.com/altnovatrail/spec v0.30.0/go.mod h1:/JG4n8d9/3wY4DZg8V7PLoB1Y48uPjAyIBqoH/rwxXE=
 github.com/altnovatrail/spec/contracts v0.30.0 h1:cE1r3q6I5LuNj8nYg+1yNHB9LwtP/NHBYG9VCe6jJJk=
 github.com/altnovatrail/spec/contracts v0.30.0/go.mod h1:omw6CYiQyGSNSQq+AlnKB6M18GNeWda+OPU1f2RyI8s=
-github.com/altnovatrail/tutor v0.1.75 h1:R+bJ7bqhIByykTBpDO6SaVrmU27KwJIH5UgR5ts5cfQ=
-github.com/altnovatrail/tutor v0.1.75/go.mod h1:jiD3nLlH421mVCIw3ouDhRexmCCfdSTxXZcJLG/J4Es=
+github.com/altnovatrail/tutor v0.1.76 h1:/agfunDxxQDB+kgxIKrnAxwyAPzBQFatKRXGx5fiuis=
+github.com/altnovatrail/tutor v0.1.76/go.mod h1:wMGElVl+eVRLD58BfgEL/rWYqKZt9lknMgVdpoKjV4o=
 github.com/anthropics/anthropic-sdk-go v1.84.0 h1:mnAhggc5H5A98JYmhQELT+j4J89PYBFKnnSvUTNwNd8=
 github.com/anthropics/anthropic-sdk-go v1.84.0/go.mod h1:GThfYqPJoaQ/6pmibCI98Cr4y5su2FXMUHn3NrSSnIc=
 github.com/antlr4-go/antlr/v4 v4.13.1 h1:SqQKkuVZ+zWkMMNkjy5FZe5mr5WURWnlpmOuzYWrPrQ=
