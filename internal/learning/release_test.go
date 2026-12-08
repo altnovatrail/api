@@ -18,14 +18,13 @@ import (
 	api "github.com/altnovatrail/api"
 	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/learning"
-	"github.com/altnovatrail/api/internal/model"
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/tutorstub"
 )
 
-// releaseModule is the module of the first app: the one module of the pinned
-// release whose every lesson this code must begin.
-const releaseModule = "novatrail/olympiad-math"
+// courseModule is the first module of the course of olympiad tasks, whose pool
+// the owner's path taps through.
+const courseModule = "novatrail/olympiad-tasks-1"
 
 // boardModule is the module of tutor's board, whose tasks the author solves in
 // app: every task of it is on a handwriting sheet.
@@ -33,13 +32,13 @@ const boardModule = "novatrail/check-board"
 
 // The pinned release of modules, laid by api packages into the folder that
 // API_RELEASE_PACKAGES names, as ci-modules lays it: its packages are read as
-// serve reads them, every lesson of the module of the first app begins for an
-// adult whose handwriting AI may read, and the owner's path on it — connect,
-// "something else" and what it gives begun, a lesson opened with its first task
-// segment, a task of the pool tapped with its leading question asked for, a
-// wrong answer and its rung's words, then the key — gives evidence of kind 2
-// that holds the question. A task with a time of day describes its slot as one.
-// The module of the board begins on the sheet, on the stub of tutor, as
+// serve reads them, the course's module and every lesson of the module of
+// essays reach the engine for an adult whose handwriting AI may read, and the
+// owner's path on them — connect, "something else" and what it gives begun, a
+// lesson of the essays opened with its first task segment, a task of the
+// course's pool tapped with its leading question asked for, a wrong answer and
+// its rung's words, then the key — gives evidence of kind 2 that holds the
+// question. The module of the board begins on the sheet, on the stub of tutor, as
 // boardIsLearnedOn tells, so does every task with a rubric of the module of
 // essays for an adult, as essaysAreLearnedOn tells, and the catalog of
 // novatrail is its list, as novatrailCatalog tells. With no folder named, the
@@ -61,34 +60,29 @@ func TestThePinnedReleaseIsLearnedOn(t *testing.T) {
 	t.Run("the board module", func(t *testing.T) { boardIsLearnedOn(t, set) })
 	t.Run("the essay module", func(t *testing.T) { essaysAreLearnedOn(t, set) })
 	t.Run("the catalog of novatrail", func(t *testing.T) { novatrailCatalog(t, dir, cfg) })
-	pkg, ok := set.Current(releaseModule)
+	pkg, ok := set.Current(courseModule)
 	if !ok {
-		t.Fatalf("the release %s gives %s no current version", cfg.Release, releaseModule)
+		t.Fatalf("the release %s gives %s no current version", cfg.Release, courseModule)
+	}
+	essays, ok := set.Current(essayModule)
+	if !ok || len(essays.View.Lessons) == 0 {
+		t.Fatalf("the release %s gives %s no current version with lessons", cfg.Release, essayModule)
 	}
 
 	w := worldOn(t, set, gate(t, adultFacts, config.RungAuthor), nil)
-	pool, lessons, err := w.service.Candidates(pkg, formatv0.AgeCategoryAdult, "")
-	if err != nil || len(pool) == 0 || lessons != len(pkg.View.Lessons) {
-		t.Errorf("the engine gets %d tasks and %d lessons of %d of %s, %v; want every lesson", len(pool), lessons,
-			len(pkg.View.Lessons), releaseModule, err)
+	pool, _, err := w.service.Candidates(pkg, formatv0.AgeCategoryAdult, "")
+	if err != nil || len(pool) == 0 {
+		t.Errorf("the engine gets %d tasks of %s, %v; want some", len(pool), courseModule, err)
 	}
-	timed := 0
-	for _, task := range pkg.View.Tasks {
-		if slot, item, ok := timeSlot(task); ok {
-			described, err := model.Describe(pkg, task)
-			if err != nil || described.Items[item].Slots[slot].Check != learnermodel.CheckKindTime {
-				t.Errorf("the slot of a time of day of %s is described as %+v, %v", task.ID, described.Items, err)
-			}
-			timed++
-		}
-	}
-	if timed == 0 {
-		t.Errorf("no task of %s has a time of day, which format 0.4 brought it", releaseModule)
+	if _, lessons, err := w.service.Candidates(essays, formatv0.AgeCategoryAdult, ""); err != nil || lessons != len(essays.View.Lessons) {
+		t.Errorf("the engine gets %d lessons of %d of %s, %v; want every lesson", lessons, len(essays.View.Lessons), essayModule, err)
 	}
 
 	l := w.learner(t)
-	if _, err := w.modules.ConnectModule(l.ctx, &v1.ConnectModuleRequest{ProfileId: l.adult, ModuleId: releaseModule}); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{courseModule, essayModule} {
+		if _, err := w.modules.ConnectModule(l.ctx, &v1.ConnectModuleRequest{ProfileId: l.adult, ModuleId: id}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	c, err := w.chooseNext(l, l.adult)
 	if err != nil || c.GetKind() != v1.ChoiceKind_CHOICE_KIND_TASK && c.GetKind() != v1.ChoiceKind_CHOICE_KIND_LESSON {
@@ -96,13 +90,13 @@ func TestThePinnedReleaseIsLearnedOn(t *testing.T) {
 	}
 	// What the engine gives begins: a task, or a lesson's run and its first task segment.
 	w.started(t, l, l.adult, c)
-	lesson := slices.Sorted(maps.Keys(pkg.View.Lessons))[0]
+	lesson := slices.Sorted(maps.Keys(essays.View.Lessons))[0]
 	opened, err := w.learning.OpenLesson(l.ctx, &v1.OpenLessonRequest{ProfileId: l.adult,
-		ChoiceId: w.lessonChoiceOf(t, l.adult, releaseModule, string(lesson))})
+		ChoiceId: w.lessonChoiceOf(t, l.adult, essayModule, string(lesson))})
 	if err != nil {
 		t.Fatalf("OpenLesson %s: %v", lesson, err)
 	}
-	if _, err := w.segment(l, l.adult, opened.GetRun().GetLessonRunId(), firstTaskSegment(pkg.View.Lessons[lesson])); err != nil {
+	if _, err := w.segment(l, l.adult, opened.GetRun().GetLessonRunId(), firstTaskSegment(essays.View.Lessons[lesson])); err != nil {
 		t.Errorf("the first task segment of %s did not begin: %v", lesson, err)
 	}
 
@@ -110,7 +104,7 @@ func TestThePinnedReleaseIsLearnedOn(t *testing.T) {
 	// wrong answer, the rung's words after it, then the key.
 	task, wrong, key := tappedWithQuestion(t, pkg, pool)
 	begun, err := w.learning.BeginAttempt(l.ctx, &v1.BeginAttemptRequest{ProfileId: l.adult, IdempotencyKey: uuid.NewString(),
-		Start: &v1.BeginAttemptRequest_ChoiceId{ChoiceId: w.choiceOf(t, l.adult, releaseModule, string(task.ID))}})
+		Start: &v1.BeginAttemptRequest_ChoiceId{ChoiceId: w.choiceOf(t, l.adult, courseModule, string(task.ID))}})
 	if err != nil {
 		t.Fatalf("BeginAttempt %s: %v", task.ID, err)
 	}
@@ -186,14 +180,15 @@ func boardIsLearnedOn(t *testing.T, set *packages.Set) {
 	}
 }
 
-// novatrailList is the list of modules of the deployment novatrail: olympiad
-// mathematics and the check board, and no essays.
-var novatrailList = []formatv0.ModuleID{releaseModule, boardModule}
+// novatrailList is the list of modules of the deployment novatrail: the check
+// board, the essays and the six modules of the course of olympiad tasks.
+var novatrailList = []formatv0.ModuleID{boardModule, essayModule, courseModule, "novatrail/olympiad-tasks-2",
+	"novatrail/olympiad-tasks-3", "novatrail/olympiad-tasks-4", "novatrail/olympiad-tasks-5", "novatrail/olympiad-tasks-6"}
 
 // novatrailCatalog reads the pinned release again, as serve reads it on
-// novatrail at the stage author with its list: the pinned index holds both
-// modules of the list, the owner's catalog is the two on their current
-// versions, and a module the list leaves out is refused a connection as one
+// novatrail at the stage author with its list: the pinned index holds every
+// module of the list, the owner's catalog is the list on its current versions,
+// and a module the list leaves out is refused a connection as one
 // with no current version.
 func novatrailCatalog(t *testing.T, dir string, cfg packages.Config) {
 	set, err := packages.Read(dir, cfg)
@@ -237,19 +232,6 @@ func firstTaskSegment(lesson formatv0.Lesson) int32 {
 		}
 	}
 	return 0
-}
-
-// timeSlot is the place of a slot of the task whose check is a time of day, of
-// its item and in it, each from 0.
-func timeSlot(task formatv0.Task) (slot, item int, ok bool) {
-	for i, it := range task.Items {
-		for j, s := range verdict.AnswerSlots(it) {
-			if s.Check.Kind == formatv0.CheckKindTime {
-				return j, i, true
-			}
-		}
-	}
-	return 0, 0, false
 }
 
 // tappedWithQuestion is a task of the engine's pool, the first by ID, that a tap

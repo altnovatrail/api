@@ -22,8 +22,8 @@
 # through the environment, files and pipes.
 #
 # scripts/dev_test.go tests the loader, the custom token and how it is laid for app, the task AI
-# reads, an essay, the counters, the tariff of the check's account
-# and the synthetic child of `just dev-app` in CI.
+# reads, an essay, the counters, the tariff of the check's account, the synthetic child of
+# `just dev-app` and the default list of modules in CI.
 set -euo pipefail
 shopt -s inherit_errexit
 
@@ -71,6 +71,14 @@ child_facts='anthropic:
 child_name="Dev child"
 # The module whose essay the check sends on the stub of tutor: its essays are for every age.
 essays=novatrail/english-essays
+# The module the check connects for its owner and its synthetic child: the first of the course of
+# olympiad tasks, for an adult and a child under 13, with tasks AI reads on the sheet.
+course=novatrail/olympiad-tasks-1
+# The deployment's list of modules a local run takes when neither the dev file nor the environment
+# sets API_CATALOG_MODULES: production's, so that a module production does not offer, which the
+# cumulative index of the pinned release still gives as current, is not offered here either.
+dev_modules=(novatrail/check-board "$essays" "$course" novatrail/olympiad-tasks-2 novatrail/olympiad-tasks-3
+    novatrail/olympiad-tasks-4 novatrail/olympiad-tasks-5 novatrail/olympiad-tasks-6)
 
 die() {
     echo "dev: $*" >&2
@@ -123,6 +131,17 @@ modelled() {
 # and `just dev-app` with API_DEV_APP_AI=1 run so; `just dev-check` does not.
 debugged() {
     export API_DEBUG_MODELS=1
+}
+
+# listed exports API_CATALOG_MODULES as the IDs of dev_modules that the index $1 holds, in their
+# order, unless it is set already, even empty: an ID the index does not hold would stop serve at
+# its start. With no index at $1 it sets nothing, and the run reads the whole index.
+listed() {
+    [[ -z ${API_CATALOG_MODULES+set} && -f $1 ]] || return 0
+    local ids
+    ids=$(IDS="${dev_modules[*]}" jq -er '.modules as $held | [env.IDS | splits(" ") | select(. as $id | $held | has($id))] |
+        join(",")' "$1") || die "the index $1 is not one of modules"
+    export API_CATALOG_MODULES=$ids
 }
 
 # b64url is base64url with no padding, as a JWT writes its parts.
@@ -533,6 +552,7 @@ check() {
 
     migrated
     packaged
+    listed "$work/packages/module-index.json"
     reopened
 
     # The server has the key Anthropic refuses, not the dev file's: an empty _FILE is one not set.
@@ -565,15 +585,15 @@ check() {
     call ModuleService/DisconnectModule < <(PROFILE=$owner MODULE=$essays jq -cn '{profile_id: env.PROFILE, module_id: env.MODULE}')
     expect DisconnectModule
 
-    # The module of the first app on the pinned release: in the owner's catalog, connected —
-    # a repeat answers by the profile's state —, a file of its package's part for the device, and
+    # The course's first module on the pinned release: in the owner's catalog, connected — a
+    # repeat answers by the profile's state —, a file of its package's part for the device, and
     # "something else", which asks the engine on the database itself, gives a lesson or a task.
     call ModuleService/ListCatalog < <(PROFILE=$owner jq -cn '{profile_id: env.PROFILE}')
     expect ListCatalog
     local digest
-    digest=$(jq -r '.modules[]? | select(.module_id == "novatrail/olympiad-math") | .package_digest' "$work/answer.json")
-    [[ -n $digest ]] || die "ListCatalog gave $(jq -c '[.modules[]?.module_id]' "$work/answer.json"), want novatrail/olympiad-math"
-    call ModuleService/ConnectModule < <(PROFILE=$owner jq -cn '{profile_id: env.PROFILE, module_id: "novatrail/olympiad-math"}')
+    digest=$(MODULE=$course jq -r '.modules[]? | select(.module_id == env.MODULE) | .package_digest' "$work/answer.json")
+    [[ -n $digest ]] || die "ListCatalog gave $(jq -c '[.modules[]?.module_id]' "$work/answer.json"), want $course"
+    call ModuleService/ConnectModule < <(PROFILE=$owner MODULE=$course jq -cn '{profile_id: env.PROFILE, module_id: env.MODULE}')
     expect ConnectModule
     local file
     file=$(curl -sS -o /dev/null -w '%{http_code}' "$base/packages/${digest/:/-}/device/LICENSE") || die "the package's LICENSE: api did not answer"
@@ -583,7 +603,7 @@ check() {
     expect ChooseNext
     jq -e '.choice.kind == "CHOICE_KIND_LESSON" or .choice.kind == "CHOICE_KIND_TASK"' "$work/answer.json" > /dev/null ||
         die "ChooseNext gave $(jq -c .choice "$work/answer.json"), want a lesson or a task"
-    echo "$who: olympiad-math is connected, and the engine gives a $(jq -r '.choice.kind | ltrimstr("CHOICE_KIND_") | ascii_downcase' "$work/answer.json")"
+    echo "$who: $course is connected, and the engine gives a $(jq -r '.choice.kind | ltrimstr("CHOICE_KIND_") | ascii_downcase' "$work/answer.json")"
 
     # The providers of the own key by tutor's admission: at the stage author the dev file
     # declares, the owner's own key of Anthropic alone, by the table's code and name. No call goes.
@@ -747,8 +767,8 @@ check() {
     # operator's command confirms, and a profile, by a fresh sign-in; a profile of its pseudonym an
     # earlier run left is deleted first, and a consent with no profile one left is taken back — the
     # consent step above takes its own back, so any here is an earlier run's. The child connects
-    # novatrail/olympiad-math, the module of the first app, and the wide crop of the sheet of a task AI
-    # reads reads its right value, which solves the task and gives its evidence. Then the
+    # the course's first module, and the wide crop of the sheet of a task AI reads reads its right
+    # value, which solves the task and gives its evidence. Then the
     # child's profile is deleted, which withdraws the consent and leaves its minimal record alone.
     local signed=$token
     token=$(id_token "${API_DEV_UID:-$uid_default}")
@@ -764,7 +784,7 @@ check() {
     done
     taken_back "$work/account.json"
     child_profile
-    call ModuleService/ConnectModule < <(PROFILE=$child jq -cn '{profile_id: env.PROFILE, module_id: "novatrail/olympiad-math"}')
+    call ModuleService/ConnectModule < <(PROFILE=$child MODULE=$course jq -cn '{profile_id: env.PROFILE, module_id: env.MODULE}')
     expect ConnectModule
     handwriting "$child"
     attempt=$(jq -r .attempt_id "$work/attempt.json")
@@ -788,7 +808,7 @@ check() {
     expect GetAccount
     CHILD=$child jq -e 'all(.account.profiles[]?; .profile_id != env.CHILD)' "$work/answer.json" > /dev/null ||
         die "GetAccount still holds the child's profile after DeleteProfile"
-    echo "$who: a child's sheet of olympiad-math is read and solved on the stub, with its evidence, and the child is deleted"
+    echo "$who: a child's sheet of $course is read and solved on the stub, with its evidence, and the child is deleted"
 
     # An essay on the stub, which tutor admits as it admits a sheet: the
     # owner connects novatrail/english-essays, whose essays are for every age, and the engine's choice
@@ -908,6 +928,7 @@ app() {
     build
     migrated
     packaged
+    listed "$work/packages/module-index.json"
     reopened
 
     # The server's log goes to the terminal as well, as `just dev serve` shows it. On the stub its facts
@@ -958,6 +979,7 @@ app)
 run)
     shift
     stubbed
+    listed "${API_PACKAGES_DIR:-}/module-index.json"
     build
     exec "$binary" "$@"
     ;;
@@ -965,6 +987,7 @@ run-ai)
     shift
     modelled
     debugged
+    listed "${API_PACKAGES_DIR:-}/module-index.json"
     build
     exec "$binary" "$@"
     ;;
