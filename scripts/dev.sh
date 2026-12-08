@@ -135,12 +135,17 @@ debugged() {
 
 # listed exports API_CATALOG_MODULES as the IDs of dev_modules that the index $1 holds, in their
 # order, unless it is set already, even empty: an ID the index does not hold would stop serve at
-# its start. With no index at $1 it sets nothing, and the run reads the whole index.
+# its start. With no index at $1, or one that holds none of them, it sets nothing, and the run reads
+# the whole index: an empty list is read as none, so it says so rather than export one.
 listed() {
     [[ -z ${API_CATALOG_MODULES+set} && -f $1 ]] || return 0
     local ids
     ids=$(IDS="${dev_modules[*]}" jq -er '.modules as $held | [env.IDS | splits(" ") | select(. as $id | $held | has($id))] |
         join(",")' "$1") || die "the index $1 is not one of modules"
+    if [[ -z $ids ]]; then
+        echo "dev: the index $1 holds none of production's modules: the catalog gives the whole index" >&2
+        return 0
+    fi
     export API_CATALOG_MODULES=$ids
 }
 
@@ -979,7 +984,7 @@ app)
 run)
     shift
     stubbed
-    listed "${API_PACKAGES_DIR:-}/module-index.json"
+    listed "${API_PACKAGES_DIR:-/packages}/module-index.json"
     build
     exec "$binary" "$@"
     ;;
@@ -987,7 +992,7 @@ run-ai)
     shift
     modelled
     debugged
-    listed "${API_PACKAGES_DIR:-}/module-index.json"
+    listed "${API_PACKAGES_DIR:-/packages}/module-index.json"
     build
     exec "$binary" "$@"
     ;;

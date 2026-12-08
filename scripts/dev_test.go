@@ -593,6 +593,7 @@ func TestALocalRunTakesProductionsListOfModules(t *testing.T) {
 		`"novatrail/english-essays":{},"novatrail/olympiad-tasks-1":{},"novatrail/olympiad-tasks-2":{},"novatrail/olympiad-tasks-3":{},`+
 		`"novatrail/olympiad-tasks-4":{},"novatrail/olympiad-tasks-5":{},"novatrail/olympiad-tasks-6":{}}}`)
 	fewer := write("fewer.json", `{"modules":{"novatrail/olympiad-tasks-1":{},"novatrail/check-board":{},"novatrail/olympiad-math":{}}}`)
+	none := write("none.json", `{"modules":{"novatrail/olympiad-math":{}}}`)
 	show := ` && bash -c 'printf %s "${API_CATALOG_MODULES-unset}"'`
 	for _, tc := range []struct {
 		name, set, index, want string
@@ -602,6 +603,7 @@ func TestALocalRunTakesProductionsListOfModules(t *testing.T) {
 			"novatrail/olympiad-tasks-5,novatrail/olympiad-tasks-6"},
 		{"an index of fewer modules", "unset API_CATALOG_MODULES", fewer, "novatrail/check-board,novatrail/olympiad-tasks-1"},
 		{"no index", "unset API_CATALOG_MODULES", filepath.Join(dir, "missing.json"), "unset"},
+		{"an index of none of them", "unset API_CATALOG_MODULES", none, "unset"},
 		{"a list set", "export API_CATALOG_MODULES=novatrail/olympiad-math", pinned, "novatrail/olympiad-math"},
 		{"a list set empty", "export API_CATALOG_MODULES=", pinned, ""},
 	} {
