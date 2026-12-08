@@ -482,7 +482,7 @@ func TestAnAttemptBeginsByAChoiceWithTheOpenViewOfItsTask(t *testing.T) {
 	l := w.learner(t)
 	start := w.begin(t, l, l.child, "pick")
 	if start.GetPackageDigest() != string(w.current.Digest) || start.GetSegment() != nil ||
-		start.GetTask().GetModuleFormatVersion() != "0.6" {
+		start.GetTask().GetModuleFormatVersion() != string(w.current.View.Manifest.ModuleFormatVersion) || start.GetWidgetSeed() != "" {
 		t.Errorf("the attempt = %v, want one on the current version, outside a lesson", start)
 	}
 	var open map[string]any
@@ -505,7 +505,7 @@ func TestAnAttemptBeginsByAChoiceWithTheOpenViewOfItsTask(t *testing.T) {
 		Scan(&digest, &moduleVersion, &format, &kit, &task, &instance); err != nil {
 		t.Fatal(err)
 	}
-	if digest != string(w.current.Digest) || moduleVersion != "1.0.0" || format != "0.6" || kit != version.ModuleKit() ||
+	if digest != string(w.current.Digest) || moduleVersion != "1.0.0" || format != string(w.current.View.Manifest.ModuleFormatVersion) || kit != version.ModuleKit() ||
 		task != "pick" || instance != nil {
 		t.Errorf("the row = %s %s %s %s %s %v", digest, moduleVersion, format, kit, task, instance)
 	}
@@ -703,7 +703,7 @@ func TestASubmissionGetsItsVerdictAndTheCorrectOneSolvesTheTask(t *testing.T) {
 	}
 	if len(solved.GetKeys()) != 2 || solved.GetKeys()[0].GetKey() != "21" || solved.GetKeys()[1].GetAnswerSlot().GetItem() != 2 ||
 		solved.GetKeys()[1].GetKey() != "30" || !strings.Contains(string(solved.GetSolution()), "two tens") ||
-		solved.GetModuleFormatVersion() != "0.6" {
+		solved.GetModuleFormatVersion() != string(w.current.View.Manifest.ModuleFormatVersion) {
 		t.Errorf("the task solved = %v", solved)
 	}
 	if got := w.closeOf(t, a); got != "correct" {

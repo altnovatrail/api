@@ -61,8 +61,8 @@ func TestDoneEndsAnEssayOnceSubmitted(t *testing.T) {
 	}
 	solved := res.GetSolved()
 	if !slices.Equal(solved.GetCriteria(), storyCriteria) || len(solved.GetKeys()) != 0 || len(solved.GetSolution()) != 0 ||
-		solved.GetModuleFormatVersion() != "0.6" {
-		t.Errorf("the task solved = %v; want story's criteria alone, of format 0.6", solved)
+		solved.GetModuleFormatVersion() != string(w.current.View.Manifest.ModuleFormatVersion) {
+		t.Errorf("the task solved = %v; want story's criteria alone, of the module's format", solved)
 	}
 	if c := res.GetNext().GetChoice(); c.GetKind() == v1.ChoiceKind_CHOICE_KIND_UNSPECIFIED {
 		t.Errorf("what comes next = %v, want the engine's choice", res.GetNext())

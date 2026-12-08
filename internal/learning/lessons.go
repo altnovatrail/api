@@ -135,11 +135,13 @@ func (s *Service) lessonsOf(ctx context.Context, tx pgx.Tx, profileID string, pk
 }
 
 // moduleLesson is the lesson of pkg as the page of lessons lists it, with its
-// state by the open runs and the lessons passed: the segments and the places
-// ended of its open run, on the run's package, when it has one.
+// tier on pkg and its state by the open runs and the lessons passed: the
+// segments and the places ended of its open run, on the run's package, when it
+// has one.
 func (s *Service) moduleLesson(ctx context.Context, tx pgx.Tx, profileID string, pkg *modulepackage.Package, lesson formatv0.Lesson, open map[string]store.Run, passed map[string]bool) (*v1.ModuleLesson, error) {
 	id := lessonID(pkg.View.Manifest.ID, lesson.ID)
-	m := &v1.ModuleLesson{Lesson: id, Title: string(lesson.Title), Segments: int32(len(lesson.Segments)), State: v1.LessonState_LESSON_STATE_NEW}
+	m := &v1.ModuleLesson{Lesson: id, Title: string(lesson.Title), Segments: int32(len(lesson.Segments)), State: v1.LessonState_LESSON_STATE_NEW,
+		Tier: lessonTier(pkg.View.SkillTiers, lesson.Skills)}
 	if passed[id] {
 		m.State = v1.LessonState_LESSON_STATE_PASSED
 	}
@@ -159,6 +161,18 @@ func (s *Service) moduleLesson(ctx context.Context, tx pgx.Tx, profileID string,
 	}
 	m.EndedSegments = places(ended)
 	return m, nil
+}
+
+// lessonTier is the least of the tiers of skills, so that a lesson stands at the
+// tier where its first skill is learned; 0 when tiers holds none of them.
+func lessonTier(tiers formatv0.SkillTiers, skills []formatv0.SkillID) int32 {
+	var least int64
+	for _, skill := range skills {
+		if tier, ok := tiers[skill]; ok && (least == 0 || tier < least) {
+			least = tier
+		}
+	}
+	return int32(least)
 }
 
 // tileLesson is the lesson the tile shows, of the lessons listed: of the open

@@ -291,7 +291,7 @@ func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 	if err := json.Unmarshal(manifest.GetManifest().GetJson(), &open); err != nil {
 		t.Fatal(err)
 	}
-	if open["id"] != "example/smallest" || open["version"] != "0.1.0" || manifest.GetManifest().GetModuleFormatVersion() != "0.6" {
+	if open["id"] != "example/smallest" || open["version"] != "0.1.0" || manifest.GetManifest().GetModuleFormatVersion() != string(w.older.View.Manifest.ModuleFormatVersion) {
 		t.Errorf("the open view of the manifest = %s, %s", manifest.GetManifest().GetJson(), manifest.GetManifest().GetModuleFormatVersion())
 	}
 
@@ -337,8 +337,59 @@ func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 	}
 }
 
+// The class catalog and the memo come by the digest as the technique catalog
+// does: a class without the techniques and traps that would tell what solves
+// its tasks, the memo whole, and an answer without a view for a module with
+// neither.
+func TestTheClassCatalogAndTheMemoComeByDigest(t *testing.T) {
+	t.Parallel()
+
+	taught := packagestest.Built(t, "with-classes-and-memo")
+	w := newWorldWith(t, []packagestest.Entry{{Pkg: taught, Release: "v0.2.0"}})
+	ctx := t.Context()
+	classes, err := w.packages.GetClasses(ctx, &v1.GetClassesRequest{PackageDigest: string(taught.Digest)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var open struct {
+		Classes map[string]map[string]any `json:"classes"`
+	}
+	if err := json.Unmarshal(classes.GetClasses().GetJson(), &open); err != nil {
+		t.Fatal(err)
+	}
+	class := open.Classes["find-by-signs"]
+	if class["title"] != "Find it by its signs" || len(class["signals"].([]any)) != 3 ||
+		classes.GetClasses().GetModuleFormatVersion() != string(taught.View.Manifest.ModuleFormatVersion) {
+		t.Errorf("the open view of the class catalog = %s", classes.GetClasses().GetJson())
+	}
+	for _, closed := range []string{"techniques", "traps"} {
+		if _, ok := class[closed]; ok {
+			t.Errorf("the open view of a class holds %q", closed)
+		}
+	}
+	memo, err := w.packages.GetMemo(ctx, &v1.GetMemoRequest{PackageDigest: string(taught.Digest)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var whole struct {
+		Parts []any `json:"parts"`
+	}
+	if err := json.Unmarshal(memo.GetMemo().GetJson(), &whole); err != nil || len(whole.Parts) != len(taught.View.Memo.Parts) || len(whole.Parts) == 0 {
+		t.Errorf("the open view of the memo = %s, %v; want its %d parts", memo.GetMemo().GetJson(), err, len(taught.View.Memo.Parts))
+	}
+
+	none, err := w.packages.GetClasses(ctx, &v1.GetClassesRequest{PackageDigest: string(w.older.Digest)})
+	if err != nil || none.GetClasses() != nil {
+		t.Errorf("GetClasses of a module with none = %v, %v", none, err)
+	}
+	noMemo, err := w.packages.GetMemo(ctx, &v1.GetMemoRequest{PackageDigest: string(w.older.Digest)})
+	if err != nil || noMemo.GetMemo() != nil {
+		t.Errorf("GetMemo of a module with none = %v, %v", noMemo, err)
+	}
+}
+
 // A version the image no longer gives, a digest it does not know and one that
-// is no digest are refused, by each of the five.
+// is no digest are refused, by each of the seven.
 func TestTheOpenViewsAreRefusedForWhatTheImageDoesNotGive(t *testing.T) {
 	t.Parallel()
 
@@ -355,6 +406,14 @@ func TestTheOpenViewsAreRefusedForWhatTheImageDoesNotGive(t *testing.T) {
 		},
 		"techniques": func(d string) error {
 			_, err := w.packages.GetTechniques(ctx, &v1.GetTechniquesRequest{PackageDigest: d})
+			return err
+		},
+		"classes": func(d string) error {
+			_, err := w.packages.GetClasses(ctx, &v1.GetClassesRequest{PackageDigest: d})
+			return err
+		},
+		"memo": func(d string) error {
+			_, err := w.packages.GetMemo(ctx, &v1.GetMemoRequest{PackageDigest: d})
 			return err
 		},
 		"examples": func(d string) error {
@@ -469,7 +528,7 @@ func TestTheExamplesAndTheCountsOfTasksComeWithoutAToken(t *testing.T) {
 		if err := json.Unmarshal(example.GetTask().GetJson(), &open); err != nil {
 			t.Fatal(err)
 		}
-		if open["id"] != wantExamples[i].id || example.GetTask().GetModuleFormatVersion() != "0.6" {
+		if open["id"] != wantExamples[i].id || example.GetTask().GetModuleFormatVersion() != string(w.older.View.Manifest.ModuleFormatVersion) {
 			t.Errorf("example %d = %s, %s, want %s", i, example.GetTask().GetJson(), example.GetTask().GetModuleFormatVersion(), wantExamples[i].id)
 		}
 		if example.GetBandId() != "grades-1-2" || example.GetDifficulty() != 1 || fmt.Sprint(example.GetSkillIds()) != wantExamples[i].skills {
@@ -546,7 +605,7 @@ func TestTheExamplesOfEachSkillComeWithoutAToken(t *testing.T) {
 				t.Fatal(err)
 			}
 			got = append(got, fmt.Sprint(open["id"]))
-			if task.GetModuleFormatVersion() != "0.6" {
+			if task.GetModuleFormatVersion() != string(w.older.View.Manifest.ModuleFormatVersion) {
 				t.Errorf("the example %s of %s is of the format %q", open["id"], skill, task.GetModuleFormatVersion())
 			}
 			for _, closed := range []string{"key", "solution", "trap_values", "skills", "band", "difficulty"} {

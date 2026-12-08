@@ -22,15 +22,18 @@ func TestTheMediaTypeIsByTheExtension(t *testing.T) {
 	t.Parallel()
 
 	for path, want := range map[string]string{
-		"media/a/b.jpg": "image/jpeg",
-		"media/b.webp":  "image/webp",
-		"media/c.mp3":   "audio/mpeg",
-		"media/d.png":   "image/png",
-		"media/e.gif":   "application/octet-stream",
-		"f.png":         "application/octet-stream",
-		"LICENSE":       "text/plain; charset=utf-8",
-		"NOTICE":        "text/plain; charset=utf-8",
-		"media/LICENSE": "application/octet-stream",
+		"media/a/b.jpg":              "image/jpeg",
+		"media/b.webp":               "image/webp",
+		"media/c.mp3":                "audio/mpeg",
+		"media/d.png":                "image/png",
+		"media/e.gif":                "application/octet-stream",
+		"f.png":                      "application/octet-stream",
+		"LICENSE":                    "text/plain; charset=utf-8",
+		"NOTICE":                     "text/plain; charset=utf-8",
+		"media/LICENSE":              "application/octet-stream",
+		"widgets/cards.bundle.json":  "application/json",
+		"widgets/cards.handles.json": "application/json",
+		"widgets/cards.html":         "application/octet-stream",
 	} {
 		if got := mediaType(path); got != want {
 			t.Errorf("mediaType(%s) = %s, want %s", path, got, want)

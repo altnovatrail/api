@@ -126,6 +126,8 @@ var methods = map[string]rule{
 	apiv1connect.PackageServiceGetManifestProcedure:      openView,
 	apiv1connect.PackageServiceGetSkillGraphProcedure:    openView,
 	apiv1connect.PackageServiceGetTechniquesProcedure:    openView,
+	apiv1connect.PackageServiceGetClassesProcedure:       openView,
+	apiv1connect.PackageServiceGetMemoProcedure:          openView,
 	apiv1connect.PackageServiceGetExamplesProcedure:      openView,
 	apiv1connect.PackageServiceGetSkillExamplesProcedure: openView,
 	apiv1connect.PackageServiceCheckPackagesProcedure:    ofAccount,

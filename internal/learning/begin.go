@@ -200,10 +200,10 @@ func (s *Service) begin(ctx context.Context, tx pgx.Tx, profileID string, catego
 	a := store.NewAttempt{
 		PackageDigest: string(pkg.Digest), ModuleID: string(m.ID), ModuleVersion: string(m.Version),
 		FormatVersion: string(m.ModuleFormatVersion), ModuleKit: s.moduleKit, TaskID: string(task.ID),
-		Seed: seed, Instance: picked, ChoiceID: b.choiceID, PreviousID: b.previousID,
+		Seed: seed, WidgetSeed: widgetSeedOf(got), Instance: picked, ChoiceID: b.choiceID, PreviousID: b.previousID,
 	}
 	start := &v1.AttemptStart{Task: view, PackageDigest: string(pkg.Digest), AnswerOptions: answerOptions(got, seed),
-		SkillIds: skillIDs(got)}
+		SkillIds: skillIDs(got), WidgetSeed: decimal(a.WidgetSeed)}
 	if b.run != nil {
 		a.LessonRunID, a.Segment = &b.run.row.ID, &b.segment
 		start.Segment = &v1.SegmentPlace{LessonRunId: b.run.row.ID, Segment: int32(b.segment)}
@@ -318,7 +318,7 @@ func startOf(h held) (*v1.AttemptStart, error) {
 		return nil, err
 	}
 	start := &v1.AttemptStart{AttemptId: h.row.ID, Task: view, PackageDigest: h.row.PackageDigest,
-		AnswerOptions: answerOptions(h.task, h.row.Seed), SkillIds: skillIDs(h.task)}
+		AnswerOptions: answerOptions(h.task, h.row.Seed), SkillIds: skillIDs(h.task), WidgetSeed: decimal(h.row.WidgetSeed)}
 	if h.row.LessonRunID != nil {
 		start.Segment = &v1.SegmentPlace{LessonRunId: *h.row.LessonRunID, Segment: int32(*h.row.Segment)}
 	}

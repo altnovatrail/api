@@ -12,6 +12,7 @@ import (
 	"time"
 
 	learnermodel "github.com/altnovatrail/learner-model"
+	"github.com/altnovatrail/module-kit/module"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	observationv1 "github.com/altnovatrail/spec/contracts/novatrail/observation/v1"
@@ -292,7 +293,7 @@ func TestEachCloseGivesItsOutcome(t *testing.T) {
 			t.Errorf("the journal is not numbered in the order the attempts closed: %+v", entries)
 		}
 	}
-	if c := l.cache(t); c.LastSeq != int64(len(want)) || c.Mark.LearnerModel != version || c.Mark.Window != "0.6" || c.Mark.Release != "v9.0.0" {
+	if c := l.cache(t); c.LastSeq != int64(len(want)) || c.Mark.LearnerModel != version || c.Mark.Window != module.FormatVersion || c.Mark.Release != "v9.0.0" {
 		t.Errorf("the cache = %d %+v, want every piece taken under the image's mark", c.LastSeq, c.Mark)
 	}
 	if len(settled.State.Modules) != 1 || settled.State.Modules[0].Module != "example/choices" {

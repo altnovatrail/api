@@ -15,7 +15,7 @@ import (
 
 // FilesPattern is the route of the files of the device parts:
 // sha256-<hex> of the package, then the path of the file in its device part —
-// LICENSE, NOTICE or media/<path>.
+// LICENSE, NOTICE, media/<path> or widgets/<path>.
 const FilesPattern = "GET /packages/{package}/device/{path...}"
 
 // retryAfter is how long, in seconds, app waits before it asks again for a file
@@ -99,14 +99,20 @@ func (c *Catalog) serveFile(w http.ResponseWriter, r *http.Request) error {
 }
 
 // mediaType is the media type of the file at p of a device part: the text of a
-// license or a notice, or a medium by its extension, which the format's check
-// held to its signature.
+// license or a notice, a medium by its extension, which the format's check held
+// to its signature, JSON for a widget kind's bundle file and handles file, and
+// bytes for anything else, its bundle among them.
 func mediaType(p string) string {
 	if t, ok := mediaTypes[path.Ext(p)]; ok && strings.HasPrefix(p, "media/") {
 		return t
 	}
 	if p == "LICENSE" || p == "NOTICE" {
 		return "text/plain; charset=utf-8"
+	}
+	// The origin of api is no widgets' domain: a bundle stays bytes here, never a
+	// page that would run on that origin.
+	if strings.HasPrefix(p, "widgets/") && path.Ext(p) == ".json" {
+		return "application/json"
 	}
 	return "application/octet-stream"
 }

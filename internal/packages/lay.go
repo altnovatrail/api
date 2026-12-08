@@ -470,6 +470,11 @@ func deviceFiles(listing formatv0.DeviceListing) []deviceFile {
 	for _, media := range slices.Sorted(maps.Keys(listing.Media)) {
 		files = append(files, deviceFile{"media/" + string(media), listing.Media[media]})
 	}
+	for _, kind := range slices.Sorted(maps.Keys(listing.Widgets)) {
+		w, name := listing.Widgets[kind], "widgets/"+string(kind)
+		files = append(files, deviceFile{name + ".html", w.Bundle}, deviceFile{name + ".bundle.json", w.BundleFile},
+			deviceFile{name + ".handles.json", w.Handles})
+	}
 	return files
 }
 

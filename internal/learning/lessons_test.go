@@ -68,6 +68,12 @@ func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 		res.GetLessons()[0].GetTitle() != "Choosing and adding" || res.GetLessons()[0].GetSegments() != 5 {
 		t.Errorf("the lessons = %s, tile %s, %v", got, res.GetTileLesson(), res.GetLessons())
 	}
+	// Each lesson of the module names a skill of the first tier.
+	for _, m := range res.GetLessons() {
+		if m.GetTier() != 1 {
+			t.Errorf("the tier of %s = %d, want 1", m.GetLesson(), m.GetTier())
+		}
+	}
 	if got := listed(w.lessons(t, l, l.adult)); got != "basics NEW 0; essay NEW 0; grown NEW 0" {
 		t.Errorf("the adult's lessons = %s, want grown too", got)
 	}

@@ -43,13 +43,13 @@ type Catalog struct {
 // skill, and how many lessons.
 // The solving steps of a package are no view of it: no screen leads them.
 type views struct {
-	manifest, skillGraph, techniques *v1.OpenView
-	tiers                            map[string]int32
-	areas                            map[string]string
-	examples                         []*v1.Example
-	skillExamples                    map[string]*v1.SkillExamples
-	taskCount, lessonCount           int32
-	skillTaskCounts                  map[string]int32
+	manifest, skillGraph, techniques, classes, memo *v1.OpenView
+	tiers                                           map[string]int32
+	areas                                           map[string]string
+	examples                                        []*v1.Example
+	skillExamples                                   map[string]*v1.SkillExamples
+	taskCount, lessonCount                          int32
+	skillTaskCounts                                 map[string]int32
 }
 
 // New is the catalog of set, with the open views of each of its packages built
@@ -77,6 +77,12 @@ func viewsOf(view formatv0.CanonicalView) (views, error) {
 		return views{}, err
 	}
 	if v.techniques, err = openOf(view.Techniques, openview.Techniques, version); err != nil {
+		return views{}, err
+	}
+	if v.classes, err = openOf(view.Classes, openview.Classes, version); err != nil {
+		return views{}, err
+	}
+	if v.memo, err = openOf(view.Memo, openview.Memo, version); err != nil {
 		return views{}, err
 	}
 	if v.examples, err = examplesOf(view, version); err != nil {

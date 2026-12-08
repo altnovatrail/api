@@ -83,6 +83,25 @@ func TestTheFilesOfADevicePartComeByDigestAndPath(t *testing.T) {
 	}
 }
 
+// The files of each widget kind a module stands on come from its device part as
+// well: its bundle file and handles file as JSON, and its bundle as bytes, which
+// the origin of api never serves as a page.
+func TestTheFilesOfAWidgetKindComeFromTheDevicePart(t *testing.T) {
+	t.Parallel()
+
+	widgets := packagestest.Built(t, "with-widgets")
+	w := newWorldWith(t, []packagestest.Entry{{Pkg: widgets, Release: "v0.2.0"}})
+	for _, kind := range []string{"cards", "cells"} {
+		for end, want := range map[string]string{".html": "application/octet-stream", ".bundle.json": "application/json", ".handles.json": "application/json"} {
+			path := "widgets/" + kind + end
+			res, body := w.get(t, filePath(widgets.Digest, path))
+			if res.StatusCode != http.StatusOK || len(body) == 0 || !bytes.Equal(body, widgets.Files["device/"+path]) || res.Header.Get("Content-Type") != want {
+				t.Errorf("GET %s = %d, %d bytes, %q; want the file, %s", path, res.StatusCode, len(body), res.Header.Get("Content-Type"), want)
+			}
+		}
+	}
+}
+
 // A path the device part does not have, a digest that is no digest, a version
 // the image no longer gives and a digest it does not know are refused, with no
 // body, kept by nobody, and with CORS; the log says nothing of the path.

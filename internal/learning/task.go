@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"strconv"
 
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/module-kit/openview"
@@ -24,6 +25,26 @@ func newSeed() uint64 {
 	// requires a later Go.
 	_, _ = rand.Read(b[:])
 	return binary.BigEndian.Uint64(b[:])
+}
+
+// widgetSeedOf is the seed of the widget task stands on, drawn as an attempt's
+// seed is but apart from it, since it reaches the device and the attempt's seed
+// never does: nil for a task on no widget.
+func widgetSeedOf(task formatv0.Task) *uint64 {
+	if task.Widget == nil {
+		return nil
+	}
+	seed := newSeed()
+	return &seed
+}
+
+// decimal is seed in decimal digits, as JSON read by JavaScript holds no
+// integer of 64 bits: empty for none.
+func decimal(seed *uint64) string {
+	if seed == nil {
+		return ""
+	}
+	return strconv.FormatUint(*seed, 10)
 }
 
 // instance is the task an attempt of seed gets in pkg: the task itself, or the

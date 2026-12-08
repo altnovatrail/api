@@ -61,6 +61,17 @@ func Built(t testing.TB, name string, version ...string) *modulepackage.Package 
 	return build(t, name, module, version)
 }
 
+// Example is the package of the module format's valid example module name, of
+// format/examples/module/valid/.
+func Example(t testing.TB, name string) *modulepackage.Package {
+	t.Helper()
+	module, err := fs.Sub(spec.Format, "examples/module/valid/"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return build(t, name, module, nil)
+}
+
 // Own is the package of this package's own module name, under modules/; with
 // version, the same module at that version.
 func Own(t testing.TB, name string, version ...string) *modulepackage.Package {
