@@ -1,6 +1,7 @@
 id: basics
 title: Choosing and adding
 skills: [comparing, adding]
+technique: compare-tens
 segments:
   - explanation:
       - text: Before you choose, look at both of the numbers.
