@@ -289,6 +289,57 @@ func TestATaskIsSolvedOnceAnAttemptOfItClosedCorrect(t *testing.T) {
 	}
 }
 
+// bothSkills is an edit for OwnEdited: the task pick names comparing beside
+// adding as its primary skills.
+func bothSkills(path string, data []byte) []byte {
+	if path != "tasks/pick.yaml" {
+		return data
+	}
+	return []byte(strings.Replace(string(data), "primary: [adding]", "primary: [adding, comparing]", 1))
+}
+
+// The pools of a module taken together hold each task once: pick, primary to
+// adding and to comparing, is in both pools and counts once in the module's,
+// and once as solved whether the learner solved it on both skills or on one.
+// story, of a rubric, and the tasks the deployment does not give add nothing:
+// a child's module holds greater, pairs and pick, an adult's grown-ups too.
+func TestTheModulesPoolsTogetherCountEachTaskOnce(t *testing.T) {
+	t.Parallel()
+
+	s := &Service{admits: gateTutor{noAI(t)}}
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", bothSkills)
+	right := learnermodel.VerdictCorrect
+	both := closedOn(t, "pick", []string{adding, comparing}, right)
+	for name, tc := range map[string]struct {
+		category          formatv0.AgeCategory
+		closed            []store.ClosedAttempt
+		adding, comparing pool
+		module            together
+	}{
+		"a child with no attempt": {formatv0.AgeCategoryUnder13, nil, pool{tasks: 1}, pool{tasks: 3}, together{tasks: 3}},
+		"a child, pick solved on both": {formatv0.AgeCategoryUnder13, []store.ClosedAttempt{both},
+			pool{tasks: 1, tried: 1, right: 1, solved: 1}, pool{tasks: 3, tried: 1, right: 1, solved: 1}, together{tasks: 3, solved: 1}},
+		"a child, pick solved when it trained adding alone": {formatv0.AgeCategoryUnder13, []store.ClosedAttempt{closedOn(t, "pick", []string{adding}, right)},
+			pool{tasks: 1, tried: 1, right: 1, solved: 1}, pool{tasks: 3}, together{tasks: 3, solved: 1}},
+		"a child, pick and greater solved": {formatv0.AgeCategoryUnder13, []store.ClosedAttempt{both, closedOn(t, "greater", []string{comparing}, right)},
+			pool{tasks: 1, tried: 1, right: 1, solved: 1}, pool{tasks: 3, tried: 2, right: 2, solved: 2}, together{tasks: 3, solved: 2}},
+		"an adult, pick solved": {formatv0.AgeCategoryAdult, []store.ClosedAttempt{both},
+			pool{tasks: 1, tried: 1, right: 1, solved: 1}, pool{tasks: 4, tried: 1, right: 1, solved: 1}, together{tasks: 4, solved: 1}},
+		"from 13, no task suits": {formatv0.AgeCategoryFrom13ToConsent, []store.ClosedAttempt{both}, pool{}, pool{}, together{}},
+	} {
+		pass, modules := s.pools([]*modulepackage.Package{pkg}, tc.category, firstTriesOf(tc.closed, choicesGraphs))
+		if got := counts(pass[adding]); got != tc.adding {
+			t.Errorf("%s: the pool of adding = %+v, want %+v", name, got, tc.adding)
+		}
+		if got := counts(pass[comparing]); got != tc.comparing {
+			t.Errorf("%s: the pool of comparing = %+v, want %+v", name, got, tc.comparing)
+		}
+		if got := modules["example/choices"]; got != tc.module {
+			t.Errorf("%s: the module's pools together = %+v, want %+v", name, got, tc.module)
+		}
+	}
+}
+
 // The summary of issues gives the engine a skill with no tasks as one with its
 // tasks passed, beside one passed, and keeps what it holds of either; a skill
 // whose pool is tried in part it leaves as it is.

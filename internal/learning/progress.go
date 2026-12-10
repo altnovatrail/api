@@ -96,11 +96,11 @@ func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRe
 		if err != nil {
 			return err
 		}
-		read, pass, err := s.readModule(ctx, tx, profileID, pkg, category, connected, settled, now)
+		read, pass, all, err := s.readModule(ctx, tx, profileID, pkg, category, connected, settled, now)
 		if err != nil {
 			return err
 		}
-		answer = skillMap(pkg.View, string(pkg.Digest), read, pass, offered(teachers, connected))
+		answer = skillMap(pkg.View, string(pkg.Digest), read, pass, all, offered(teachers, connected))
 		band, set, err := s.levelOf(ctx, tx, profileID, read, string(module))
 		if err != nil {
 			return err
@@ -116,18 +116,19 @@ func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRe
 
 // readModule reads the profile's settled state at now for the module of pkg,
 // one of connected, in tx: the pool of each of its skills for a learner of
-// category, by the module's closed attempts, and the model with the skills of
-// the module whose tasks are all done mastered.
+// category, by the module's closed attempts, and those pools taken together,
+// and the model with the skills of the module whose tasks are all done
+// mastered.
 func (s *Service) readModule(ctx context.Context, tx pgx.Tx, profileID string, pkg *modulepackage.Package, category formatv0.AgeCategory,
-	connected []store.ConnectedModule, settled model.Settled, now time.Time) (learnermodel.Readout, passing, error) {
+	connected []store.ConnectedModule, settled model.Settled, now time.Time) (learnermodel.Readout, passing, together, error) {
 	module := string(pkg.View.Manifest.ID)
 	closed, err := store.ClosedAttempts(ctx, tx, profileID, module)
 	if err != nil {
-		return learnermodel.Readout{}, nil, err
+		return learnermodel.Readout{}, nil, together{}, err
 	}
-	pass := s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, s.model.Graphs([]string{module})))
+	pass, modules := s.pools([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, s.model.Graphs([]string{module})))
 	read, err := s.readModel(settled, now, s.engineIDs(connected, category), pass)
-	return read, pass, err
+	return read, pass, modules[module], err
 }
 
 // offered gives, of an anchor skill, the modules of teachers that teach it and
@@ -151,10 +152,11 @@ func offered(teachers map[formatv0.AnchorSkillID][]formatv0.ModuleID, connected 
 // skillMap is the map of the module of view, of the package digest: the state
 // of each skill of its graph with a verdict, by local ID — with no practice, the
 // count of its evidence alone —, with what its pool says of its tasks, by full
-// ID in pass, and of each anchor skill its graph names as a
-// prerequisite or a skill it teaches, with the modules offered that teach it.
-func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Readout, pass passing, offers func(anchor string) []string) *v1.GetSkillMapResponse {
-	out := &v1.GetSkillMapResponse{PackageDigest: digest}
+// ID in pass, with how many tasks their pools hold together and how many of
+// them the learner solved, by all, and of each anchor skill its graph names as
+// a prerequisite or a skill it teaches, with the modules offered that teach it.
+func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Readout, pass passing, all together, offers func(anchor string) []string) *v1.GetSkillMapResponse {
+	out := &v1.GetSkillMapResponse{PackageDigest: digest, PoolTasks: all.tasks, SolvedTasks: all.solved}
 	graph := view.SkillGraph
 	if graph == nil {
 		return out

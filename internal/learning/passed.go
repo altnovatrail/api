@@ -210,6 +210,14 @@ func (p passing) state(skill string, state *v1.SkillState) {
 	state.PoolTasks, state.SolvedTasks = c.tasks, c.solved
 }
 
+// together is the pools of a module's skills taken together, each task once:
+// how many tasks they hold, and how many of them the learner solved on any of
+// the skills it is primary to. A task primary to two skills is in both their
+// pools, so the sum of the pools is no count of the module's tasks.
+type together struct {
+	tasks, solved int32
+}
+
 // noReview is the review date of a skill mastered by its tasks alone, a moment
 // that never comes: the zero date would be due at once. The model's own date
 // reaches it only by a pause of 2⁶² seconds, which no stability of a learner's
@@ -298,7 +306,17 @@ func (s *Service) passedBefore(current []*modulepackage.Package, category format
 // the others. The pool's band is the highest of the tasks that suit the
 // learner, those platform AI may not check among them.
 func (s *Service) tasksPassed(current []*modulepackage.Package, category formatv0.AgeCategory, f firstTries) passing {
-	out := passing{}
+	pass, _ := s.pools(current, category, f)
+	return pass
+}
+
+// pools is tasksPassed of current for a learner of category by the closed
+// attempts f, with the pools of each module's skills taken together, by module
+// ID: a task the deployment gives counts once if it is in the pool of any of
+// the module's skills, and once as solved if the learner solved it on any of
+// them.
+func (s *Service) pools(current []*modulepackage.Package, category formatv0.AgeCategory, f firstTries) (passing, map[string]together) {
+	out, modules := passing{}, map[string]together{}
 	for _, pkg := range current {
 		id := pkg.View.Manifest.ID
 		if pkg.View.SkillGraph != nil {
@@ -314,6 +332,7 @@ func (s *Service) tasksPassed(current []*modulepackage.Package, category formatv
 			}
 			band := taskBand(pkg, task)
 			given := s.begins(pkg, task, category, "", true)
+			pooled, solved := false, false
 			for _, skill := range skillsOf(id, module.PrimarySkills(task)) {
 				c, ok := out[skill]
 				if !ok {
@@ -334,13 +353,23 @@ func (s *Service) tasksPassed(current []*modulepackage.Package, category formatv
 					}
 					if f.solved(full, skill) {
 						c.solved++
+						solved = true
 					}
+					pooled = true
 				}
 				out[skill] = c
 			}
+			if pooled {
+				m := modules[string(id)]
+				m.tasks++
+				if solved {
+					m.solved++
+				}
+				modules[string(id)] = m
+			}
 		}
 	}
-	return out
+	return out, modules
 }
 
 // taskBand is the band of the task of pkg, by its place in the manifest from 1;
