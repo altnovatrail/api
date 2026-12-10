@@ -862,8 +862,9 @@ check() {
     ! grep -qF -- "$signed" "$work/stub.log" || die "stub.log holds the token of the first sign-in"
     echo "$who: the stub's log holds neither the praise, the essay nor the code of the request"
 
-    # The job after a rollout, on the database itself: it asks what is open on the versions
-    # the image no longer gives, of the pinned release, and closes it.
+    # The job after a rollout, on the database itself: it deletes the rows of the modules the
+    # index no longer names, and asks what is open on the versions the image no longer gives, of
+    # the pinned release, and closes it.
     echo "$who: after"
     API_PACKAGES_DIR="$work/packages" "$binary" after > "$work/after.log" 2>&1 || die "after failed: $(cat "$work/after.log")"
     clean "$work/after.log"
@@ -935,6 +936,12 @@ app() {
     packaged
     listed "$work/packages/module-index.json"
     reopened
+
+    # The job after a rollout, as a deployment runs it before app reaches the server: the rows of a
+    # module the index no longer names go, and what is open on a version it no longer gives closes.
+    echo "dev-app: after"
+    API_PACKAGES_DIR="$work/packages" "$binary" after > "$work/after.log" 2>&1 || die "after failed: $(cat "$work/after.log")"
+    clean "$work/after.log"
 
     # The server's log goes to the terminal as well, as `just dev serve` shows it. On the stub its facts
     # are the check's own for its server on the stub, which admit a child's reading too, so that app

@@ -220,6 +220,7 @@ const (
 	StepMarks             = "marks"
 	StepIdleAccounts      = "idle_accounts"
 	StepIdleProfiles      = "idle_profiles"
+	StepGoneModules       = "gone_modules"
 	StepGoneAttempts      = "gone_attempts"
 	StepGoneRuns          = "gone_runs"
 	StepAbandonedAttempts = "abandoned_attempts"
@@ -239,8 +240,11 @@ const (
 var Steps = []string{StepMarks, StepIdleAccounts, StepIdleProfiles, StepGoneAttempts, StepGoneRuns, StepAbandonedAttempts, StepEvidence, StepAbandonedRuns, StepUsers, StepTuples, StepConsentRecords, StepConsentForms, StepProblemReports, StepQuota, StepKeys, StepChangelog}
 
 // AfterSteps is every step of the job after a rollout, in the order it takes
-// them: the steps of the daily job that close what the image no longer gives.
-var AfterSteps = []string{StepGoneAttempts, StepGoneRuns}
+// them: the deletion of the rows of the modules that left, which only the new
+// image, once it takes all traffic, may judge — a daily pass on an image older
+// than a rollout would take a module new since for one that left —, and the
+// steps of the daily job that close what the image no longer gives.
+var AfterSteps = []string{StepGoneModules, StepGoneAttempts, StepGoneRuns}
 
 // The databases api migrates: the value set of FieldDatabase.
 const (
@@ -304,7 +308,7 @@ var fields = map[string]rule{
 	FieldCause:            {kind: slog.KindString, shape: matches(causeShape)},
 	FieldTokenClass:       {kind: slog.KindString, values: TokenClasses},
 	FieldDurationMS:       {kind: slog.KindInt64},
-	FieldStep:             {kind: slog.KindString, values: Steps},
+	FieldStep:             {kind: slog.KindString, values: append([]string{StepGoneModules}, Steps...)},
 	FieldDone:             {kind: slog.KindInt64},
 	FieldFailed:           {kind: slog.KindInt64},
 	FieldFinished:         {kind: slog.KindBool},
