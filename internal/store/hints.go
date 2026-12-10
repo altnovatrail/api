@@ -159,12 +159,12 @@ type Answer struct {
 	Observed bool
 }
 
-// Answers is the answers of the attempt's submissions with a verdict, in order:
+// Answers is the answers of the attempt's submissions, in order:
 // the ladder finds in them the wrong answer that gave a rung, and its answer
 // slot.
 func Answers(ctx context.Context, db pgx.Tx, profileID, attemptID string) ([]Answer, error) {
 	rows, err := db.Query(ctx, `SELECT answer, observation IS NOT NULL FROM submissions
-		WHERE profile_id = $1 AND attempt_id = $2 AND essay_end IS NULL ORDER BY number`, profileID, attemptID)
+		WHERE profile_id = $1 AND attempt_id = $2 ORDER BY number`, profileID, attemptID)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the submissions: %w", err)
 	}

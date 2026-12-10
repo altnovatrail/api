@@ -38,14 +38,14 @@ type letterSkill struct {
 	counted tutor.LetterSkill
 }
 
-// letterRequestOf is the request of the portrait's letter of the profile, of the
-// learner of category, from its portrait p at now, in language, on route:
+// letterRequestOf is the request of the portrait's letter of the profile, of
+// the learner of category, from its portrait p at now, in language, on route:
 // aggregates alone — the counts of the window and of the 28 days before it, the
 // skills of the map it may name with their states, counts and traps, the skill
-// where it is hard, the areas with their words, the goal for the tutor, the
-// essays with feedback, and the books of the reading lists of the map's modules
-// that serve them —, never the learner's work, the pseudonym or an identifier.
-// The tasks and the essays of the window it rests on come beside it.
+// where it is hard, the areas with their words, the goal for the tutor, and the
+// books of the reading lists of the map's modules that serve them —, never the
+// learner's work, the pseudonym or an identifier. The tasks of the window it
+// rests on come beside it.
 //
 // The skills' tasks and traps, and the skill where it is hard, are counted as
 // the profile of abilities counts an ability's, by countTasks and hardestOf,
@@ -63,9 +63,6 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 	for _, a := range p.practice {
 		if a.StartedAt.Before(p.win.start) || !a.StartedAt.Before(p.win.end) {
 			continue
-		}
-		if a.Essay {
-			r.Essays++
 		}
 		window = append(window, a)
 	}

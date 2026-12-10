@@ -120,29 +120,8 @@ func GateTutor(g *admission.Gate) interface {
 	wordsTeller
 	correctTeller
 	admitter
-	essayReader
-	rubricAssessor
 } {
 	return gateTutor{g}
-}
-
-// WithEssay is what reads the essay of a task with a rubric and assesses its
-// text, in place of tutor: a test's own, for want of a provider.
-func WithEssay(read func(ctx context.Context, r tutor.EssayReading) tutor.EssayRead,
-	assess func(ctx context.Context, r tutor.RubricAssessment) tutor.RubricAssessed) Option {
-	return func(s *Service) { s.essay, s.assessor = essayFunc(read), assessorFunc(assess) }
-}
-
-type essayFunc func(ctx context.Context, r tutor.EssayReading) tutor.EssayRead
-
-func (f essayFunc) ReadEssay(ctx context.Context, r tutor.EssayReading, _ formatv0.Task, _ string) tutor.EssayRead {
-	return f(ctx, r)
-}
-
-type assessorFunc func(ctx context.Context, r tutor.RubricAssessment) tutor.RubricAssessed
-
-func (f assessorFunc) AssessEssay(ctx context.Context, r tutor.RubricAssessment, _ string) tutor.RubricAssessed {
-	return f(ctx, r)
 }
 
 // WithPaperCheck is what checks the work on a task from paper, in place of

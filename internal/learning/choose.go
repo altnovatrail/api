@@ -237,8 +237,8 @@ func withGoal(in *engine.Input, area string, pkgs []*modulepackage.Package) {
 // aiClosed says whether the AI that checks the tasks is admitted on the route
 // of ownKey for a learner of category, and, on platform AI, what closes it to a
 // new task at now: its provider's limit, or a family day with no room left for
-// a typical task — the larger of one with handwriting and one with a rubric, so
-// that the engine gives no task its start refuses by the quota. Neither the
+// a typical task of handwriting, so that the engine gives no task its start
+// refuses by the quota. Neither the
 // quota nor the limit closes an own key, so on it nothing to give says "not
 // admitted" alone.
 func (s *Service) aiClosed(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, now time.Time) (bool, *v1.Outcome, error) {
@@ -246,7 +246,7 @@ func (s *Service) aiClosed(ctx context.Context, tx pgx.Tx, profileID string, cat
 	if !admitted || ownKey != "" {
 		return admitted, nil, nil
 	}
-	closed, err := s.closedTo(ctx, tx, profileID, max(quota.TypicalHandwriting, quota.TypicalRubric), now)
+	closed, err := s.closedTo(ctx, tx, profileID, quota.TypicalHandwriting, now)
 	return admitted, closed, err
 }
 
@@ -319,12 +319,9 @@ func (s *Service) begins(pkg *modulepackage.Package, task formatv0.Task, categor
 }
 
 // forAI says whether a task that does not begin is left out only for AI that is
-// not admitted or closed to read it: one that suits the learner, on a sheet or
-// an essay tutor reads.
+// not admitted or closed to read it: one that suits the learner, on a sheet
+// tutor reads.
 func forAI(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory) bool {
-	if rubric(task) {
-		return packages.Suits(pkg, task, category) && essayRead(task)
-	}
 	return packages.Suits(pkg, task, category) && sheetRead(task)
 }
 
@@ -436,12 +433,12 @@ var runEndsOf = map[string]engine.RunEnd{
 }
 
 // history fills in what the engine reads of the profile's records, in the
-// modules of the engine ids: its lesson runs, the attempts of tasks with a
-// rubric closed "Done", its last closed attempt, and the summary of what was
-// handed out. Skills of a package before are named as the current versions name
-// them, and a run whose package left the image takes its lesson's skills from
-// the current version, which holds the lesson by its ID. An attempt closed
-// whose evidence settled, a look, wrote nowhere has the evidence it folded.
+// modules of the engine ids: its lesson runs, its last closed attempt, and the
+// summary of what was handed out. Skills of a package before are named as the
+// current versions name them, and a run whose package left the image takes its
+// lesson's skills from the current version, which holds the lesson by its ID.
+// An attempt closed whose evidence settled, a look, wrote nowhere has the
+// evidence it folded.
 //
 // An open run whose next task segment this code does not begin now, for a
 // learner of category on the route of ownKey with the AI open or not (begins),
@@ -496,9 +493,6 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 	firsts := firstTries{}
 	for i, a := range settled.Closed(closed) {
 		task := model.TaskID(formatv0.ModuleID(a.ModuleID), formatv0.TaskID(a.TaskID))
-		if a.CloseReason == closeDone {
-			in.RubricDone = append(in.RubricDone, engine.RubricDone{Task: task, At: a.ClosedAt.Unix()})
-		}
 		t := tallyOf(a, graphs)
 		firsts.add(task, t, a.CloseReason == closeCorrect)
 		results := t.results()

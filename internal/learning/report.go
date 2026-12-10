@@ -32,7 +32,6 @@ var (
 		v1.TutorReply_TUTOR_REPLY_RUNG:                  "rung",
 		v1.TutorReply_TUTOR_REPLY_EXPLAINED_DIFFERENTLY: "explained_differently",
 		v1.TutorReply_TUTOR_REPLY_CORRECT_ANSWER:        "correct_answer",
-		v1.TutorReply_TUTOR_REPLY_ESSAY_FEEDBACK:        "essay_feedback",
 		v1.TutorReply_TUTOR_REPLY_OPENING:               "opening",
 		v1.TutorReply_TUTOR_REPLY_ANSWER:                "answer",
 		v1.TutorReply_TUTOR_REPLY_PORTRAIT_LETTER:       "portrait_letter",

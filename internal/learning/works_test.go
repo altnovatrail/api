@@ -102,9 +102,9 @@ func TestAWorkIsKeptListedReadAndErased(t *testing.T) {
 	w.storage(t, l, l.adult, true)
 	digest := string(w.current.Digest)
 	apples := w.attempt(t, l.adult, digest, "apples")
-	story := w.attempt(t, l.adult, digest, "story")
+	grownUps := w.attempt(t, l.adult, digest, "grown-ups")
 	sent := storedWork(apples, `[{"mark":"of the history"}]`)
-	sent.Kind, sent.StoredAt = v1.WorkKind_WORK_KIND_ESSAY, timestamppb.New(time.Unix(0, 0))
+	sent.Kind, sent.StoredAt = v1.WorkKind_WORK_KIND_DRAWING, timestamppb.New(time.Unix(0, 0))
 	sent.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 99, protowire.BytesType), []byte("not named")))
 	before := time.Now().Add(-time.Second)
 	first, err := w.put(l, l.adult, sent)
@@ -113,13 +113,13 @@ func TestAWorkIsKeptListedReadAndErased(t *testing.T) {
 		t.Fatalf("PutWork = %v, %v; want a handwriting of %d bytes kept now", first, err, sizeOf(sent))
 	}
 	w.clock.move(time.Minute)
-	essay, err := w.put(l, l.adult, storedWork(story, `[]`))
-	if err != nil || essay.GetKind() != v1.WorkKind_WORK_KIND_ESSAY {
-		t.Fatalf("PutWork of the story = %v, %v; want an essay", essay, err)
+	second, err := w.put(l, l.adult, storedWork(grownUps, `[]`))
+	if err != nil || second.GetKind() != v1.WorkKind_WORK_KIND_HANDWRITING {
+		t.Fatalf("PutWork of grown-ups = %v, %v; want a handwriting", second, err)
 	}
 	listed, err := w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: l.adult, Action: v1.Action_ACTION_LEARNING})
-	if err != nil || len(listed.GetWorks()) != 2 || !proto.Equal(listed.GetWorks()[0], essay) || !proto.Equal(listed.GetWorks()[1], first) {
-		t.Fatalf("ListWorks = %v, %v; want the essay, then the handwriting", listed, err)
+	if err != nil || len(listed.GetWorks()) != 2 || !proto.Equal(listed.GetWorks()[0], second) || !proto.Equal(listed.GetWorks()[1], first) {
+		t.Fatalf("ListWorks = %v, %v; want grown-ups, then apples", listed, err)
 	}
 	got, err := w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: l.adult, AttemptId: apples, Action: v1.Action_ACTION_LEARNING})
 	want := storedWork(apples, `[{"mark":"of the history"}]`)
@@ -133,7 +133,7 @@ func TestAWorkIsKeptListedReadAndErased(t *testing.T) {
 	if _, err := w.put(l, l.adult, storedWork(apples, `[1, 2]`)); err != nil {
 		t.Fatal(err)
 	}
-	if got := w.list(t, l, l.adult); len(got) != 2 || got[0] != apples || got[1] != story {
+	if got := w.list(t, l, l.adult); len(got) != 2 || got[0] != apples || got[1] != grownUps {
 		t.Errorf("the works = %v, want the handwriting put again first", got)
 	}
 	got, err = w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: l.adult, AttemptId: apples, Action: v1.Action_ACTION_ADULT})
@@ -166,8 +166,8 @@ func TestAWorkIsKeptListedReadAndErased(t *testing.T) {
 	}
 	_, err = w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: l.adult, AttemptId: apples, Action: v1.Action_ACTION_LEARNING})
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
-	if got := w.list(t, l, l.adult); len(got) != 1 || got[0] != story {
-		t.Errorf("the works after the erasure = %v, want the essay", got)
+	if got := w.list(t, l, l.adult); len(got) != 1 || got[0] != grownUps {
+		t.Errorf("the works after the erasure = %v, want grown-ups", got)
 	}
 	other := w.attempt(t, l.child, digest, "apples")
 	for _, attempt := range []string{"not an ID", "00000000-0000-0000-0000-000000000000", other} {
@@ -392,9 +392,9 @@ func TestAWorkOfAPackageOutOfTheWindowKeepsItsKind(t *testing.T) {
 		}
 		refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_VERSION_NOT_GIVEN)
 		w.exec(t, `INSERT INTO works (profile_id, attempt_id, kind, size_bytes, work, stored_at)
-			VALUES ($1, $2, 'essay', 0, '', now())`, l.adult, a)
-		if info, err := w.put(l, l.adult, storedWork(a, `[]`)); err != nil || info.GetKind() != v1.WorkKind_WORK_KIND_ESSAY {
-			t.Errorf("PutWork again = %v, %v; want the essay it was", info, err)
+			VALUES ($1, $2, 'drawing', 0, '', now())`, l.adult, a)
+		if info, err := w.put(l, l.adult, storedWork(a, `[]`)); err != nil || info.GetKind() != v1.WorkKind_WORK_KIND_DRAWING {
+			t.Errorf("PutWork again = %v, %v; want the drawing it was", info, err)
 		}
 	}
 }

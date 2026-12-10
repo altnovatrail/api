@@ -151,7 +151,7 @@ func TestAnAction(t *testing.T) {
 }
 
 // A reading of a sheet of a module is recorded as the work read, each reader
-// with its place, and the essay's assessment as the essay's.
+// with its place, and the words of a rung as the tutor's words.
 func TestAModuleAction(t *testing.T) {
 	t.Parallel()
 
@@ -163,11 +163,11 @@ func TestAModuleAction(t *testing.T) {
 		r.Debug.Record(tutor.DebugCall{Call: tutor.CallSheet, Attempt: 1, Reader: reader, Model: opus, Answer: "{}",
 			Usage: &tutor.Usage{InputTokens: 1500, OutputTokens: 200, USD: 0.01}})
 	}
-	r.Debug.Record(tutor.DebugCall{Call: tutor.CallRubric, Attempt: 1, Model: opus})
+	r.Debug.Record(tutor.DebugCall{Call: tutor.CallWords, Attempt: 1, Model: opus})
 	a.End()
 	calls := s.Take("a")[0].GetCalls()
 	if len(calls) != 3 || calls[0].GetKind() != v1.DebugCallKind_DEBUG_CALL_KIND_WORK_READING || calls[0].GetReader() != 1 ||
-		calls[1].GetReader() != 2 || calls[1].GetCostMicroUsd() != 10000 || calls[2].GetKind() != v1.DebugCallKind_DEBUG_CALL_KIND_ESSAY_ASSESSMENT || calls[2].GetReader() != 0 {
+		calls[1].GetReader() != 2 || calls[1].GetCostMicroUsd() != 10000 || calls[2].GetKind() != v1.DebugCallKind_DEBUG_CALL_KIND_TUTOR_WORDS || calls[2].GetReader() != 0 {
 		t.Errorf("the calls = %v", calls)
 	}
 }

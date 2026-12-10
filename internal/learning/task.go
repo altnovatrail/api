@@ -97,18 +97,6 @@ func openTask(pkg *modulepackage.Package, task formatv0.Task) (*v1.OpenView, err
 	return &v1.OpenView{Json: data, ModuleFormatVersion: string(pkg.View.Manifest.ModuleFormatVersion)}, nil
 }
 
-// rubric says whether the task has an item with a rubric, which has no verdict.
-func rubric(task formatv0.Task) bool {
-	for _, item := range task.Items {
-		for _, slot := range verdict.AnswerSlots(item) {
-			if slot.Check.Kind == formatv0.CheckKindRubric {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // byTap says whether a tap checks the whole task: every answer slot of every
 // item is bound choice, so that no AI reads it.
 func byTap(task formatv0.Task) bool {
@@ -134,13 +122,9 @@ func techniques(task formatv0.Task) []string {
 
 // solved is what reaches the device once the task is solved: the key of each
 // answer slot that has one, by its place, the solution as JSON of the format,
-// beside the format's version, and on a task with a rubric the texts of its
-// criteria in order, without the marks of any assessment.
+// beside the format's version.
 func solved(pkg *modulepackage.Package, task formatv0.Task) (*v1.SolvedTask, error) {
 	out := &v1.SolvedTask{ModuleFormatVersion: string(pkg.View.Manifest.ModuleFormatVersion)}
-	if rubric(task) {
-		out.Criteria = criteriaOf(task)
-	}
 	for i, item := range task.Items {
 		for j, slot := range verdict.AnswerSlots(item) {
 			if slot.Check.Key != nil {
@@ -204,7 +188,7 @@ func placeKey(p *observationv1.AnswerSlotPlace) string {
 
 // sheetRead says whether tutor reads the task as a sheet: a handwriting sheet
 // with one answer slot bound anywhere, which AI reads, and the others bound
-// choice (tutor's ReadSheet). A zone or the whole sheet it does not read.
+// choice (tutor's ReadSheet). A zone it does not read.
 func sheetRead(task formatv0.Task) bool {
 	if task.Canvas.Kind != formatv0.CanvasKindHandwritingSheet {
 		return false
@@ -222,33 +206,4 @@ func sheetRead(task formatv0.Task) bool {
 		}
 	}
 	return anywhere == 1
-}
-
-// essayRead says whether tutor reads the task as an essay: a handwriting sheet
-// whose one answer slot is bound sheet and checked by a rubric, as the format
-// has a task with a rubric (tutor's ReadEssay).
-func essayRead(task formatv0.Task) bool {
-	if task.Canvas.Kind != formatv0.CanvasKindHandwritingSheet {
-		return false
-	}
-	var slots []verdict.AnswerSlot
-	for _, item := range task.Items {
-		slots = append(slots, verdict.AnswerSlots(item)...)
-	}
-	return len(slots) == 1 && slots[0].Binding == string(formatv0.AnswerSlotBindingSheet) &&
-		slots[0].Check.Kind == formatv0.CheckKindRubric
-}
-
-// criteriaOf is the texts of the criteria of the task's rubric, in their order:
-// the assessment numbers them from 1, and a mark is kept by that number.
-func criteriaOf(task formatv0.Task) []string {
-	var out []string
-	for _, item := range task.Items {
-		for _, slot := range verdict.AnswerSlots(item) {
-			for _, c := range slot.Check.Criteria {
-				out = append(out, string(c.Text))
-			}
-		}
-	}
-	return out
 }

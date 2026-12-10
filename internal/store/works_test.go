@@ -39,7 +39,7 @@ func TestAWorkIsKeptInThePlaceOfTheOneBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	w := store.Work{AttemptID: r.attempt, Kind: store.WorkEssay, SizeBytes: 2, StoredAt: at, Bytes: []byte{1, 2}}
+	w := store.Work{AttemptID: r.attempt, Kind: store.WorkDrawing, SizeBytes: 2, StoredAt: at, Bytes: []byte{1, 2}}
 	if err := r.put(ctx, w); !errors.Is(err, store.ErrStorageOff) {
 		t.Errorf("PutWork with the storage off = %v, want ErrStorageOff", err)
 	}

@@ -13,7 +13,6 @@ import (
 	"github.com/altnovatrail/tutor"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/quota"
@@ -44,18 +43,16 @@ type begun struct {
 // task begins only on a handwriting sheet, which every task of a module is
 // solved on, never on a workbook. A task of handwriting begins when tutor reads
 // its form — one answer slot bound anywhere — and the gate of admission chooses
-// models for its kind of call, by platform AI or the own key
-// named; a task with a rubric, when tutor reads it as an essay and the gate
-// chooses models for its reading and its assessment both. A task segment of a
-// lesson run begins on the run's package, once the run is checked whole and
-// every task segment before it has ended, and it has not; its open attempt is
-// given as it is, and waits, if the quota ran out on it. On platform AI a task
-// that AI checks begins only with room for a typical task left of the family
-// day — of handwriting, or with a rubric —, and while the limit of its provider
-// leaves platform AI open: else "quota", with when the next day begins, or
-// "platform limit". A refusal of the admission, the quota or the limit leaves
-// the run open. The answer, the attempt with the open view of its task, is what
-// the key's record holds: it names nothing the learner sent.
+// models for its kind of call, by platform AI or the own key named. A task
+// segment of a lesson run begins on the run's package, once the run is checked
+// whole and every task segment before it has ended, and it has not; its open
+// attempt is given as it is, and waits, if the quota ran out on it. On platform
+// AI a task that AI checks begins only with room for a typical task left of the
+// family day, of handwriting, and while the limit of its provider leaves
+// platform AI open: else "quota", with when the next day begins, or "platform
+// limit". A refusal of the admission, the quota or the limit leaves the run
+// open. The answer, the attempt with the open view of its task, is what the
+// key's record holds: it names nothing the learner sent.
 func (l *LearningService) BeginAttempt(ctx context.Context, req *v1.BeginAttemptRequest) (*v1.BeginAttemptResponse, error) {
 	s := l.s
 	category, err := s.learner(ctx, req.GetProfileId())
@@ -170,13 +167,8 @@ func (s *Service) begin(ctx context.Context, tx pgx.Tx, profileID string, catego
 	}
 	if !byTap(task) && ownKey == "" {
 		// A new task that platform AI checks begins only with room for a typical task
-		// today, of handwriting or with a rubric, and only while the provider's limit
-		// leaves it open.
-		typical := quota.TypicalHandwriting
-		if rubric(task) {
-			typical = quota.TypicalRubric
-		}
-		closed, err := s.closedTo(ctx, tx, profileID, typical, now)
+		// today, and only while the provider's limit leaves it open.
+		closed, err := s.closedTo(ctx, tx, profileID, quota.TypicalHandwriting, now)
 		if err != nil {
 			return nil, err
 		}
@@ -272,17 +264,6 @@ func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAtt
 			return err
 		}
 		open = &v1.OpenAttempt{Start: start, WrongAnswers: int32(h.row.WrongAnswers)}
-		if rubric(h.task) {
-			// An essay has no verdict: its submissions, how each ended and when.
-			essays, err := store.EssaySubmissions(ctx, tx, req.GetProfileId(), []string{h.row.ID})
-			if err != nil {
-				return err
-			}
-			for _, e := range essays {
-				open.EssaySubmissions = append(open.EssaySubmissions,
-					&v1.EssaySubmission{SubmittedAt: timestamppb.New(e.SubmittedAt), End: submissionEnds[e.End]})
-			}
-		}
 		answer, found, err := store.LastSubmission(ctx, tx, req.GetProfileId(), h.row.ID)
 		if err != nil {
 			return err
@@ -300,7 +281,7 @@ func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAtt
 		if h.row.LeadingQuestion {
 			open.RequestedLeadingQuestion = leadingQuestion(h.task)
 		}
-		if h.row.WrongAnswers > 0 && !rubric(h.task) {
+		if h.row.WrongAnswers > 0 {
 			open.Rung, open.ExplainedDifferently, err = rungHint(ctx, tx, req.GetProfileId(), h)
 		}
 		return err
@@ -337,10 +318,8 @@ func skillIDs(task formatv0.Task) []string {
 
 // admitted says whether this code begins an attempt of the task for a learner
 // of category, by the own key of ownKey when it names a provider: the same rule
-// for a beginning and for the pool the engine chooses from. A task with a
-// rubric is, when tutor reads it as an essay and both its calls — the reading
-// of the essay and its assessment by the rubric — are admitted; one AI would
-// read in a zone or on the whole sheet is not, as tutor does not read it; nor
+// for a beginning and for the pool the engine chooses from. One AI would read
+// in a zone is not, as tutor does not read it; nor
 // is one on a workbook, which no task is solved on, or one of handwriting whose
 // reading of a sheet the table, the facts, the stage and the platform's keys of
 // the deployment do not admit models for.
@@ -348,9 +327,6 @@ func (s *Service) admitted(task formatv0.Task, category formatv0.AgeCategory, ow
 	switch {
 	case task.Canvas.Kind != formatv0.CanvasKindHandwritingSheet:
 		return false
-	case rubric(task):
-		return essayRead(task) && s.admits.Reads(tutor.CallEssay, category, ownKey) &&
-			s.admits.Reads(tutor.CallRubric, category, ownKey)
 	case byTap(task):
 		return true
 	}
@@ -358,11 +334,8 @@ func (s *Service) admitted(task formatv0.Task, category formatv0.AgeCategory, ow
 }
 
 // readsAdmitted says whether AI that reads the work is admitted for a learner
-// of category on the route of ownKey, for one kind of task at least — a sheet's
-// call, or an essay's reading with its assessment, which a task with a rubric
-// needs both of: what closes the pool to the tasks a tap
-// checks when it is not.
+// of category on the route of ownKey — a sheet's call: what closes the pool to
+// the tasks a tap checks when it is not.
 func (s *Service) readsAdmitted(category formatv0.AgeCategory, ownKey string) bool {
-	return s.admits.Reads(tutor.CallSheet, category, ownKey) ||
-		s.admits.Reads(tutor.CallEssay, category, ownKey) && s.admits.Reads(tutor.CallRubric, category, ownKey)
+	return s.admits.Reads(tutor.CallSheet, category, ownKey)
 }

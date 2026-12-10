@@ -6,17 +6,20 @@ import (
 
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
+	"github.com/altnovatrail/tutor"
 	"github.com/google/uuid"
+
+	"github.com/altnovatrail/api/internal/config"
+	"github.com/altnovatrail/api/internal/learning"
 )
 
 // An attempt gives the options of its answer at its beginning and every time it
 // is read again, in the same order: the key and the trap values the module
-// writes, none added, the options of a slot bound choice, and
-// none for a task with a rubric.
+// writes, none added, and the options of a slot bound choice.
 func TestAnAttemptGivesTheOptionsOfItsAnswer(t *testing.T) {
 	t.Parallel()
 
-	w := newEssayWorld(t, &essays{})
+	w := worldOf(t, gate(t, adultFacts, config.RungAuthor), []learning.Option{learning.WithAdmits(func(tutor.Call) bool { return true })})
 	l := w.learner(t)
 	for task, want := range map[string][]string{
 		"apples": {"7", "3", "34"},
@@ -31,9 +34,6 @@ func TestAnAttemptGivesTheOptionsOfItsAnswer(t *testing.T) {
 		if err != nil || !slices.Equal(open.GetAttempt().GetStart().GetAnswerOptions(), got) {
 			t.Errorf("%s: read again = %q (%v), want %q", task, open.GetAttempt().GetStart().GetAnswerOptions(), err, got)
 		}
-	}
-	if got := w.begin(t, l, l.adult, "story").GetAnswerOptions(); got != nil {
-		t.Errorf("a task with a rubric has answer options %q", got)
 	}
 }
 

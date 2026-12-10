@@ -32,16 +32,15 @@ const boardModule = "novatrail/check-board"
 
 // The pinned release of modules, laid by api packages into the folder that
 // API_RELEASE_PACKAGES names, as ci-modules lays it: its packages are read as
-// serve reads them, the course's module and every lesson of the module of
-// essays reach the engine for an adult whose handwriting AI may read, and the
-// owner's path on them — connect, "something else" and what it gives begun, a
-// lesson of the essays opened with its first task segment, a task of the
-// course's pool tapped with its leading question asked for, a wrong answer and
-// its rung's words, then the key — gives evidence of kind 2 that holds the
-// question. The module of the board begins on the sheet, on the stub of tutor, as
-// boardIsLearnedOn tells, so does every task with a rubric of the module of
-// essays for an adult, as essaysAreLearnedOn tells, and the catalog of
-// novatrail is its list, as novatrailCatalog tells. With no folder named, the
+// serve reads them, the course's module and every lesson of it reach the
+// engine for an adult whose handwriting AI may read, and the owner's path on
+// it — connect, "something else" and what it gives begun, a lesson of it, when
+// the release gives it one, opened with its first task segment, a task of its
+// pool tapped with its leading question asked for, a wrong answer and its
+// rung's words, then the key — gives evidence of kind 2 that holds the
+// question. The module of the board begins on the sheet, on the stub of tutor,
+// as boardIsLearnedOn tells, and the catalog of novatrail is its list, as
+// novatrailCatalog tells. With no folder named, the
 // test is skipped: ci-test runs with no network, and its packages are the
 // vectors.
 func TestThePinnedReleaseIsLearnedOn(t *testing.T) {
@@ -58,15 +57,10 @@ func TestThePinnedReleaseIsLearnedOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("the board module", func(t *testing.T) { boardIsLearnedOn(t, set) })
-	t.Run("the essay module", func(t *testing.T) { essaysAreLearnedOn(t, set) })
 	t.Run("the catalog of novatrail", func(t *testing.T) { novatrailCatalog(t, dir, cfg) })
 	pkg, ok := set.Current(courseModule)
 	if !ok {
 		t.Fatalf("the release %s gives %s no current version", cfg.Release, courseModule)
-	}
-	essays, ok := set.Current(essayModule)
-	if !ok || len(essays.View.Lessons) == 0 {
-		t.Fatalf("the release %s gives %s no current version with lessons", cfg.Release, essayModule)
 	}
 
 	w := worldOn(t, set, gate(t, adultFacts, config.RungAuthor), nil)
@@ -74,15 +68,13 @@ func TestThePinnedReleaseIsLearnedOn(t *testing.T) {
 	if err != nil || len(pool) == 0 {
 		t.Errorf("the engine gets %d tasks of %s, %v; want some", len(pool), courseModule, err)
 	}
-	if _, lessons, err := w.service.Candidates(essays, formatv0.AgeCategoryAdult, ""); err != nil || lessons != len(essays.View.Lessons) {
-		t.Errorf("the engine gets %d lessons of %d of %s, %v; want every lesson", lessons, len(essays.View.Lessons), essayModule, err)
+	if _, lessons, err := w.service.Candidates(pkg, formatv0.AgeCategoryAdult, ""); err != nil || lessons != len(pkg.View.Lessons) {
+		t.Errorf("the engine gets %d lessons of %d of %s, %v; want every lesson", lessons, len(pkg.View.Lessons), courseModule, err)
 	}
 
 	l := w.learner(t)
-	for _, id := range []string{courseModule, essayModule} {
-		if _, err := w.modules.ConnectModule(l.ctx, &v1.ConnectModuleRequest{ProfileId: l.adult, ModuleId: id}); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := w.modules.ConnectModule(l.ctx, &v1.ConnectModuleRequest{ProfileId: l.adult, ModuleId: courseModule}); err != nil {
+		t.Fatal(err)
 	}
 	c, err := w.chooseNext(l, l.adult)
 	if err != nil || c.GetKind() != v1.ChoiceKind_CHOICE_KIND_TASK && c.GetKind() != v1.ChoiceKind_CHOICE_KIND_LESSON {
@@ -90,14 +82,16 @@ func TestThePinnedReleaseIsLearnedOn(t *testing.T) {
 	}
 	// What the engine gives begins: a task, or a lesson's run and its first task segment.
 	w.started(t, l, l.adult, c)
-	lesson := slices.Sorted(maps.Keys(essays.View.Lessons))[0]
-	opened, err := w.learning.OpenLesson(l.ctx, &v1.OpenLessonRequest{ProfileId: l.adult,
-		ChoiceId: w.lessonChoiceOf(t, l.adult, essayModule, string(lesson))})
-	if err != nil {
-		t.Fatalf("OpenLesson %s: %v", lesson, err)
-	}
-	if _, err := w.segment(l, l.adult, opened.GetRun().GetLessonRunId(), firstTaskSegment(essays.View.Lessons[lesson])); err != nil {
-		t.Errorf("the first task segment of %s did not begin: %v", lesson, err)
+	if lessons := slices.Sorted(maps.Keys(pkg.View.Lessons)); len(lessons) > 0 {
+		lesson := lessons[0]
+		opened, err := w.learning.OpenLesson(l.ctx, &v1.OpenLessonRequest{ProfileId: l.adult,
+			ChoiceId: w.lessonChoiceOf(t, l.adult, courseModule, string(lesson))})
+		if err != nil {
+			t.Fatalf("OpenLesson %s: %v", lesson, err)
+		}
+		if _, err := w.segment(l, l.adult, opened.GetRun().GetLessonRunId(), firstTaskSegment(pkg.View.Lessons[lesson])); err != nil {
+			t.Errorf("the first task segment of %s did not begin: %v", lesson, err)
+		}
 	}
 
 	// A task of the pool, tapped, with its leading question: the question before a
@@ -181,8 +175,8 @@ func boardIsLearnedOn(t *testing.T, set *packages.Set) {
 }
 
 // novatrailList is the list of modules of the deployment novatrail: the check
-// board, the essays and the six modules of the course Olympiad Maths.
-var novatrailList = []formatv0.ModuleID{boardModule, essayModule, courseModule, "novatrail/olympiad-tasks-2",
+// board and the six modules of the course Olympiad Maths.
+var novatrailList = []formatv0.ModuleID{boardModule, courseModule, "novatrail/olympiad-tasks-2",
 	"novatrail/olympiad-tasks-3", "novatrail/olympiad-tasks-4", "novatrail/olympiad-tasks-5", "novatrail/olympiad-tasks-6"}
 
 // novatrailCatalog reads the pinned release again, as serve reads it on
@@ -272,66 +266,4 @@ func tappedWithQuestion(t *testing.T, pkg *modulepackage.Package, pool []string)
 	}
 	t.Fatalf("no task of the pool of %s is tapped whole with a leading question", pkg.View.Manifest.ID)
 	return formatv0.Task{}, nil, nil
-}
-
-// essayModule is the module of the pinned release whose tasks with a rubric are
-// essays on a handwriting sheet, beside tasks a tap checks.
-const essayModule = "novatrail/english-essays"
-
-// essaysAreLearnedOn walks an adult's path on the module of essays in the dev
-// mode, on the stub of tutor, which admits an essay and its assessment where
-// the gate admits a sheet: every task and lesson of it reaches the engine for
-// an adult, it connects, and every task of it with a rubric begins, a wide crop
-// of its sheet ends in feedback — the stub's text read, its marks, and its
-// words, which pass the leak check and the rule of feedback on each task —, and
-// "Done" closes it with the criteria of its rubric.
-func essaysAreLearnedOn(t *testing.T, set *packages.Set) {
-	pkg, ok := set.Current(essayModule)
-	if !ok {
-		t.Fatalf("the pinned release gives %s no current version", essayModule)
-	}
-	g := stubGate(t)
-	w := worldOn(t, set, g, []learning.Option{learning.WithTutor(tutorstub.New(g))})
-	pool, lessons, err := w.service.Candidates(pkg, formatv0.AgeCategoryAdult, "")
-	if err != nil || len(pool) != len(pkg.View.Tasks) || lessons != len(pkg.View.Lessons) {
-		t.Errorf("the engine gets %d tasks of %d and %d lessons of %d of %s, %v; want all", len(pool), len(pkg.View.Tasks),
-			lessons, len(pkg.View.Lessons), essayModule, err)
-	}
-	l := w.learner(t)
-	if _, err := w.modules.ConnectModule(l.ctx, &v1.ConnectModuleRequest{ProfileId: l.adult, ModuleId: essayModule}); err != nil {
-		t.Fatal(err)
-	}
-	essays := 0
-	for _, id := range slices.Sorted(maps.Keys(pkg.View.Tasks)) {
-		task := pkg.View.Tasks[id]
-		criteria := 0
-		for _, item := range task.Items {
-			for _, slot := range item.AnswerSlots {
-				criteria += len(slot.Check.Criteria)
-			}
-		}
-		if criteria == 0 {
-			continue
-		}
-		essays++
-		begun, err := w.learning.BeginAttempt(l.ctx, &v1.BeginAttemptRequest{ProfileId: l.adult, IdempotencyKey: uuid.NewString(),
-			Start: &v1.BeginAttemptRequest_ChoiceId{ChoiceId: w.choiceOf(t, l.adult, essayModule, string(id))}})
-		if err != nil {
-			t.Errorf("BeginAttempt %s: %v", id, err)
-			continue
-		}
-		attempt := begun.GetAttempt().GetAttemptId()
-		res, err := w.attempts.SubmitEssay(l.ctx, &v1.SubmitEssayRequest{ProfileId: l.adult, AttemptId: attempt,
-			IdempotencyKey: uuid.NewString(), Crop: pngOf(t, 40, 10)})
-		if err != nil || res.GetEnd() != v1.SubmissionEnd_SUBMISSION_END_FEEDBACK || res.GetText() == "" || res.GetFeedback() == "" {
-			t.Errorf("a wide essay of %s = %v, %v; want feedback with the text and the stub's words", id, res, err)
-		}
-		done, err := w.attempts.Done(l.ctx, &v1.DoneRequest{ProfileId: l.adult, AttemptId: attempt})
-		if err != nil || len(done.GetSolved().GetCriteria()) != criteria || w.closeOf(t, attempt) != "done" {
-			t.Errorf("Done of %s = %v, %v; want its %d criteria and the attempt closed done", id, done, err, criteria)
-		}
-	}
-	if essays == 0 {
-		t.Errorf("%s holds no task with a rubric", essayModule)
-	}
 }

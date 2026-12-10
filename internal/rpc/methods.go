@@ -95,8 +95,6 @@ var methods = map[string]rule{
 
 	apiv1connect.AttemptServiceSubmitWorkProcedure:            toLearn,
 	apiv1connect.AttemptServiceGetCheckProgressProcedure:      toLearn,
-	apiv1connect.AttemptServiceSubmitEssayProcedure:           toLearn,
-	apiv1connect.AttemptServiceDoneProcedure:                  toLearn,
 	apiv1connect.AttemptServiceGetRungWordsProcedure:          toLearn,
 	apiv1connect.AttemptServiceGetCorrectAnswerWordsProcedure: toLearn,
 	apiv1connect.AttemptServiceExplainDifferentlyProcedure:    toLearn,
@@ -165,5 +163,7 @@ var methods = map[string]rule{
 var noLongerHeld = []string{
 	apiv1connect.AttemptServiceBeginStepProcedure,
 	apiv1connect.AttemptServiceShowSolutionProcedure,
+	apiv1connect.AttemptServiceSubmitEssayProcedure,
+	apiv1connect.AttemptServiceDoneProcedure,
 	apiv1connect.PackageServiceGetSolvingStepsProcedure,
 }

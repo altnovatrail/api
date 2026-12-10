@@ -1,11 +1,10 @@
 // Package learning runs attempts of tasks: their beginning, the open attempt,
 // the submission of the work and its verdict by module-kit, on the options
-// tapped and on what tutor read, the submission of an essay and its feedback by
-// the rubric, "Done", the hint ladder with the tutor's words and their fallback
-// texts, grown-up mode, lesson runs with their segments, and the tasks from the
-// learner's paper, found on the photo of a page. It answers the methods of LearningService,
-// AttemptService and PaperService, and keeps the stored works of WorkService
-// too, whose kind is the attempt's task's.
+// tapped and on what tutor read, the hint ladder with the tutor's words and
+// their fallback texts, grown-up mode, lesson runs with their segments, and the
+// tasks from the learner's paper, found on the photo of a page. It answers the
+// methods of LearningService, AttemptService and PaperService, and keeps the
+// stored works of WorkService too, whose kind is the attempt's task's.
 //
 // Every request is a learning request on a profile, whose right the checks hold
 // before it, and a profile whose consent is not confirmed is refused. An
@@ -57,10 +56,6 @@ type Service struct {
 	// admits says whether a kind of call that reads the work is admitted: the
 	// gate's tutor.
 	admits admitter
-	// essay reads the essay of a task with a rubric, and assessor assesses its
-	// text by the criteria: the gate's tutor.
-	essay    essayReader
-	assessor rubricAssessor
 	// finder finds the tasks on the photo of a page from paper: the gate's tutor.
 	finder taskFinder
 	// paper reads the statement of a task from paper, solves it and reads the work
@@ -144,21 +139,16 @@ func OffDeployment() Option { return func(s *Service) { s.offDeployment = true }
 // call of a model of the account returned and cost, wherever it was made.
 func WithDebug(d *debug.Store) Option { return func(s *Service) { s.debug = d } }
 
-// WithTutor is what reads the sheets and the essays,
-// assesses the essays by their rubrics, words the tutor's words, those after a
+// WithTutor is what reads the sheets, words the tutor's words, those after a
 // correct answer too, finds the tasks on the photo of a page, checks a task
 // from paper, words its tutor's words, draws its act of grown-up mode and
-// writes the portrait's letter, and
-// says which kinds of reading are admitted, in place of the gate's tutor: the
-// dev mode's stub, which calls no provider and admits an essay and its
-// assessment itself.
+// writes the portrait's letter, and says which kinds of reading are admitted,
+// in place of the gate's tutor: the dev mode's stub, which calls no provider.
 func WithTutor(t interface {
 	sheetReader
 	wordsTeller
 	correctTeller
 	admitter
-	essayReader
-	rubricAssessor
 	taskFinder
 	paperChecker
 	paperTeller
@@ -166,8 +156,8 @@ func WithTutor(t interface {
 	letterWriter
 }) Option {
 	return func(s *Service) {
-		s.reader, s.teller, s.praiser, s.admits, s.essay, s.assessor, s.finder, s.paper, s.paperWords, s.drawer, s.letters, s.stubbed =
-			t, t, t, t, t, t, t, t, t, t, t, true
+		s.reader, s.teller, s.praiser, s.admits, s.finder, s.paper, s.paperWords, s.drawer, s.letters, s.stubbed =
+			t, t, t, t, t, t, t, t, t, true
 	}
 }
 
@@ -225,7 +215,7 @@ func (g gateTutor) WriteLetter(ctx context.Context, r tutor.LetterRequest, _ str
 // engine, which every choice keeps.
 func New(set *packages.Set, gate *admission.Gate, opts ...Option) (*Service, error) {
 	s := &Service{set: set, reader: gateTutor{gate}, teller: gateTutor{gate}, praiser: gateTutor{gate},
-		admits: gateTutor{gate}, essay: gateTutor{gate}, assessor: gateTutor{gate},
+		admits: gateTutor{gate},
 		finder: gateTutor{gate}, paper: gateTutor{gate}, paperWords: gateTutor{gate}, drawer: gateTutor{gate}, letters: gateTutor{gate}, texts: legal.Spec(), now: time.Now, moduleKit: version.ModuleKit(),
 		engine: version.Engine(), goingFor: config.DefaultRequestTimeout,
 		paperGoingFor: config.DefaultPaperRequestTimeout, grownUpGoingFor: config.DefaultGrownUpRequestTimeout}
@@ -264,9 +254,10 @@ type LearningService struct {
 func (s *Service) Learning(db rpc.DB) *LearningService { return &LearningService{s: s.on(db)} }
 
 // AttemptService is the requests on an attempt: the submission of the work,
-// "Done", the hint ladder and grown-up mode. BeginStep and ShowSolution, which
-// no screen asks any more, answer unimplemented: the checks before the handler
-// know neither.
+// the hint ladder and grown-up mode. SubmitEssay and Done, which the contract
+// keeps as no longer used, and BeginStep and ShowSolution, which no screen asks
+// any more, answer unimplemented: the checks before the handler know none of
+// them.
 type AttemptService struct {
 	apiv1connect.UnimplementedAttemptServiceHandler
 	s *Service
@@ -433,7 +424,6 @@ const (
 	closeLeft      = "left"
 	closeUnchecked = "unchecked"
 	closeAbandoned = "abandoned"
-	closeDone      = "done"
 )
 
 // closeReasons is each close reason of the schema in the contract's words.
@@ -444,7 +434,6 @@ var closeReasons = map[string]v1.CloseReason{
 	closeAbandoned: v1.CloseReason_CLOSE_REASON_ABANDONED,
 	closeUnchecked: v1.CloseReason_CLOSE_REASON_UNCHECKED,
 	"not_suitable": v1.CloseReason_CLOSE_REASON_NOT_SUITABLE,
-	closeDone:      v1.CloseReason_CLOSE_REASON_DONE,
 }
 
 // refused answers what a request met: a refusal of the contract as it is, the
@@ -472,7 +461,7 @@ func refused(ctx context.Context, err error) error {
 	case errors.Is(err, errPackageUnknown):
 		return rpc.Refuse(ctx, connect.CodeUnavailable, v1.Cause_CAUSE_PACKAGE_UNKNOWN)
 	case errors.Is(err, store.ErrPaper):
-		// A task from paper has no rubric, no open view and no stored work.
+		// A task from paper has no open view and no stored work.
 		return connect.NewError(connect.CodeInvalidArgument, "an attempt of a task from paper")
 	case errors.Is(err, store.ErrChoiceBegun):
 		return rpc.Refuse(ctx, connect.CodeAlreadyExists, v1.Cause_CAUSE_ALREADY_EXISTS)

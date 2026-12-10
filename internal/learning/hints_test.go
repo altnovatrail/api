@@ -176,14 +176,6 @@ func TestAHintBeforeTheFirstWrongAnswerGivesTheTechniquesAndTheQuestion(t *testi
 		t.Errorf("recorded: techniques %v, question %v (%v); want neither", techniques, leading, err)
 	}
 
-	// A task with a rubric gives the techniques, whatever.
-	story := w.attempt(t, l.adult, string(w.current.Digest), "story")
-	if res := w.hint(t, l, l.adult, story); res.GetTechniques() == nil || res.GetLeadingQuestion() != "" {
-		t.Errorf("the hint of a task with a rubric = %v", res)
-	}
-	w.exec(t, `UPDATE attempts SET close_reason = 'left', closed_at = now() WHERE id = $1`, story)
-	_, err = w.attempts.GetHint(l.ctx, &v1.GetHintRequest{ProfileId: l.adult, AttemptId: story})
-	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_ATTEMPT_CLOSED)
 }
 
 // The fallback text of a rung follows the chain of the format, on the first
@@ -313,10 +305,7 @@ func TestTheWordsOfARungWithNoModelAdmittedAreItsFallbackText(t *testing.T) {
 	_, err = w.rungWords(l, l.child, a, 4)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 
-	// A task with a rubric has no rung, and a closed attempt is closed.
-	story := w.attempt(t, l.adult, string(w.current.Digest), "story")
-	_, err = w.rungWords(l, l.adult, story, 0)
-	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_RUNG)
+	// A closed attempt is closed.
 	w.begin(t, l, l.child, "pick")
 	_, err = w.rungWords(l, l.child, a, 4)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_ATTEMPT_CLOSED)

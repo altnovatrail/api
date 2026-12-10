@@ -110,8 +110,7 @@ func TestAQuestionOnPaperIsOneCallOfTheWords(t *testing.T) {
 // its answer slot, which the learner never sees, with no value read, no rung
 // before a wrong answer and the hints given, in the module's language of
 // explanations, with no Check. Words that give the key away are the opening
-// question's fallback text with no outcome, by the module's own leak check. An
-// essay refuses the question.
+// question's fallback text with no outcome, by the module's own leak check.
 func TestAQuestionOnATaskOfAModuleIsTheSameCall(t *testing.T) {
 	t.Parallel()
 
@@ -155,13 +154,6 @@ func TestAQuestionOnATaskOfAModuleIsTheSameCall(t *testing.T) {
 		t.Errorf("words with the key = %v, %v; want the opening question's fallback text, no outcome", leaked, err)
 	}
 
-	other := w.learner(t)
-	story := w.begin(t, other, other.adult, "story").GetAttemptId()
-	_, err = w.attempts.AskTutor(other.ctx, &v1.AskTutorRequest{ProfileId: other.adult, AttemptId: story, IdempotencyKey: uuid.NewString(),
-		Question: "What do I write?"})
-	if connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Errorf("a question on an essay: %v, want invalid_argument", err)
-	}
 }
 
 // A question on a task from paper whose attempt keeps no Check checks the work

@@ -1,7 +1,7 @@
-id: essay
+id: telling
 title: Telling a story
-skills: [telling]
+skills: [telling, adding]
 segments:
   - explanation:
       - text: A story about sharing tells who gets what.
-  - task: story
+  - task: table

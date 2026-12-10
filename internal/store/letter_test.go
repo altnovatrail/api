@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altnovatrail/spec/types/exportv11"
+	"github.com/altnovatrail/spec/types/exportv12"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
@@ -28,7 +28,7 @@ func TestAProfileKeepsItsLastLetter(t *testing.T) {
 	letter := func(written time.Time, hard string, books ...store.LetterBook) store.Letter {
 		return store.Letter{Paragraphs: [][]store.LetterPiece{{{Text: "Most in "}, {Text: "Adding", Skill: "example/m/skill/adding"}},
 			{{Text: "Hard in "}, {Text: "numbers", Area: "numbers"}}, {{Text: "Advice."}}},
-			Books: books, HardSkill: hard, WrittenAt: written, Language: "ru-RU", TaskCount: 12, EssayCount: 1}
+			Books: books, HardSkill: hard, WrittenAt: written, Language: "ru-RU", TaskCount: 12}
 	}
 	replace := func(basedOn *time.Time, l store.Letter) bool {
 		t.Helper()
@@ -110,9 +110,6 @@ func TestTheTasksAfterALetterAreThoseClosedAfterIt(t *testing.T) {
 	var have []string
 	for _, p := range got {
 		have = append(have, p.ID)
-		if p.Essay {
-			t.Errorf("the attempt %s is an essay", p.ID)
-		}
 	}
 	if want := []string{ids["after"], ids["wrong"]}; !reflect.DeepEqual(have, want) {
 		t.Errorf("the tasks after = %v, want %v", have, want)
@@ -166,7 +163,7 @@ func TestTheExportCarriesTheLetter(t *testing.T) {
 		if _, err := store.ReplaceLetter(t.Context(), tx, r.profile, nil, store.Letter{Paragraphs: [][]store.LetterPiece{
 			{{Text: "Most in "}, {Text: "Adding", Skill: "example/m/skill/adding"}}, {{Text: "Hard in "}, {Text: "numbers", Area: "numbers"}},
 			{{Text: "Advice."}}}, Books: []store.LetterBook{{Module: "example/m", Title: "One", Author: "A. Example", Why: "Why."}},
-			HardSkill: "example/m/skill/adding", WrittenAt: at, Language: "ru-RU", TaskCount: 12, EssayCount: 1}); err != nil {
+			HardSkill: "example/m/skill/adding", WrittenAt: at, Language: "ru-RU", TaskCount: 12}); err != nil {
 			return err
 		}
 		_, err := store.WriteReport(t.Context(), tx, r.account, r.profile, store.Report{Reply: "portrait_letter", Words: "The letter.",
@@ -176,7 +173,7 @@ func TestTheExportCarriesTheLetter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var p exportv11.Profile
+	var p exportv12.Profile
 	if err := pgx.BeginFunc(t.Context(), r.pool, func(tx pgx.Tx) error {
 		e, err := store.ExportProfile(t.Context(), tx, r.account, r.profile)
 		p = e.Profile
@@ -185,18 +182,18 @@ func TestTheExportCarriesTheLetter(t *testing.T) {
 		t.Fatal(err)
 	}
 	skill, area, hard := "example/m/skill/adding", "numbers", "example/m/skill/adding"
-	want := &exportv11.PortraitLetter{Paragraphs: []exportv11.LetterParagraph{
-		{Pieces: []exportv11.LetterPiece{{Text: "Most in "}, {Text: "Adding", Skill: &skill}}},
-		{Pieces: []exportv11.LetterPiece{{Text: "Hard in "}, {Text: "numbers", Area: &area}}},
-		{Pieces: []exportv11.LetterPiece{{Text: "Advice."}}},
-	}, Books: []exportv11.LetterBook{{ModuleID: "example/m", Title: "One", Author: "A. Example", Why: "Why."}},
-		HardSkill: &hard, WrittenAt: "2026-06-10T12:00:00Z", TaskCount: 12, EssayCount: 1, Language: "ru-RU"}
+	want := &exportv12.PortraitLetter{Paragraphs: []exportv12.LetterParagraph{
+		{Pieces: []exportv12.LetterPiece{{Text: "Most in "}, {Text: "Adding", Skill: &skill}}},
+		{Pieces: []exportv12.LetterPiece{{Text: "Hard in "}, {Text: "numbers", Area: &area}}},
+		{Pieces: []exportv12.LetterPiece{{Text: "Advice."}}},
+	}, Books: []exportv12.LetterBook{{ModuleID: "example/m", Title: "One", Author: "A. Example", Why: "Why."}},
+		HardSkill: &hard, WrittenAt: "2026-06-10T12:00:00Z", TaskCount: 12, Language: "ru-RU"}
 	if !reflect.DeepEqual(p.PortraitLetter, want) {
 		t.Errorf("the letter exported = %+v, want %+v", p.PortraitLetter, want)
 	}
 	var letterReports int
 	for _, report := range p.ProblemReports {
-		if report.Reply == exportv11.ProblemReportReplyPortraitLetter && report.AttemptID == nil && report.Rung == nil {
+		if report.Reply == exportv12.ProblemReportReplyPortraitLetter && report.AttemptID == nil && report.Rung == nil {
 			letterReports++
 		}
 	}

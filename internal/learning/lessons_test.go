@@ -77,7 +77,7 @@ func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 	w := newWorld(t)
 	l := w.learner(t)
 	res := w.lessons(t, l, l.child)
-	if got := listed(res); got != "basics NEW 0; essay NEW 0" || res.GetTileLesson() != module+"/lesson/basics" ||
+	if got := listed(res); got != "basics NEW 0; telling NEW 1" || res.GetTileLesson() != module+"/lesson/basics" ||
 		res.GetLessons()[0].GetTitle() != "Choosing and adding" || res.GetLessons()[0].GetSegments() != 5 {
 		t.Errorf("the lessons = %s, tile %s, %v", got, res.GetTileLesson(), res.GetLessons())
 	}
@@ -87,14 +87,14 @@ func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 			t.Errorf("the tier of %s = %d, want 1", m.GetLesson(), m.GetTier())
 		}
 	}
-	if got := techniques(res); got != "basics compare-tens; essay " {
-		t.Errorf("the techniques = %s, want basics its own and essay none", got)
+	if got := techniques(res); got != "basics compare-tens; telling " {
+		t.Errorf("the techniques = %s, want basics its own and telling none", got)
 	}
-	if got := listed(w.lessons(t, l, l.adult)); got != "basics NEW 0; essay NEW 0; grown NEW 0" {
+	if got := listed(w.lessons(t, l, l.adult)); got != "basics NEW 0; grown NEW 0; telling NEW 1" {
 		t.Errorf("the adult's lessons = %s, want grown too", got)
 	}
 
-	run := w.open(t, l, l.child, "essay").GetLessonRunId()
+	run := w.open(t, l, l.child, "telling").GetLessonRunId()
 	basics := w.open(t, l, l.child, "basics").GetLessonRunId()
 	a, err := w.segment(l, l.child, basics, 2)
 	if err != nil {
@@ -105,7 +105,7 @@ func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 	}
 	before := w.rows(t, l.child)
 	res = w.lessons(t, l, l.child)
-	if got := listed(res); got != "basics OPEN 0 [2]; essay OPEN 0" || res.GetTileLesson() != module+"/lesson/basics" {
+	if got := listed(res); got != "basics OPEN 0 [2]; telling OPEN 1" || res.GetTileLesson() != module+"/lesson/basics" {
 		t.Errorf("with two open runs = %s, tile %s; want both open, the tile on the one begun last", got, res.GetTileLesson())
 	}
 	if after := w.rows(t, l.child); after != before {
@@ -122,14 +122,14 @@ func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 		VALUES ($1, $2, $3, '0.9.0', $4, $5)`, l.child, module+"/lesson/withdrawn", module, string(w.earlier.Digest),
 		w.lessonChoice(t, l.child, "withdrawn"))
 	res = w.lessons(t, l, l.child)
-	if got := listed(res); got != "basics PASSED 0; essay PASSED 0; grown OPEN 1" || res.GetTileLesson() != module+"/lesson/grown" {
+	if got := listed(res); got != "basics PASSED 0; telling PASSED 1; grown OPEN 2" || res.GetTileLesson() != module+"/lesson/grown" {
 		t.Errorf("passed = %s, tile %s", got, res.GetTileLesson())
 	}
-	if got := techniques(res); got != "basics compare-tens; essay ; grown count-on" {
+	if got := techniques(res); got != "basics compare-tens; telling ; grown count-on" {
 		t.Errorf("the techniques = %s, want the open run's lesson its own too", got)
 	}
 	w.exec(t, `UPDATE lesson_runs SET end_reason = 'abandoned', ended_at = now() WHERE lesson_id = $1`, module+"/lesson/grown")
-	if res := w.lessons(t, l, l.child); listed(res) != "basics PASSED 0; essay PASSED 0" || res.GetTileLesson() != module+"/lesson/basics" {
+	if res := w.lessons(t, l, l.child); listed(res) != "basics PASSED 0; telling PASSED 1" || res.GetTileLesson() != module+"/lesson/basics" {
 		t.Errorf("every lesson passed = %s, tile %s; want the first", listed(res), res.GetTileLesson())
 	}
 }
@@ -153,7 +153,7 @@ func TestAnOpenRunsLessonGivesTheTechniqueOfItsPackage(t *testing.T) {
 	w.exec(t, `INSERT INTO lesson_runs (profile_id, lesson_id, module_id, module_version, package_digest, choice_id)
 		VALUES ($1, $2, $3, '1.0.0', $4, $5)`, l.child, module+"/lesson/grown", module, string(current.Digest),
 		w.lessonChoice(t, l.child, "grown"))
-	if got := techniques(w.lessons(t, l, l.child)); got != "basics compare-tens; essay ; grown count-on" {
+	if got := techniques(w.lessons(t, l, l.child)); got != "basics compare-tens; telling ; grown count-on" {
 		t.Errorf("the techniques = %s, want grown's of its run's package", got)
 	}
 }

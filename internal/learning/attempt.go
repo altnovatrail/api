@@ -21,7 +21,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/altnovatrail/api/internal/debug"
-	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/quota"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
@@ -257,16 +256,13 @@ type sending struct {
 }
 
 // sent checks the submission's form on the attempt h, before anything is
-// called: a task with a rubric goes as an essay; the work goes when AI reads a
+// called: the work goes when AI reads a
 // slot, and only then, as the crop of a sheet in PNG — the boxes of a workbook
 // page, which no task is solved on, are refused —; and every tap must be of a
 // slot bound choice, in order and once, but the one option of the answer
 // options tapped with no work, which goes alone. act is the request's action of the
 // debug mode, which the route of the reading carries.
 func (s *Service) sent(ctx context.Context, h held, req *v1.SubmitWorkRequest, category formatv0.AgeCategory, act *debug.Action) (sending, error) {
-	if rubric(h.task) {
-		return sending{}, rpc.Malformed("attempt_id")
-	}
 	out := sending{attemptID: h.row.ID, task: h.task, ai: !byTap(h.task), values: map[string]string{}}
 	switch option, ok, err := optionTapped(h, req); {
 	case err != nil:
@@ -458,92 +454,6 @@ var limitCauses = map[tutor.LimitReason]v1.LimitCause{
 	tutor.LimitTier:    v1.LimitCause_LIMIT_CAUSE_TIER,
 	tutor.LimitBalance: v1.LimitCause_LIMIT_CAUSE_BALANCE,
 	tutor.LimitBilling: v1.LimitCause_LIMIT_CAUSE_PAYMENT,
-}
-
-// Done ends an attempt of a task with a rubric by the learner's "Done": once it
-// has a submission, however that ended, the attempt is closed "done" in one
-// transaction, with no evidence, and the answer is the task solved — the
-// criteria of its rubric and its solution, if it has one — and what comes next:
-// in a lesson the segment after its own, which "done" ends, and outside a
-// lesson the engine's choice. A task with a verdict takes no "Done", and an
-// attempt with no submission yet is "no submission". It carries no key: a
-// repeat on an attempt closed "done" gets the same answer, by the state of the
-// attempt, with the choice the close gave; one closed otherwise is "closed". A
-// provider named for a learner who is not an adult is refused, as at every
-// request whose answer may give an engine's choice.
-func (a *AttemptService) Done(ctx context.Context, req *v1.DoneRequest) (*v1.DoneResponse, error) {
-	s := a.s
-	category, err := s.learner(ctx, req.GetProfileId())
-	if err != nil {
-		return nil, err
-	}
-	if err := ownKeyFits(ctx, category, req.GetOwnKeyProvider() != ""); err != nil {
-		return nil, err
-	}
-	profileID, ownKey := req.GetProfileId(), req.GetOwnKeyProvider()
-	var answer *v1.DoneResponse
-	err = s.write(ctx, func(tx pgx.Tx, now time.Time) error {
-		h, err := s.hold(ctx, tx, profileID, req.GetAttemptId(), now)
-		var closed *closedError
-		if errors.As(err, &closed) && closed.reason == closeDone {
-			answer, err = s.doneAgain(ctx, tx, profileID, closed.row, category, ownKey, now)
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		if !rubric(h.task) {
-			return rpc.Malformed("attempt_id")
-		}
-		switch submitted, err := store.Submitted(ctx, tx, profileID, h.row.ID); {
-		case err != nil:
-			return err
-		case !submitted:
-			return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_SUBMISSION)
-		}
-		out, err := solved(h.pkg, h.task)
-		if err != nil {
-			return err
-		}
-		// The model gives an attempt with a rubric no evidence (О-17): the close
-		// settles only what the profile's other closed attempts owe.
-		if err := s.close(ctx, tx, profileID, h.row.ID, closeDone, now); err != nil {
-			return err
-		}
-		next, err := s.nextAfter(ctx, tx, profileID, h.row, category, ownKey, now, false, nil)
-		answer = &v1.DoneResponse{Solved: out, Next: next}
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return answer, nil
-}
-
-// doneAgain is the answer of "Done" again on the profile's attempt row, held
-// and closed "done": the task solved, of the package and the instance it went
-// on, and what came next, which the close gave and the engine is not asked
-// again. A package the index does not know is errPackageUnknown, as for a
-// request on an open attempt.
-func (s *Service) doneAgain(ctx context.Context, tx pgx.Tx, profileID string, row store.Attempt, category formatv0.AgeCategory, ownKey string, now time.Time) (*v1.DoneResponse, error) {
-	digest := formatv0.Digest(row.PackageDigest)
-	if s.set.Status(digest) == packages.Unknown {
-		return nil, errPackageUnknown
-	}
-	pkg := s.set.Packages[digest]
-	task, err := instanceAgain(pkg, formatv0.TaskID(row.TaskID), row.Instance)
-	if err != nil {
-		return nil, err
-	}
-	out, err := solved(pkg, task)
-	if err != nil {
-		return nil, err
-	}
-	next, err := s.nextAfter(ctx, tx, profileID, row, category, ownKey, now, true, nil)
-	if err != nil {
-		return nil, err
-	}
-	return &v1.DoneResponse{Solved: out, Next: next}, nil
 }
 
 // maxCropSide is the longest side of a crop that tutor reads, in pixels: a crop

@@ -50,7 +50,7 @@ type asking struct {
 }
 
 // AskTutor answers a question of the learner's own about a task from paper or
-// of a module but an essay: one call of the words of a task from paper,
+// of a module: one call of the words of a task from paper,
 // tutor.PaperQuestion — about the first task not correct, with the tasks of the
 // Check the attempt keeps, or about the task of a module, with its statement,
 // solution and key (moduleAsked) —, the rung given, the hints given and the
@@ -153,7 +153,7 @@ func questionTaken(q string, turns []*v1.TutorTurn) error {
 
 // questionAsked checks a question before anything is called — an open attempt
 // of a task from paper, and its work while it keeps no Check, or of a task of a
-// module but an essay — and gives its calls with their reserve: the Check first
+// module — and gives its calls with their reserve: the Check first
 // when the attempt of a task from paper keeps none, then the words. A call not
 // admitted, or a reserve the quota or the limit does not hold, gives the
 // fallback text with the outcome and no call.
@@ -243,12 +243,8 @@ func (s *Service) questionAsked(ctx context.Context, tx pgx.Tx, req *v1.AskTutor
 // the model sees as it sees a Check's own answer and the learner never does,
 // with no value read, as api keeps none of the learner's answers; the rung of
 // the wrong answers so far, or 0 before the first; the hints given; and the
-// words in the module's language of explanations, as its hints are. An essay
-// has no answer to keep from the learner, and its question is refused.
+// words in the module's language of explanations, as its hints are.
 func (s *Service) moduleAsked(ctx context.Context, tx pgx.Tx, req *v1.AskTutorRequest, q asking, h held, admitted bool) (asking, error) {
-	if rubric(h.task) {
-		return q, rpc.Malformed("attempt_id")
-	}
 	q.module = &h
 	q.paper.language = string(h.pkg.View.Manifest.Languages.Explanation)
 	if !admitted {

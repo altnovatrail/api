@@ -94,18 +94,6 @@ func (d *debugStub) TellCorrectWords(ctx context.Context, c tutor.CorrectRequest
 	return told
 }
 
-func (d *debugStub) ReadEssay(ctx context.Context, r tutor.EssayReading, task formatv0.Task, own string) tutor.EssayRead {
-	read := d.Stub.ReadEssay(ctx, r, task, own)
-	d.recorded("ReadEssay", r.Route, tutor.CallEssay, `{"text": "?"}`, 0)
-	return read
-}
-
-func (d *debugStub) AssessEssay(ctx context.Context, r tutor.RubricAssessment, own string) tutor.RubricAssessed {
-	assessed := d.Stub.AssessEssay(ctx, r, own)
-	d.recorded("AssessEssay", r.Route, tutor.CallRubric, `{"criteria": []}`, 0)
-	return assessed
-}
-
 func (d *debugStub) FindTasks(ctx context.Context, f tutor.TaskFinding, own string) tutor.TasksFound {
 	found := d.Stub.FindTasks(ctx, f, own)
 	d.recorded("FindTasks", f.Route, tutor.CallFinding, `{"tasks": []}`, 0)
@@ -270,7 +258,7 @@ func TestTheDebugModeIsAnAccountsByItsRight(t *testing.T) {
 
 // In the debug mode every call of a model the account's requests make is
 // recorded with its cost, wherever it was made — a task from paper, a task of a
-// module, an essay, grown-up mode —, each request as its action; the models of
+// module, grown-up mode —, each request as its action; the models of
 // the choice serve a task from paper alone. Every method of tutor that calls a
 // model is driven here, so that a request that called one past the record
 // fails the test.
@@ -289,7 +277,7 @@ func TestTheDebugModeRecordsEveryCallOfAModel(t *testing.T) {
 	}
 	// A profile holds one attempt of a module open: each begins before its requests.
 	page := w.beginPage(t, l, l.adult, 1)[0]
-	var none, sum, story, pick string
+	var none, sum, pick string
 	submit := func(width, height int) error {
 		_, err := w.attempts.SubmitWork(l.ctx, &v1.SubmitWorkRequest{ProfileId: l.adult, AttemptId: sum,
 			IdempotencyKey: uuid.NewString(), Work: sheet(pngOf(t, width, height))})
@@ -354,12 +342,6 @@ func TestTheDebugModeRecordsEveryCallOfAModel(t *testing.T) {
 			_, err := w.praised(l, l.adult, sum, sheet(pngOf(t, 40, 10)))
 			return err
 		}, words, &sum, []v1.DebugCallKind{told}, nil},
-		{"SubmitEssay", func() error {
-			story = w.begin(t, l, l.adult, "story").GetAttemptId()
-			_, err := w.attempts.SubmitEssay(l.ctx, &v1.SubmitEssayRequest{ProfileId: l.adult, AttemptId: story,
-				IdempotencyKey: uuid.NewString(), Crop: pngOf(t, 40, 10)})
-			return err
-		}, check, &story, []v1.DebugCallKind{read, v1.DebugCallKind_DEBUG_CALL_KIND_ESSAY_ASSESSMENT}, nil},
 		{"AskGrownUp of a module", func() error {
 			pick = w.begin(t, l, l.adult, "pick").GetAttemptId()
 			_, err := w.grownUp(t, l, l.adult, pick, uuid.NewString(), "Solve it on the sheet")

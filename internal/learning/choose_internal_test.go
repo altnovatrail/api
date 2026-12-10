@@ -104,7 +104,7 @@ func TestThePoolIsWhatABeginningTakes(t *testing.T) {
 		}
 	}
 	if len(m.Lessons) != 1 || m.Lessons[0].ID != "example/choices/lesson/basics" || len(m.Lessons[0].Tasks) != 2 {
-		t.Errorf("the lessons = %+v, want basics alone: grown is the adult's, essay begins nothing", m.Lessons)
+		t.Errorf("the lessons = %+v, want basics alone: grown is the adult's, telling begins nothing", m.Lessons)
 	}
 	if c := madeChoice(store.MadeChoice{}, false); c != nil {
 		t.Errorf("no choice given = %v, want none", c)
@@ -122,8 +122,7 @@ func TestThePoolIsWhatABeginningTakes(t *testing.T) {
 // with no facts closes, leaves the tasks a tap checks and says so, and so does
 // the own key of a provider whose models are not admitted; the adult's own key
 // of Anthropic, which the stage "author" admits, gives the handwriting of a
-// sheet and the lesson of an essay too, whose calls tutor admits there without
-// an eval run, and at the stage "full" none of them.
+// sheet too, and at the stage "full" none of it.
 func TestThePoolGoesByTheRoute(t *testing.T) {
 	t.Parallel()
 
@@ -137,7 +136,7 @@ func TestThePoolGoesByTheRoute(t *testing.T) {
 	}{
 		{"author", "", false, 2, true},
 		{"author", "openai", false, 2, true},
-		{"author", "anthropic", true, 3, false},
+		{"author", "anthropic", true, 2, false},
 		{"full", "anthropic", false, 2, true},
 	} {
 		s := &Service{admits: gateTutor{gateAt(t, tc.rung)}}

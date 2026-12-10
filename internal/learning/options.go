@@ -28,17 +28,16 @@ const (
 // uses of an attempt's seed, so that the order says nothing of the instance.
 const optionsStream = 0x6f7074696f6e73
 
-// answerOptions is the options of the answer of task, an instance, in the
-// order the attempt of seed shows them, the same at every read: none unless
-// the task has exactly one answer slot and it is not bound sheet. A slot bound
-// choice, or a check choice with options, has its options; any other check
-// its key and its trap values not equal to it, the first four distinct ones in
-// the module's order: the module writes every wrong value shown, and the
-// program adds none. Each value is as the module writes it; fewer than two are
-// none.
+// answerOptions is the options of the answer of task, an instance, in the order
+// the attempt of seed shows them, the same at every read: none unless the task
+// has exactly one answer slot. A slot bound choice, or a check choice with
+// options, has its options; any other check its key and its trap values not
+// equal to it, the first four distinct ones in the module's order: the module
+// writes every wrong value shown, and the program adds none. Each value is as
+// the module writes it; fewer than two are none.
 func answerOptions(task formatv0.Task, seed uint64) []string {
 	slot, _, ok := oneSlot(task)
-	if !ok || slot.Binding == string(formatv0.AnswerSlotBindingSheet) {
+	if !ok {
 		return nil
 	}
 	var out []string

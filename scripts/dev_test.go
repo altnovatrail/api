@@ -1,7 +1,7 @@
 // The tests of scripts/dev.sh, the run on the dev projects: its loader of the dev file, the custom
 // token it signs, how it puts a run on the stub of tutor or on the models, and how it tells a task
-// AI reads and an essay, sums the counters of the quota, gives the check's account its tariff,
-// makes the synthetic child of `just dev-app` once and gives a local run production's list of modules.
+// AI reads, sums the counters of the quota, gives the check's account its tariff, makes the
+// synthetic child of `just dev-app` once and gives a local run production's list of modules.
 // They run the script's own functions in bash, with jq and openssl, as the devcontainer and its
 // toolchain stage, where CI runs the tests, have them.
 package scripts_test
@@ -246,35 +246,6 @@ func TestATaskAIReadsIsToldFromOneByTap(t *testing.T) {
 		_, stderr, err := bash(t, nil, `handwritten "`+path+`"`)
 		if (err == nil) != tc.reads {
 			t.Errorf("%s: handwritten = %v, %s; want AI reads it %v", tc.name, err, stderr, tc.reads)
-		}
-	}
-}
-
-// The check knows an essay by its answer slot bound to the sheet, and tells it from a task AI reads
-// anywhere on the sheet and from one checked by tap.
-func TestAnEssayIsTold(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	for _, tc := range []struct {
-		name, task string
-		essay      bool
-	}{
-		{"an essay", `{"canvas":{"kind":"handwriting_sheet"},"items":[{"answer_slots":[{"id":"a","binding":"sheet"}]}]}`, true},
-		{"a sheet read anywhere", `{"canvas":{"kind":"handwriting_sheet"},"items":[{"answer_slots":[{"id":"a","binding":"anywhere"}]}]}`, false},
-		{"slots by tap", `{"items":[{"answer_slots":[{"id":"a","binding":"choice","options":["1","2"]}]}]}`, false},
-	} {
-		start, err := json.Marshal(map[string]any{"attempt_id": "x", "task": map[string]any{"json": []byte(tc.task)}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		path := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "-")+".json")
-		if err := os.WriteFile(path, start, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		_, stderr, err := bash(t, nil, `on_essay "`+path+`"`)
-		if (err == nil) != tc.essay {
-			t.Errorf("%s: on_essay = %v, %s; want an essay %v", tc.name, err, stderr, tc.essay)
 		}
 	}
 }
@@ -590,7 +561,7 @@ func TestALocalRunTakesProductionsListOfModules(t *testing.T) {
 		return path
 	}
 	pinned := write("pinned.json", `{"modules":{"example/number-puzzles":{},"novatrail/grade-3-math":{},"novatrail/check-board":{},`+
-		`"novatrail/english-essays":{},"novatrail/olympiad-tasks-1":{},"novatrail/olympiad-tasks-2":{},"novatrail/olympiad-tasks-3":{},`+
+		`"novatrail/olympiad-tasks-1":{},"novatrail/olympiad-tasks-2":{},"novatrail/olympiad-tasks-3":{},`+
 		`"novatrail/olympiad-tasks-4":{},"novatrail/olympiad-tasks-5":{},"novatrail/olympiad-tasks-6":{}}}`)
 	fewer := write("fewer.json", `{"modules":{"novatrail/olympiad-tasks-1":{},"novatrail/check-board":{},"example/number-puzzles":{}}}`)
 	none := write("none.json", `{"modules":{"example/number-puzzles":{}}}`)
@@ -598,7 +569,7 @@ func TestALocalRunTakesProductionsListOfModules(t *testing.T) {
 	for _, tc := range []struct {
 		name, set, index, want string
 	}{
-		{"the pinned index", "unset API_CATALOG_MODULES", pinned, "novatrail/check-board,novatrail/english-essays," +
+		{"the pinned index", "unset API_CATALOG_MODULES", pinned, "novatrail/check-board," +
 			"novatrail/olympiad-tasks-1,novatrail/olympiad-tasks-2,novatrail/olympiad-tasks-3,novatrail/olympiad-tasks-4," +
 			"novatrail/olympiad-tasks-5,novatrail/olympiad-tasks-6"},
 		{"an index of fewer modules", "unset API_CATALOG_MODULES", fewer, "novatrail/check-board,novatrail/olympiad-tasks-1"},

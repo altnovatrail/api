@@ -16,7 +16,6 @@ var ErrStorageOff = errors.New("store: the storage of the profile's works is off
 // The kinds of a stored work, by the attempt's task.
 const (
 	WorkHandwriting = "handwriting"
-	WorkEssay       = "essay"
 	WorkDrawing     = "drawing"
 )
 

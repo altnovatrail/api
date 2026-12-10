@@ -84,15 +84,15 @@ func TestTheSkillsOfATaskComeInTheOrderOfItsItems(t *testing.T) {
 }
 
 // An attempt names its lesson's title, open or closed, and the titles of its
-// task's skills only once it is solved — by a correct answer, the solution
-// shown or "done"; on a package the image does not hold it names neither.
+// task's skills only once it is solved — by a correct answer or the solution
+// shown; on a package the image does not hold it names neither.
 func TestAnAttemptNamesItsSkillsOnceSolved(t *testing.T) {
 	t.Parallel()
 
 	pkg := packagestest.Own(t, "choices")
 	lesson, at := "example/choices/lesson/basics", time.Now()
 	for reason, solved := range map[string]bool{
-		"": false, closeCorrect: true, closeShown: true, closeDone: true,
+		"": false, closeCorrect: true, closeShown: true,
 		closeLeft: false, closeAbandoned: false, closeUnchecked: false, "not_suitable": false,
 	} {
 		r := store.Record{ModuleID: "example/choices", TaskID: "pick", LessonID: &lesson, StartedAt: at}

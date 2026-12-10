@@ -98,11 +98,9 @@ func TestChooseNextGivesTheEnginesChoice(t *testing.T) {
 
 	w := newWorld(t)
 	l := w.learner(t)
-	// The records the engine reads besides: an attempt with a rubric closed
-	// "Done", and a run on a package the image does not hold, which it does not.
+	// The records the engine reads besides: a run on a package the image does not
+	// hold, which it does not.
 	w.exec(t, `UPDATE profiles SET grade = 2 WHERE id = $1`, l.child)
-	essay := w.attempt(t, l.child, string(w.current.Digest), "story")
-	w.exec(t, `UPDATE attempts SET close_reason = 'done', closed_at = now() WHERE id = $1`, essay)
 	w.exec(t, `INSERT INTO lesson_runs (profile_id, lesson_id, module_id, module_version, package_digest, choice_id, end_reason, ended_at)
 		VALUES ($1, $2, $3, '0.8.0', $4, $5, 'abandoned', now())`, l.child, module+"/lesson/basics", module,
 		"sha256:"+strings.Repeat("0", 64), w.lessonChoice(t, l.child, "basics"))
@@ -287,11 +285,11 @@ func TestAChoiceOnADatabaseThatFailsIsUnavailable(t *testing.T) {
 			l := w.learner(t)
 			// A goal, whose choice across the modules counts the choices before it.
 			w.exec(t, `INSERT INTO goals (profile_id, area, set_at, until) VALUES ($1, 'numbers', now(), now() + interval '30 days')`, l.adult)
-			// An open run of a lesson whose task with a rubric does not begin, whose
+			// An open run of a lesson whose workbook page does not begin, whose
 			// ended segments the choice reads.
 			w.exec(t, `INSERT INTO lesson_runs (profile_id, lesson_id, module_id, module_version, package_digest, choice_id)
-				VALUES ($1, $2, $3, '1.0.0', $4, $5)`, l.adult, module+"/lesson/essay", module, string(w.current.Digest),
-				w.lessonChoice(t, l.adult, "essay"))
+				VALUES ($1, $2, $3, '1.0.0', $4, $5)`, l.adult, module+"/lesson/telling", module, string(w.current.Digest),
+				w.lessonChoice(t, l.adult, "telling"))
 			pick := w.attempt(t, l.adult, string(w.current.Digest), "pick")
 			_, submitErr := w.submit(l, l.adult, pick, tap(1, 1, "three and four"))
 			w.attempt(t, l.adult, string(w.current.Digest), "pick")
@@ -329,10 +327,6 @@ func TestAChildNamesNoProvider(t *testing.T) {
 		},
 		"CompleteLesson": func() error {
 			_, err := w.learning.CompleteLesson(l.ctx, &v1.CompleteLessonRequest{ProfileId: l.child, LessonRunId: run, OwnKeyProvider: own})
-			return err
-		},
-		"Done": func() error {
-			_, err := w.attempts.Done(l.ctx, &v1.DoneRequest{ProfileId: l.child, AttemptId: open, OwnKeyProvider: own})
 			return err
 		},
 	} {

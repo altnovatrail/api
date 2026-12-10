@@ -28,13 +28,12 @@ import (
 const closeShown = "solution_shown"
 
 // GetHint is a hint the learner asks for, with no AI and no work: before the
-// first wrong answer, and on a task with a rubric, the IDs of the task's
-// techniques and its leading question, of the instance the attempt got, when it
-// has one — which the attempt records as given, each only when the task has it,
-// and which is an action on the attempt —; after it, the words
-// of the current rung that the attempt keeps, or its fallback text, with no
-// question. A task from paper has its own (paperHint). It repeats by the
-// attempt's state.
+// first wrong answer, the IDs of the task's techniques and its leading
+// question, of the instance the attempt got, when it has one — which the
+// attempt records as given, each only when the task has it, and which is an
+// action on the attempt —; after it, the words of the current rung that the
+// attempt keeps, or its fallback text, with no question. A task from paper has
+// its own (paperHint). It repeats by the attempt's state.
 func (a *AttemptService) GetHint(ctx context.Context, req *v1.GetHintRequest) (*v1.GetHintResponse, error) {
 	s := a.s
 	if _, err := s.learner(ctx, req.GetProfileId()); err != nil {
@@ -55,7 +54,7 @@ func (a *AttemptService) GetHint(ctx context.Context, req *v1.GetHintRequest) (*
 			answer, err = paperHint(ctx, tx, profileID, h)
 			return err
 		}
-		if h.row.WrongAnswers == 0 || rubric(h.task) {
+		if h.row.WrongAnswers == 0 {
 			question := leadingQuestion(h.task)
 			given := techniques(h.task)
 			if err := store.GiveRequested(ctx, tx, profileID, h.row.ID, len(given) > 0, question != "", now); err != nil {
@@ -285,12 +284,9 @@ func current(named, wrong int, thirdOn bool) bool {
 }
 
 // named checks the wrong answer a request for words names, by its count, on the
-// attempt h: a task with a rubric, or no wrong answer yet, has no rung, and one
-// that is not the last is "not current".
+// attempt h: no wrong answer yet has no rung, and one that is not the last is
+// "not current".
 func named(ctx context.Context, h held, wrongAnswers *int32, thirdOn bool) error {
-	if rubric(h.task) {
-		return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_RUNG)
-	}
 	if wrongAnswers == nil {
 		return rpc.Malformed("wrong_answers")
 	}

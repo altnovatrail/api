@@ -445,8 +445,7 @@ func (s *Service) letterWritten(ctx context.Context, tx pgx.Tx, profileID string
 
 // letterOf is the letter the call of l wrote, as api keeps it.
 func letterOf(l lettering) store.Letter {
-	out := store.Letter{HardSkill: l.answer.HardSkill, WrittenAt: l.at, Language: l.request.Language, TaskCount: l.tasks,
-		EssayCount: l.request.Essays}
+	out := store.Letter{HardSkill: l.answer.HardSkill, WrittenAt: l.at, Language: l.request.Language, TaskCount: l.tasks}
 	for _, para := range l.answer.Paragraphs {
 		pieces := make([]store.LetterPiece, 0, len(para))
 		for _, pc := range para {
@@ -463,7 +462,7 @@ func letterOf(l lettering) store.Letter {
 // letterProto is a letter as the contract gives it.
 func letterProto(l store.Letter) *v1.PortraitLetter {
 	out := &v1.PortraitLetter{HardSkill: l.HardSkill, WrittenAt: timestamppb.New(l.WrittenAt), TaskCount: int32(l.TaskCount),
-		EssayCount: int32(l.EssayCount), Language: l.Language}
+		Language: l.Language}
 	for _, para := range l.Paragraphs {
 		p := &v1.LetterParagraph{}
 		for _, pc := range para {

@@ -469,7 +469,7 @@ func TestTheJobAfterARolloutDeletesWhatAModuleThatLeftHolds(t *testing.T) {
 		VALUES ($1, 'task', 'example/choices', 'pick', $2, 'example/gone/skill/counting') RETURNING id`, profile, goneAttempt)
 	keptAttempt := w.attempt(t, profile, string(choices.Digest), "", "1 minute")
 	if _, err := w.pool.Exec(t.Context(), `INSERT INTO portrait_letters (profile_id, written_at, language, paragraphs, books,
-		hard_skill, task_count, essay_count) VALUES ($1, now(), 'en', '["a", "b", "c"]', '[]', 'example/gone/skill/counting', 1, 0)`,
+		hard_skill, task_count) VALUES ($1, now(), 'en', '["a", "b", "c"]', '[]', 'example/gone/skill/counting', 1)`,
 		profile); err != nil {
 		t.Fatal(err)
 	}

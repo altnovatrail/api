@@ -365,7 +365,7 @@ func TestTheEvidenceHoldsTheAttemptsFacts(t *testing.T) {
 }
 
 // A slot whose check is a time of day is written as its own kind, and one with
-// a rubric, which learner-model does not know, as a kind not given.
+// the state of a widget, which learner-model does not know, as a kind not given.
 func TestATimeOfDayIsItsOwnKind(t *testing.T) {
 	t.Parallel()
 
@@ -378,7 +378,7 @@ func TestATimeOfDayIsItsOwnKind(t *testing.T) {
 	if err != nil || got.Items[0].Slots[0] != (learnermodel.Slot{Check: learnermodel.CheckKindTime}) {
 		t.Errorf("Describe = %+v, %v; want a time of day", got.Items, err)
 	}
-	slots[0].Check.Kind = formatv0.CheckKindRubric
+	slots[0].Check.Kind = formatv0.CheckKindState
 	if got, err := model.Describe(current, task); err != nil || got.Items[0].Slots[0] != (learnermodel.Slot{Check: learnermodel.CheckKindUnspecified}) {
 		t.Errorf("Describe = %+v, %v; want a kind not given", got.Items, err)
 	}
@@ -621,9 +621,8 @@ func TestASettlingFailsWithItsStatements(t *testing.T) {
 // recomputed; a piece of the journal that does not decode, or that the fold
 // refuses, is left out of the state, recomputed or appended; an attempt of a
 // task the package does not have, with a submission that does not decode or of
-// an instance the template does not have stays owed, unwritten. An attempt of a
-// task with a rubric owes none; a module of the engine that is none cannot be
-// read.
+// an instance the template does not have stays owed, unwritten. A module of the
+// engine that is none cannot be read.
 func TestWhatCannotBeReadStopsNothing(t *testing.T) {
 	t.Parallel()
 
@@ -652,7 +651,7 @@ func TestWhatCannotBeReadStopsNothing(t *testing.T) {
 	empty, _ := learnermodel.EncodeState(learnermodel.State{Kind: learnermodel.StateKind})
 	for _, bytes := range [][]byte{{0xff}, refused} {
 		l := newLearner(t, pool, nil)
-		a := l.attempt(t, closed{pkg: current, task: "pick", reason: "done", at: at})
+		a := l.attempt(t, closed{pkg: current, task: "pick", reason: "left", at: at})
 		if _, err := pool.Exec(t.Context(), `INSERT INTO evidence (profile_id, seq, attempt_id, package_digest, module_id, evidence)
 			VALUES ($1, 1, $2, $3, 'example/choices', $4)`, l.profile, a, current.Digest, bytes); err != nil {
 			t.Fatal(err)
@@ -684,13 +683,7 @@ func TestWhatCannotBeReadStopsNothing(t *testing.T) {
 		}
 	}
 
-	essay := newLearner(t, pool, nil)
-	essay.attempt(t, closed{pkg: current, task: "story", reason: "unchecked", at: at})
-	settled := essay.settle(t, m)
-	if journal, _ := essay.journal(t); len(journal) != 0 || settled.Written != 0 {
-		t.Errorf("the attempt of a task with a rubric has evidence: %+v", journal)
-	}
-	if _, err := m.Read(settled, time.Now(), []string{"none"}); err == nil {
+	if _, err := m.Read(cached.settle(t, m), time.Now(), []string{"none"}); err == nil {
 		t.Error("a module of the engine that is no module was read")
 	}
 }

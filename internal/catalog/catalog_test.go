@@ -496,13 +496,13 @@ func TestTheExamplesAndTheCountsOfTasksComeWithoutAToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.GetTaskCount() != 8 {
-		t.Errorf("task_count = %d, want 8", manifest.GetTaskCount())
+	if manifest.GetTaskCount() != 7 {
+		t.Errorf("task_count = %d, want 7", manifest.GetTaskCount())
 	}
 	if manifest.GetLessonCount() != 3 {
 		t.Errorf("lesson_count = %d, want 3", manifest.GetLessonCount())
 	}
-	want := map[string]int32{"comparing": 3, "adding": 5, "telling": 1}
+	want := map[string]int32{"comparing": 3, "adding": 5}
 	if got := manifest.GetSkillTaskCounts(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("skill_task_counts = %v, want %v", got, want)
 	}
@@ -593,7 +593,7 @@ func TestTheExamplesOfEachSkillComeWithoutAToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{"adding": {"pick", "parity", "apples"}, "comparing": {"pairs"}, "telling": {"story"}}
+	want := map[string][]string{"adding": {"pick", "parity", "apples"}, "comparing": {"pairs"}}
 	if len(res.GetSkills()) != len(want) {
 		t.Errorf("GetSkillExamples gives the skills %v, want %v", slices.Sorted(maps.Keys(res.GetSkills())), slices.Sorted(maps.Keys(want)))
 	}

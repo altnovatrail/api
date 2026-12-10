@@ -80,14 +80,14 @@ func answer(wrong int32, verdict, value string) []byte {
 var choices *modulepackage.Package
 
 // The export of a profile with an attempt, its submissions, its evidence and
-// its state, an essay with the marks of its feedback by number, a lesson run, a
-// choice, the storage of works, two stored works, a problem report, an adult's
-// correction of a level — named by its correction_id —, a goal for the tutor
-// and its goal set — by its goal_set_id, of no module and no package —, the open attempts of a
-// page from paper, with its verdicts but none of its Check, and a closed one, which api keeps nothing of, and of its account, is api.zip whose
-// every file passes its schema of spec's part export/ and keeps its rules of
-// the layout and the .proto files. A stored work is written newest first, named
-// without its bytes.
+// its state, a lesson run, a choice, the storage of works, two stored works, a
+// problem report, an adult's correction of a level — named by its correction_id
+// —, a goal for the tutor and its goal set — by its goal_set_id, of no module
+// and no package —, the open attempts of a page from paper, with its verdicts
+// but none of its Check, and a closed one, which api keeps nothing of, and of
+// its account, is api.zip whose every file passes its schema of spec's part
+// export/ and keeps its rules of the layout and the .proto files. A stored work
+// is written newest first, named without its bytes.
 func TestTheExportPassesItsSchemas(t *testing.T) {
 	t.Parallel()
 
@@ -168,20 +168,6 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		Outcome: &v1.Outcome{Cause: v1.Cause_CAUSE_AI_FAILURE}})
 	exec(`INSERT INTO submissions (profile_id, attempt_id, number, answer, observation) VALUES ($1, $2, 1, $3, $4)`, profile, gone, unreadable, observation)
 	exec(`UPDATE attempts SET close_reason = 'correct', closed_at = now() WHERE id = $1`, attempt)
-	// An essay closed "done": feedback with the marks of its two criteria, and a
-	// sheet that could not be read, each with its answer of no text.
-	var essay string
-	if err := pool.QueryRow(ctx, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version, module_format_version,
-			module_kit_version, task_id, seed, previous_attempt_id, close_reason, closed_at)
-		VALUES ($1, $2, $3, $4, '0.4', 'v0.3.0', 'story', 7, $5, 'done', now()) RETURNING id`,
-		profile, string(choices.Digest), string(choices.View.Manifest.ID), string(choices.Inventory.Version), attempt).Scan(&essay); err != nil {
-		t.Fatal(err)
-	}
-	fed, _ := proto.Marshal(&v1.SubmitEssayResponse{End: v1.SubmissionEnd_SUBMISSION_END_FEEDBACK})
-	blank, _ := proto.Marshal(&v1.SubmitEssayResponse{End: v1.SubmissionEnd_SUBMISSION_END_UNREADABLE, Reason: "blank"})
-	exec(`INSERT INTO submissions (profile_id, attempt_id, number, answer, essay_end, marks, words_source)
-		VALUES ($1, $2, 1, $3, 'feedback', ARRAY['met', 'not_met'], 'model'), ($1, $2, 2, $4, 'unreadable', NULL, NULL)`,
-		profile, essay, fed, blank)
 	exec(`INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, rung, words, kind, text, created_at)
 		VALUES ($1, $2, $3, 'rung', 1, 'The words of the rung.', 'unclear', '', now())`, account, profile, attempt)
 	exec(`INSERT INTO work_storage_consents (profile_id, giver, text_version, on_at, off_at) VALUES ($1, 'owner', 1, now(), now())`, profile)
@@ -306,7 +292,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 			{{Text: "It was hard in "}, {Text: "numbers", Area: "numbers"}, {Text: "."}},
 			{{Text: "Keep a few tasks a day."}},
 		}, Books: []store.LetterBook{{Module: module, Title: "A Book of Sums", Author: "A. Writer", Why: "It adds by steps."}},
-			HardSkill: module + "/skill/adding", WrittenAt: time.Now(), Language: "en", TaskCount: 12, EssayCount: 1})
+			HardSkill: module + "/skill/adding", WrittenAt: time.Now(), Language: "en", TaskCount: 12})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -344,7 +330,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	}
 	letter, ok := got["portrait_letter"].(map[string]any)
 	if !ok || len(letter["paragraphs"].([]any)) != 3 || len(letter["books"].([]any)) != 1 || letter["hard_skill"] != module+"/skill/adding" ||
-		letter["language"] != "en" || letter["task_count"] != float64(12) || letter["essay_count"] != float64(1) || letter["written_at"] == nil {
+		letter["language"] != "en" || letter["task_count"] != float64(12) || letter["essay_count"] != nil || letter["written_at"] == nil {
 		t.Fatalf("the portrait's letter = %v", got["portrait_letter"])
 	}
 	if p := letter["paragraphs"].([]any)[1].(map[string]any)["pieces"].([]any)[1].(map[string]any); p["area"] != "numbers" || p["skill"] != nil {
@@ -367,8 +353,8 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	// The profile's goal is the one in force, its area with its month, beside the
 	// ends of 30 days; the goal set is an entry of the log with neither module nor package, and every other entry
 	// names both. The state names the module of the log, not the goal set's.
-	if g, ok := got["format"].(float64); !ok || g != 11 {
-		t.Errorf("the profile's format = %v, want 11", got["format"])
+	if g, ok := got["format"].(float64); !ok || g != 12 {
+		t.Errorf("the profile's format = %v, want 12", got["format"])
 	}
 	if g, ok := got["goal"].(map[string]any); !ok || g["area"] != "numbers" || g["set_at"] != setAt.Format(time.RFC3339) ||
 		g["until"] != setAt.AddDate(0, 0, 28).Format(time.RFC3339) {
@@ -405,7 +391,6 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		`"task_skill":"` + string(choices.View.Manifest.ID) + `/skill/comparing"`,
 		`"problem_reports":[{`, `"storage_consents":[{`, `"evidence":[{`, `"tapped_choices":[{`, `"leading_question_on_request":true`,
 		`"works":[{"attempt_id":"` + gone + `","kind":"handwriting","stored_at":"`, `"size_bytes":50},{"attempt_id":"` + attempt + `"`,
-		`"criterion_marks":["met","not_met"],"feedback_source":"model"}`, `"end":"unreadable"}]`,
 		`{"seq":2,"correction_id":"` + correction + `","package_digest":"` + string(choices.Digest) + `"`, `"level_set_by_adult":true`,
 		`{"seq":3,"goal_set_id":"` + goalSet + `","recorded_at":"`,
 		`"goal_set":{"items":[{"area":"numbers"}]}`,

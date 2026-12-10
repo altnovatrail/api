@@ -115,9 +115,8 @@ type Owed struct {
 
 // givesEvidence is the attempts a of a module that give evidence: closed
 // correct, with the solution shown or unchecked; or left, abandoned or not
-// suitable with wrong answers, since one with none gives no evidence. "Done",
-// the close of a task with a rubric, gives none (О-17), nor does an attempt
-// that grown-up mode acted on, whose work may be the grown-up's.
+// suitable with wrong answers, since one with none gives no evidence. Nor does
+// an attempt that grown-up mode acted on, whose work may be the grown-up's.
 const givesEvidence = `a.closed_at IS NOT NULL AND a.grown_up_at IS NULL
 	AND (a.close_reason IN ('correct', 'solution_shown', 'unchecked')
 		OR (a.close_reason IN ('left', 'abandoned', 'not_suitable') AND a.wrong_answers > 0))`
@@ -142,7 +141,7 @@ func OwedAttempts(ctx context.Context, tx pgx.Tx, profileID string, digests []st
 			EXISTS (SELECT 1 FROM attempts p WHERE p.profile_id = a.profile_id AND p.module_id = a.module_id
 				AND p.task_id = a.task_id AND p.close_reason IN ('correct', 'solution_shown')
 				AND p.closed_at <= a.started_at),
-			ARRAY(SELECT s.answer FROM submissions s WHERE s.profile_id = a.profile_id AND s.attempt_id = a.id AND s.essay_end IS NULL
+			ARRAY(SELECT s.answer FROM submissions s WHERE s.profile_id = a.profile_id AND s.attempt_id = a.id
 				ORDER BY s.number)
 		FROM attempts a WHERE a.profile_id = $1 AND `+owedWhere("$2")+` ORDER BY a.closed_at, a.id`, profileID, digests)
 	if err != nil {

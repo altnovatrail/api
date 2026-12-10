@@ -210,8 +210,8 @@ func TestTasksPassedAreCountedByFirstTries(t *testing.T) {
 		t.Errorf("pairs retrained on comparing = %v, want %v", got, on)
 	}
 	// No task of the module suits a learner from 13: none of its skills is
-	// passed, and each skill with a verdict has no tasks; telling, of a rubric, is
-	// neither.
+	// passed, and each skill with a verdict has no tasks; telling, with no
+	// verdict, is neither.
 	if got := passedOf(s, pkg, formatv0.AgeCategoryFrom13ToConsent, pairsRight, closedOn(t, "greater", on, right)); len(got) != 0 {
 		t.Errorf("a learner with no tasks = %v, want none", got)
 	}
@@ -276,7 +276,7 @@ func TestATaskIsSolvedOnceAnAttemptOfItClosedCorrect(t *testing.T) {
 		"the template solved twice":     {[]store.ClosedAttempt{closedOn(t, "greater", on, right), closedOn(t, "greater", on, wrong)}, pool{tasks: 2, tried: 1, solved: 1}},
 		"solved when it trained adding": {[]store.ClosedAttempt{closedOn(t, "pairs", []string{adding}, right, right)}, pool{tasks: 2}},
 	}
-	for _, reason := range []string{closeLeft, closeAbandoned, closeShown, closeUnchecked, closeDone, "not_suitable"} {
+	for _, reason := range []string{closeLeft, closeAbandoned, closeShown, closeUnchecked, "not_suitable"} {
 		cases["answered wrong and closed "+reason] = struct {
 			closed []store.ClosedAttempt
 			want   pool
@@ -301,8 +301,8 @@ func bothSkills(path string, data []byte) []byte {
 // The pools of a module taken together hold each task once: pick, primary to
 // adding and to comparing, is in both pools and counts once in the module's,
 // and once as solved whether the learner solved it on both skills or on one.
-// story, of a rubric, and the tasks the deployment does not give add nothing:
-// a child's module holds greater, pairs and pick, an adult's grown-ups too.
+// The tasks the deployment does not give add nothing: a child's module holds
+// greater, pairs and pick, an adult's grown-ups too.
 func TestTheModulesPoolsTogetherCountEachTaskOnce(t *testing.T) {
 	t.Parallel()
 

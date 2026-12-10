@@ -17,7 +17,7 @@ import (
 )
 
 // Micro is an amount of US dollars by tutor's estimate, in whole micro-dollars,
-// as the export writes the counters (exportv11.QuotaCounter): a sum of them adds
+// as the export writes the counters (exportv12.QuotaCounter): a sum of them adds
 // up the same in every order, which a float does not.
 type Micro int64
 
@@ -118,19 +118,13 @@ func CapsOf(name string, offDeployment bool) (Caps, bool) {
 	return t.caps, t.caps.Profile > 0 && t.caps.Account > 0
 }
 
-// The typical tasks. A new task that platform AI checks begins only when what
-// is left of the day holds one, so that the learner does not begin work nobody
-// can read today.
-const (
-	// TypicalHandwriting is a task of handwriting: two checks and the words of a
-	// rung and of praise, ≈ $0.05 by tutor's expected prices (Tutor.Price), with
-	// room for checks dearer than expected, as the first app measured them.
-	TypicalHandwriting Micro = 60_000
-	// TypicalRubric is a task with a rubric: two readings of the essay with their
-	// assessment, the first submission and one rewrite, ≈ $0.06 by tutor's price
-	// of an essay.
-	TypicalRubric Micro = 60_000
-)
+// TypicalHandwriting is the typical task, of handwriting: two checks and the
+// words of a rung and of praise, ≈ $0.05 by tutor's expected prices
+// (Tutor.Price), with room for checks dearer than expected, as the first app
+// measured them. A new task that platform AI checks begins only when what is
+// left of the day holds one, so that the learner does not begin work nobody can
+// read today.
+const TypicalHandwriting Micro = 60_000
 
 // wordsReserve is the words' value, which the hint without the work shares.
 const wordsReserve Micro = 18_200
@@ -139,8 +133,7 @@ const wordsReserve Micro = 18_200
 // expected tokens: the sheet by the pair as the first app measured it, the
 // words by tutor's expected price, the hint without the work as the words — the
 // same prompt and model with no picture, so no dearer, and tutor expects no
-// tokens of it —, the essay's reading and assessment half each of $0.030,
-// tutor's price of an essay. The three calls of a task from paper keep their
+// tokens of it —. The three calls of a task from paper keep their
 // values of one model each, should tutor give no expected price: it expects the
 // tokens of each of their three attempts, and their reserve is that. The Check's value is that of
 // one model with its three pictures and an answer of a solution, verdicts and
@@ -155,8 +148,6 @@ var reserves = map[tutor.Call]Micro{
 	tutor.CallSheet:     14_000,
 	tutor.CallWords:     wordsReserve,
 	tutor.CallHint:      wordsReserve,
-	tutor.CallEssay:     15_000,
-	tutor.CallRubric:    15_000,
 	tutor.CallFinding:   52_000,
 	tutor.CallStatement: 2_600,
 	tutor.CallChecking:  17_200,

@@ -312,8 +312,7 @@ func TestAnAbilitysTasksAreTheIndicatorsAnswers(t *testing.T) {
 		{started: day(3), reason: "left"},
 		{started: day(4), reason: "unchecked", wrong: 1},
 		{started: day(4), reason: "correct", grown: true},
-		{started: day(4), task: "story", reason: "done"},
-		{started: day(5), paper: true, reason: "done"},
+		{started: day(5), paper: true, reason: "correct"},
 		{started: day(5)},
 	} {
 		w.try(t, l.child, a)
@@ -456,7 +455,7 @@ func TestAnAbilityWithNoTaskHasNoLevel(t *testing.T) {
 // The skills mastered and all of them are one count in the three reads of the
 // cognitive map's tabs — the pairs of the profile of abilities added up, the
 // states of the map, and the indicators —, the skill of an area with no task
-// counted too, and one with a rubric in none.
+// counted too, and one with no verdict in none.
 func TestTheSkillsMasteredOfAllAreOneCountInEveryRead(t *testing.T) {
 	t.Parallel()
 

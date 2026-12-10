@@ -7,10 +7,9 @@
 # owner's profile, its progress and "something else", the own key's providers and its check, a
 # reading of handwriting with its reserve and settlement of the quota, a stored work by the storage
 # switched on and off, a parent's consent by its form, on the stub of tutor an own key refused by
-# its ending, the words after a correct answer, a child's sheet and an essay with its
-# feedback and "Done", then the job after a rollout — and checks the answers and the logs. The
-# server's key of platform AI is one Anthropic refuses, so that no call of the check reaches a
-# model. `just dev-app` keeps the server up on the stub for the local build of app, with a synthetic
+# its ending, the words after a correct answer and a child's sheet, then the job after a
+# rollout — and checks the answers and the logs. The server's key of platform AI is one Anthropic
+# refuses, so that no call of the check reaches a model. `just dev-app` keeps the server up on the stub for the local build of app, with a synthetic
 # child of 9 whose sheets it admits, and app signs in by a custom token this script lays in
 # a volume the two devcontainers share.
 #
@@ -22,7 +21,7 @@
 # through the environment, files and pipes.
 #
 # scripts/dev_test.go tests the loader, the custom token and how it is laid for app, the task AI
-# reads, an essay, the counters, the tariff of the check's account, the synthetic child of
+# reads, the counters, the tariff of the check's account, the synthetic child of
 # `just dev-app` and the default list of modules in CI.
 set -euo pipefail
 shopt -s inherit_errexit
@@ -69,15 +68,13 @@ child_facts='anthropic:
 '
 # The pseudonym of the synthetic child of the check, by which a profile an earlier run left is found.
 child_name="Dev child"
-# The module whose essay the check sends on the stub of tutor: its essays are for every age.
-essays=novatrail/english-essays
 # The module the check connects for its owner and its synthetic child: the first of the course
 # Olympiad Maths, for an adult and a child under 13, with tasks AI reads on the sheet.
 course=novatrail/olympiad-tasks-1
 # The deployment's list of modules a local run takes when neither the dev file nor the environment
 # sets API_CATALOG_MODULES: production's, so that a module production does not offer, which the
 # cumulative index of the pinned release still gives as current, is not offered here either.
-dev_modules=(novatrail/check-board "$essays" "$course" novatrail/olympiad-tasks-2 novatrail/olympiad-tasks-3
+dev_modules=(novatrail/check-board "$course" novatrail/olympiad-tasks-2 novatrail/olympiad-tasks-3
     novatrail/olympiad-tasks-4 novatrail/olympiad-tasks-5 novatrail/olympiad-tasks-6)
 
 die() {
@@ -280,12 +277,6 @@ exported() {
     mkdir -p "$1"
     jq -r .part "$work/answer.json" | base64 -d > "$1.zip" || die "ExportAccount gave a part that is not base64"
     unzip -q -o "$1.zip" -d "$1" || die "ExportAccount gave a part that is not a zip"
-}
-
-# on_essay says whether the attempt $1, an AttemptStart as JSON, is on an essay: a task with an
-# answer slot bound to the whole sheet.
-on_essay() {
-    jq -e '.task.json | @base64d | fromjson | any(.. | objects; .binding? == "sheet")' "$1" > /dev/null
 }
 
 # handwriting begins an attempt of the profile $1 on a task that AI reads and leaves its
@@ -584,12 +575,6 @@ check() {
     expect GetProgress
     echo "$who: the progress of the owner's profile is there"
 
-    # The module of essays is connected only on the server on the stub, by its step below, and taken
-    # off after it: one an earlier run left connected, stopped before that, is taken off here, so
-    # that the engine gives the steps before it the tasks they look for.
-    call ModuleService/DisconnectModule < <(PROFILE=$owner MODULE=$essays jq -cn '{profile_id: env.PROFILE, module_id: env.MODULE}')
-    expect DisconnectModule
-
     # The course's first module on the pinned release: in the owner's catalog, connected — a
     # repeat answers by the profile's state —, a file of its package's part for the device, and
     # "something else", which asks the engine on the database itself, gives a lesson or a task.
@@ -815,39 +800,6 @@ check() {
         die "GetAccount still holds the child's profile after DeleteProfile"
     echo "$who: a child's sheet of $course is read and solved on the stub, with its evidence, and the child is deleted"
 
-    # An essay on the stub, which tutor admits as it admits a sheet: the
-    # owner connects novatrail/english-essays, whose essays are for every age, and the engine's choice
-    # on its skill of paragraphs, which only essays teach, gives one. A wide crop of the sheet reads
-    # the stub's text, assessed every criterion met but the last, with the stub's feedback, which
-    # passes the leak check and the rule of feedback; "Done" closes the attempt with the criteria of
-    # its rubric. The module is taken off after, so that the next run's steps get the tasks they look
-    # for. Neither the text nor the feedback reaches the log.
-    call ModuleService/ConnectModule < <(PROFILE=$owner MODULE=$essays jq -cn '{profile_id: env.PROFILE, module_id: env.MODULE}')
-    expect ConnectModule
-    handwriting "$owner" on_essay "$essays/skill/paragraphs"
-    attempt=$(jq -r .attempt_id "$work/attempt.json")
-    call AttemptService/SubmitEssay < <(PROFILE=$owner ATTEMPT=$attempt KEY=$(cat /proc/sys/kernel/random/uuid) PIXEL=$wide \
-        jq -cn '{profile_id: env.PROFILE, attempt_id: env.ATTEMPT, idempotency_key: env.KEY, crop: env.PIXEL, clock_offset_minutes: 0}')
-    expect SubmitEssay
-    # An essay keeps tutor's expected prices of the account's family day as spent, the reading's and
-    # the assessment's, under 1,000 micro-dollars: the account's quota is named apart, as
-    # for the child's sheet above.
-    ! jq -e '.outcome.cause == "CAUSE_QUOTA"' "$work/answer.json" > /dev/null ||
-        die "the quota of platform AI of the account's family day has no room left for an essay: run the check again after $(jq -r .outcome.next_family_day "$work/answer.json")"
-    jq -e '.end == "SUBMISSION_END_FEEDBACK" and (.text // "") != "" and (.feedback // "") != ""' "$work/answer.json" > /dev/null ||
-        die "SubmitEssay of a wide crop on the stub gave $(jq -c '{end, reason, outcome}' "$work/answer.json"), want feedback with the text read and the words"
-    local essay_text essay_words
-    essay_text=$(jq -r .text "$work/answer.json")
-    essay_words=$(jq -r .feedback "$work/answer.json")
-    call AttemptService/Done < <(PROFILE=$owner ATTEMPT=$attempt jq -cn '{profile_id: env.PROFILE, attempt_id: env.ATTEMPT}')
-    expect Done
-    jq -e '(.solved.criteria // []) | length > 0' "$work/answer.json" > /dev/null ||
-        die "Done of the essay gave $(jq -c '{solved, next}' "$work/answer.json"), want the task solved with the criteria of its rubric"
-    local criteria
-    criteria=$(jq '.solved.criteria | length' "$work/answer.json")
-    call ModuleService/DisconnectModule < <(PROFILE=$owner MODULE=$essays jq -cn '{profile_id: env.PROFILE, module_id: env.MODULE}')
-    expect DisconnectModule
-    echo "$who: an essay is read, assessed with its feedback and done on the stub, with its $criteria criteria"
     # What the account's counters hold, over their family days, by the export: of two runs one after
     # the other, the difference is what the second spent.
     exported "$work/end"
@@ -856,11 +808,9 @@ check() {
     stop_serve
     clean "$work/stub.log"
     ! grep -qF -- "$praise" "$work/stub.log" || die "stub.log holds the words after a correct answer"
-    ! grep -qF -- "$essay_text" "$work/stub.log" || die "stub.log holds the text of the essay"
-    ! grep -qF -- "$essay_words" "$work/stub.log" || die "stub.log holds the feedback on the essay"
     ! grep -qF -- "$request" "$work/stub.log" || die "stub.log holds the code of the consent's request"
     ! grep -qF -- "$signed" "$work/stub.log" || die "stub.log holds the token of the first sign-in"
-    echo "$who: the stub's log holds neither the praise, the essay nor the code of the request"
+    echo "$who: the stub's log holds neither the praise nor the code of the request"
 
     # The job after a rollout, on the database itself: it deletes the rows of the modules the
     # index no longer names, and asks what is open on the versions the image no longer gives, of
