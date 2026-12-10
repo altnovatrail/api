@@ -22,7 +22,7 @@ import (
 	"github.com/altnovatrail/api/internal/tutorstub"
 )
 
-// courseModule is the first module of the course of olympiad tasks, whose pool
+// courseModule is the first module of the course Olympiad Maths, whose pool
 // the owner's path taps through.
 const courseModule = "novatrail/olympiad-tasks-1"
 
@@ -181,7 +181,7 @@ func boardIsLearnedOn(t *testing.T, set *packages.Set) {
 }
 
 // novatrailList is the list of modules of the deployment novatrail: the check
-// board, the essays and the six modules of the course of olympiad tasks.
+// board, the essays and the six modules of the course Olympiad Maths.
 var novatrailList = []formatv0.ModuleID{boardModule, essayModule, courseModule, "novatrail/olympiad-tasks-2",
 	"novatrail/olympiad-tasks-3", "novatrail/olympiad-tasks-4", "novatrail/olympiad-tasks-5", "novatrail/olympiad-tasks-6"}
 

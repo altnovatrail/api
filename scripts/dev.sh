@@ -71,8 +71,8 @@ child_facts='anthropic:
 child_name="Dev child"
 # The module whose essay the check sends on the stub of tutor: its essays are for every age.
 essays=novatrail/english-essays
-# The module the check connects for its owner and its synthetic child: the first of the course of
-# olympiad tasks, for an adult and a child under 13, with tasks AI reads on the sheet.
+# The module the check connects for its owner and its synthetic child: the first of the course
+# Olympiad Maths, for an adult and a child under 13, with tasks AI reads on the sheet.
 course=novatrail/olympiad-tasks-1
 # The deployment's list of modules a local run takes when neither the dev file nor the environment
 # sets API_CATALOG_MODULES: production's, so that a module production does not offer, which the
