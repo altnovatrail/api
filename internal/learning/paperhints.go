@@ -168,21 +168,22 @@ func ladderRung(c *paperv1.Check, rung int, language string) store.Words {
 	return store.Words{Source: store.SourceModel, Text: hints[n-1]}
 }
 
-// paperRung is the rung of the attempt h of a task from paper now — the k-th
-// wrong answer's rung k, the first before any — with the words of the ladder
-// the attempt keeps for it, and what the attempt keeps of the rung once it was
-// given, which found says.
+// paperRung is the rung of the attempt h of a task from paper now — as its
+// wrong answers and the rungs "More hint" raised give it (rungOf), the first
+// before any wrong answer — with the words of the ladder of its latest Check at
+// it (ladderRung), and what the attempt keeps of the rung once it was given,
+// which found says.
 func paperRung(ctx context.Context, tx pgx.Tx, profileID string, h held) (int, store.Words, store.Rung, bool, error) {
-	rung := max(rungOf(h.row.WrongAnswers), 1)
+	check, err := keptCheck(h.row)
+	if err != nil {
+		return 0, store.Words{}, store.Rung{}, false, err
+	}
+	rung := max(rungOf(h.row), 1)
 	kept, found, err := store.RungOf(ctx, tx, profileID, h.row.ID, rung)
 	if err != nil {
 		return 0, store.Words{}, store.Rung{}, false, err
 	}
 	language, _, err := paperLanguage(ctx, tx, profileID)
-	if err != nil {
-		return 0, store.Words{}, store.Rung{}, false, err
-	}
-	check, err := keptCheck(h.row)
 	return rung, ladderRung(check, rung, language), kept, found, err
 }
 
@@ -212,9 +213,9 @@ func paperHint(ctx context.Context, tx pgx.Tx, profileID string, h held) (*v1.Ge
 // paperRungWords gives the words of the rung a wrong answer gave on a task from
 // paper, with no call of AI and no work, under the request's idempotency key:
 // the rung of the ladder the attempt keeps, which the attempt keeps as given,
-// with the wavy line under the box of the first mistake of the Check in the
-// hint mode "Show where", with the model's words alone. A rung given already,
-// or a repeat, gets the words the attempt keeps, with no marks.
+// with the line marker under the box of the first mistake of the Check
+// (paperMarks). A rung given already, or a repeat, gets the words the attempt
+// keeps, with no marks.
 func (s *Service) paperRungWords(ctx context.Context, req *v1.GetRungWordsRequest, key rpc.Key) (*v1.GetRungWordsResponse, error) {
 	profileID := req.GetProfileId()
 	return rpc.Once(ctx, s.db, key, req, func(tx pgx.Tx, _ string) (*v1.GetRungWordsResponse, store.KeyTarget, error) {
@@ -226,7 +227,7 @@ func (s *Service) paperRungWords(ctx context.Context, req *v1.GetRungWordsReques
 		if err := named(ctx, h, req.WrongAnswers, false); err != nil {
 			return nil, target, err
 		}
-		if h.row.WrongAnswers > lastRung {
+		if noNewRung(h.row) {
 			return nil, target, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 		}
 		rung, words, kept, found, err := paperRung(ctx, tx, profileID, h)
@@ -239,22 +240,26 @@ func (s *Service) paperRungWords(ctx context.Context, req *v1.GetRungWordsReques
 				return nil, target, err
 			}
 			answer = &v1.GetRungWordsResponse{Rung: int32(rung), Words: words.Text}
-			_, showWhere, err := store.PaperWordsOf(ctx, tx, profileID)
-			if err != nil {
+			if answer.Marks, err = paperMarks(ctx, tx, profileID, h, words); err != nil {
 				return nil, target, err
-			}
-			check, err := keptCheck(h.row)
-			if err != nil {
-				return nil, target, err
-			}
-			if box := firstMistake(check); showWhere && box != nil && words.Source == store.SourceModel {
-				answer.Marks = []*v1.Mark{{Kind: v1.MarkKind_MARK_KIND_WAVY_LINE, Place: &v1.Mark_CropBox{CropBox: box}}}
 			}
 		}
 		// An answer of the contract always marshals; the record keeps no words.
 		target.Response, _ = proto.Marshal(&v1.GetRungWordsResponse{Rung: answer.GetRung()})
 		return answer, target, nil
 	})
+}
+
+// paperMarks is the marks of words of the ladder of the attempt h of a task
+// from paper: the line marker under the box of the first mistake its latest
+// Check gave (lineMarker).
+func paperMarks(ctx context.Context, tx pgx.Tx, profileID string, h held, words store.Words) ([]*v1.Mark, error) {
+	showWhere, err := store.ShowsWhere(ctx, tx, profileID)
+	if err != nil {
+		return nil, err
+	}
+	check, err := keptCheck(h.row)
+	return lineMarker(firstMistake(check), words, showWhere), err
 }
 
 // paperTurnedDown is the check that turns "explain differently" on a task from

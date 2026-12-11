@@ -96,6 +96,7 @@ var methods = map[string]rule{
 	apiv1connect.AttemptServiceSubmitWorkProcedure:            toLearn,
 	apiv1connect.AttemptServiceGetCheckProgressProcedure:      toLearn,
 	apiv1connect.AttemptServiceGetRungWordsProcedure:          toLearn,
+	apiv1connect.AttemptServiceRaiseRungProcedure:             toLearn,
 	apiv1connect.AttemptServiceGetCorrectAnswerWordsProcedure: toLearn,
 	apiv1connect.AttemptServiceExplainDifferentlyProcedure:    toLearn,
 	apiv1connect.AttemptServiceGetHintProcedure:               toLearn,

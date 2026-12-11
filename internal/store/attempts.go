@@ -80,6 +80,8 @@ type Attempt struct {
 	LastActionAt time.Time
 	CloseReason  *string
 	WrongAnswers int
+	// RungsRaised is how many rungs "More hint" raised with no wrong answer.
+	RungsRaised int
 	// RequestedTechniques and LeadingQuestion say whether a hint asked for gave
 	// the task's techniques, and its leading question.
 	RequestedTechniques bool
@@ -107,7 +109,7 @@ const attemptColumns = `id, kind = 'paper', coalesce(package_digest, ''), coales
 	coalesce(module_version, ''), coalesce(module_format_version, ''), coalesce(module_kit_version, ''),
 	coalesce(task_id, ''), coalesce(seed, 0), instance, choice_id, lesson_run_id, segment, previous_attempt_id,
 	last_action_at, close_reason, wrong_answers, requested_techniques_at IS NOT NULL, leading_question_at IS NOT NULL, correct_words_given, paper_check, paper_history,
-	paper_reading, widget_seed`
+	paper_reading, widget_seed, rungs_raised`
 
 func scanAttempt(row pgx.Row) (Attempt, error) {
 	var a Attempt
@@ -116,7 +118,7 @@ func scanAttempt(row pgx.Row) (Attempt, error) {
 	err := row.Scan(&a.ID, &a.Paper, &a.PackageDigest, &a.ModuleID, &a.ModuleVersion, &a.FormatVersion, &a.ModuleKit,
 		&a.TaskID, &seed, &a.Instance, &a.ChoiceID, &a.LessonRunID, &a.Segment, &a.PreviousID, &a.LastActionAt,
 		&a.CloseReason, &a.WrongAnswers, &a.RequestedTechniques, &a.LeadingQuestion,
-		&a.CorrectWordsGiven, &a.PaperCheck, &a.PaperHistory, &a.PaperReading, &widgetSeed)
+		&a.CorrectWordsGiven, &a.PaperCheck, &a.PaperHistory, &a.PaperReading, &widgetSeed, &a.RungsRaised)
 	// The seeds are module-kit's uint64, kept as the bits of a bigint.
 	a.Seed = uint64(seed)
 	if widgetSeed != nil {

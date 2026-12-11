@@ -6,6 +6,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
+	observationv1 "github.com/altnovatrail/spec/contracts/novatrail/observation/v1"
 	"github.com/altnovatrail/tutor"
 	"github.com/google/uuid"
 
@@ -38,8 +39,10 @@ func TestAnAttemptGivesTheOptionsOfItsAnswer(t *testing.T) {
 }
 
 // An option tapped on a task whose slot AI reads is judged by the key, with no
-// work and no reading: a wrong one is a wrong answer, whose rung's words go with
-// no work, and the key solves the task, whose words after it take no work
+// work and no reading: a wrong one is a wrong answer, whose rung's words take
+// the strokes on the sheet under "Show where" alone, for the line marker under
+// the mistake behind the tap, and none under "Questions only"; the key solves
+// the task, whose words after it take no work
 // either. A tap that is none of the options, beside the work, twice or on
 // another slot is malformed.
 func TestAnOptionTappedIsJudgedByTheKey(t *testing.T) {
@@ -76,17 +79,27 @@ func TestAnOptionTappedIsJudgedByTheKey(t *testing.T) {
 		t.Errorf("the submission keeps an observation: %v (%v)", observed, err)
 	}
 
-	ts.say("Which number did you start from?", nil)
+	box := &observationv1.CropBox{Ymin: 5, Xmin: 6, Ymax: 7, Xmax: 8}
+	ts.say("Which number did you start from?", box)
 	one := int32(1)
-	_, err = w.attempts.GetRungWords(l.ctx, &v1.GetRungWordsRequest{ProfileId: l.adult, AttemptId: a,
-		IdempotencyKey: uuid.NewString(), WrongAnswers: &one, Work: sheet(crop(t))})
-	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
-	words, err := w.rungWords(l, l.adult, a, 1)
-	if err != nil || words.GetWords() != "Which number did you start from?" {
-		t.Fatalf("the words of the rung = %v (%v)", words, err)
+	png := crop(t)
+	withWork := func() (*v1.GetRungWordsResponse, error) {
+		return w.attempts.GetRungWords(l.ctx, &v1.GetRungWordsRequest{ProfileId: l.adult, AttemptId: a,
+			IdempotencyKey: uuid.NewString(), WrongAnswers: &one, Work: sheet(png)})
 	}
-	if asked := ts.last(); asked.Crop != nil || asked.Found != "first-seen" || asked.Key != "7" {
-		t.Errorf("the call = %+v, want no crop, the trap found and the key", asked)
+	w.exec(t, `UPDATE profiles SET hint_mode = 'questions_only' WHERE id = $1`, l.adult)
+	_, err = withWork()
+	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	w.exec(t, `UPDATE profiles SET hint_mode = 'show_where' WHERE id = $1`, l.adult)
+	words, err := withWork()
+	if err != nil || words.GetWords() != "Which number did you start from?" || !lineMarked(words.GetMarks(), box) {
+		t.Fatalf("the words of the rung with the strokes = %v (%v), want the line marker", words, err)
+	}
+	if asked := ts.last(); string(asked.Crop) != string(png) || asked.Found != "first-seen" || asked.Key != "7" {
+		t.Errorf("the call = %+v, want the crop, the trap found and the key", asked)
+	}
+	if again, err := w.rungWords(l, l.adult, a, 1); err != nil || again.GetWords() != words.GetWords() || !again.GetRepeated() {
+		t.Errorf("the words again with no work = %v (%v), want them kept", again, err)
 	}
 
 	res, err = w.submit(l, l.adult, a, tap(1, 1, "7"))

@@ -312,9 +312,14 @@ func TestASpentQuotaMakesNoCall(t *testing.T) {
 	if !refusal.GetNextFamilyDay().AsTime().Equal(day.End) || ts.count() != calls {
 		t.Errorf("explain differently on a spent quota = %v, %v; want the quota and the next day, and no call", err, refusal)
 	}
-	if log := w.log.String(); strings.Count(log, `"message":"quota_exhausted"`) != 3 || !strings.Contains(log, `"quota_cap":"account"`) ||
+	_, err = w.raise(l, l.child, b, 1, nil, uuid.NewString())
+	refusedAs(t, err, connect.CodeResourceExhausted, v1.Cause_CAUSE_QUOTA)
+	if w.raised(t, b) != 0 || ts.count() != calls {
+		t.Errorf("More hint on a spent quota raised %d rungs with %d calls, want the rung kept and no call", w.raised(t, b), ts.count()-calls)
+	}
+	if log := w.log.String(); strings.Count(log, `"message":"quota_exhausted"`) != 4 || !strings.Contains(log, `"quota_cap":"account"`) ||
 		strings.Contains(log, l.accountID) || strings.Contains(log, l.child) {
-		t.Errorf("the log = %s, want three lines of the quota spent, with the cap and no ID", log)
+		t.Errorf("the log = %s, want four lines of the quota spent, with the cap and no ID", log)
 	}
 
 	// A new task of handwriting does not begin; the engine gives what a tap checks.

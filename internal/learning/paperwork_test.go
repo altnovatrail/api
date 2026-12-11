@@ -108,13 +108,14 @@ func slotOf(t *testing.T, res *v1.SubmitWorkResponse) *v1.AnswerSlotVerdict {
 // scripted is the stub of tutor whose calls of a task from paper a test answers
 // where it sets them, the stub the others, and which keeps every Check it is
 // asked; during runs as the work is checked, between the two transactions of a
-// Check.
+// Check, and hints, when set, are the ladder of the stub's Check.
 type scripted struct {
 	*tutorstub.Stub
 	mu        sync.Mutex
 	statement *tutor.StatementRead
 	checked   *tutor.PaperChecked
 	during    func()
+	hints     []string
 	asked     []tutor.PaperCheck
 }
 
@@ -130,7 +131,7 @@ func (s *scripted) ReadStatement(ctx context.Context, p tutor.PaperTask, own str
 
 func (s *scripted) CheckPaper(ctx context.Context, c tutor.PaperCheck, own string) tutor.PaperChecked {
 	s.mu.Lock()
-	given, during := s.checked, s.during
+	given, during, hints := s.checked, s.during, s.hints
 	s.asked = append(s.asked, c)
 	s.mu.Unlock()
 	if during != nil {
@@ -139,7 +140,11 @@ func (s *scripted) CheckPaper(ctx context.Context, c tutor.PaperCheck, own strin
 	if given != nil {
 		return *given
 	}
-	return s.Stub.CheckPaper(ctx, c, own)
+	checked := s.Stub.CheckPaper(ctx, c, own)
+	if hints != nil {
+		checked.Hints = hints
+	}
+	return checked
 }
 
 // checks are the Checks the stub was asked, in order.

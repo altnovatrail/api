@@ -455,7 +455,7 @@ func slotVerdict(s tutor.SlotChecked) *v1.AnswerSlotVerdict {
 }
 
 // firstMistake is the box of the first mistake of the first task the Check
-// did not judge correct, where the wavy line of "Show where" goes; none when
+// did not judge correct, where the line marker of "Show where" goes; none when
 // that task has no mistake with a place.
 func firstMistake(c *paperv1.Check) *observationv1.CropBox {
 	for _, slot := range c.GetSlots() {

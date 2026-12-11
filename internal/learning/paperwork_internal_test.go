@@ -115,7 +115,7 @@ func TestThePaperVerdictOfACheck(t *testing.T) {
 	}
 }
 
-// The wavy line of "Show where" goes under the first mistake of the first task
+// The line marker of "Show where" goes under the first mistake of the first task
 // the Check did not judge correct; none when that task has no mistake, even if
 // a later one has.
 func TestTheFirstMistakeIsOfTheFirstTaskNotCorrect(t *testing.T) {

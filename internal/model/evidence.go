@@ -85,6 +85,7 @@ func evidence(ctx context.Context, pkg *modulepackage.Package, o store.Owed, gra
 		TechniqueOnRequest:       o.RequestedTechniques,
 		LeadingQuestionOnRequest: o.LeadingQuestion,
 		ExplainAgainCount:        int32(o.ExplainedAgain),
+		RungsRaisedCount:         int32(o.RungsRaised),
 		SolutionSeenBefore:       o.SolutionSeenBefore && task.Template == nil, HasSolutionSeenFact: task.Template == nil,
 		Items: itemsOf(len(got.Items), answers), Traps: traps,
 	}, nil

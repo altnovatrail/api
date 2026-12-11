@@ -80,6 +80,16 @@ func WriteRung(ctx context.Context, tx pgx.Tx, profileID, attemptID string, rung
 	return nil
 }
 
+// RaiseRung records that "More hint" raised the attempt's rung by one, with
+// no wrong answer.
+func RaiseRung(ctx context.Context, tx pgx.Tx, profileID, attemptID string) error {
+	if _, err := tx.Exec(ctx, `UPDATE attempts SET rungs_raised = rungs_raised + 1 WHERE profile_id = $1 AND id = $2`,
+		profileID, attemptID); err != nil {
+		return fmt.Errorf("store: record the rung raised: %w", err)
+	}
+	return nil
+}
+
 // ExplainRung records, at at, that "explain differently" was asked for on the
 // attempt's rung, and the words that came of it. A rung whose words never came
 // is recorded with read, the words the learner read before: its fallback text.
@@ -189,6 +199,13 @@ func PaperWordsOf(ctx context.Context, db Querier, profileID string) (language s
 		return "", false, fmt.Errorf("store: read the settings of the words: %w", err)
 	}
 	return deref(tag), showWhere, nil
+}
+
+// ShowsWhere says whether the profile's hint mode is "Show where", by which the
+// words of a rung come with the line marker under the first mistake.
+func ShowsWhere(ctx context.Context, db Querier, profileID string) (bool, error) {
+	_, showWhere, err := PaperWordsOf(ctx, db, profileID)
+	return showWhere, err
 }
 
 // GiveCorrectWords records that the tutor's words after a correct answer were

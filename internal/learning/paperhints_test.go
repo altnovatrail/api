@@ -41,8 +41,8 @@ const (
 // attempt keeps with its ladder, showing no verdict and counting no wrong
 // answer, whose first rung is the words. "Hint" then gives that rung, a repeat
 // gets it, and a new request is not current. After each wrong answer the next
-// rung of the ladder of the last Check comes with no call of AI, with the wavy
-// line under the first mistake in the mode "Show where", and "Hint" gives it;
+// rung of the ladder of the last Check comes with no call of AI, with the line
+// marker under the first mistake in the mode "Show where", and "Hint" gives it;
 // "explain differently" alone calls AI for words.
 func TestATaskFromPaperClimbsTheLadderOfItsCheck(t *testing.T) {
 	t.Parallel()
@@ -83,8 +83,8 @@ func TestATaskFromPaperClimbsTheLadderOfItsCheck(t *testing.T) {
 	whole := &observationv1.CropBox{Ymax: 1000, Xmax: 1000}
 	rung, err := w.paperRungWords(t, l, l.adult, a, 1)
 	if m := rung.GetMarks(); err != nil || rung.GetWords() != stubFirstQuestion || rung.GetRung() != 1 || len(m) != 1 ||
-		m[0].GetKind() != v1.MarkKind_MARK_KIND_WAVY_LINE || !proto.Equal(m[0].GetCropBox(), whole) {
-		t.Errorf("the words of rung 1 = %v, %v; want the first rung with the wavy line under the mistake", rung, err)
+		m[0].GetKind() != v1.MarkKind_MARK_KIND_LINE_MARKER || !proto.Equal(m[0].GetCropBox(), whole) {
+		t.Errorf("the words of rung 1 = %v, %v; want the first rung with the line marker under the mistake", rung, err)
 	}
 	if again, err := w.paperRungWords(t, l, l.adult, a, 1); err != nil || again.GetWords() != stubFirstQuestion || len(again.GetMarks()) != 0 || !again.GetRepeated() {
 		t.Errorf("the words of rung 1 again = %v, %v; want them kept, with no mark", again, err)
