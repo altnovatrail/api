@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"image/png"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -45,6 +46,14 @@ const finishReserve = 3 * time.Second
 // An option of the attempt's answer options tapped on the one answer slot of a
 // task not bound choice is judged by the key as the value of that slot, with no
 // work and no AI, and recorded as any submission, with no observation.
+//
+// On a task with answer options the first wrong option tapped — on the slot
+// bound choice of a task whose options are its own too — gives the last answer:
+// the answer names the options left, in a new order, and the one taken out,
+// and on it a tap takes only one of those left. A wrong last answer, by a tap
+// or a Check, closes the attempt with its answers used up, and so does the
+// first wrong option when it would leave a single one: the answer says so, with
+// no key, and holds what comes next, as one that solves the task does.
 //
 // A task tapped alone, or an option tapped, is checked in one transaction
 // (rpc.Once). One that AI
@@ -92,8 +101,12 @@ func (a *AttemptService) SubmitWork(ctx context.Context, req *v1.SubmitWorkReque
 				return nil, err
 			}
 			answer := &v1.SubmitWorkResponse{}
-			if err := proto.Unmarshal(written, answer); err != nil || answer.GetSolved() == nil {
-				return answer, err
+			if err := proto.Unmarshal(written, answer); err != nil {
+				return nil, err
+			}
+			// An answer kept before its close reason was kept names the close by its solved task.
+			if answer.GetSolved() == nil && answer.GetClosed() == v1.CloseReason_CLOSE_REASON_UNSPECIFIED {
+				return answer, nil
 			}
 			// The answer is kept without what comes next, which the attempt gives again.
 			row, err := store.HoldAttempt(ctx, tx, profileID, req.GetAttemptId())
@@ -118,7 +131,11 @@ func (a *AttemptService) SubmitWork(ctx context.Context, req *v1.SubmitWorkReque
 		if err != nil {
 			return held{}, sending{}, err
 		}
-		out, err := s.sent(ctx, h, req, category, act)
+		last, err := lastAnswerOf(ctx, tx, profileID, h)
+		if err != nil {
+			return held{}, sending{}, err
+		}
+		out, err := s.sent(ctx, h, req, category, act, last)
 		return h, out, err
 	}
 	var answer *v1.SubmitWorkResponse
@@ -192,19 +209,31 @@ func (s *Service) attemptOf(ctx context.Context, profileID, attemptID string) (t
 }
 
 // record writes the submission out on the profile's attempt h — its verdict,
-// the submission with its answer and observation, and, for a task solved, the
-// close with the engine's choice on the route of ownKey —, and the target the
-// key's record names: the attempt and the submission.
+// the submission with its answer and observation, and, for a task solved or
+// with its answers used up, the close with what comes next, the engine's choice
+// on the route of ownKey —, and the target the key's record names: the attempt
+// and the submission.
 func (s *Service) record(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, h held, out sending) (*v1.SubmitWorkResponse, store.KeyTarget, error) {
 	now := s.clock()
 	answer, observed, err := s.verdict(ctx, h, out)
 	if err != nil {
 		return nil, store.KeyTarget{}, err
 	}
-	if answer.GetSolved() != nil {
-		if err := store.CloseAttempt(ctx, tx, profileID, h.row.ID, closeCorrect, now); err != nil {
+	wrong := answer.GetWrongAnswers() > int32(h.row.WrongAnswers)
+	closed := ""
+	switch {
+	case answer.GetSolved() != nil:
+		closed = closeCorrect
+	case wrong:
+		if closed, answer.LastAnswer, err = lastAfter(ctx, tx, profileID, h, out); err != nil {
 			return nil, store.KeyTarget{}, err
 		}
+	}
+	if closed != "" {
+		if err := store.CloseAttempt(ctx, tx, profileID, h.row.ID, closed, now); err != nil {
+			return nil, store.KeyTarget{}, err
+		}
+		answer.Closed = closeReasons[closed]
 	}
 	// An answer and an observation of the contract always marshal; the answer is
 	// kept without what comes next.
@@ -213,12 +242,11 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, profileID string, categ
 	if observed != nil {
 		kept, _ = proto.Marshal(observed)
 	}
-	wrong := answer.GetWrongAnswers() > int32(h.row.WrongAnswers)
 	id, err := store.Submit(ctx, tx, profileID, h.row.ID, written, kept, wrong, now)
 	if err != nil {
 		return nil, store.KeyTarget{}, err
 	}
-	if answer.GetSolved() != nil {
+	if closed != "" {
 		// The evidence of the attempt is owed once its last submission is written;
 		// the engine chooses on the state that settled.
 		settled, err := s.model.Settle(ctx, tx, profileID, now)
@@ -230,6 +258,27 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, profileID string, categ
 		}
 	}
 	return answer, store.KeyTarget{ProfileID: profileID, AttemptID: h.row.ID, SubmissionID: id}, nil
+}
+
+// lastAfter is what a wrong answer of the submission out does to the last
+// answer of the profile's attempt h, on a task with answer options: on the last
+// answer, it closes the attempt with its answers used up; the first wrong option
+// tapped gives the last answer, or closes it so when a single option would be
+// left. Any other wrong answer does neither.
+func lastAfter(ctx context.Context, tx pgx.Tx, profileID string, h held, out sending) (string, *v1.LastAnswer, error) {
+	last, err := lastAnswerOf(ctx, tx, profileID, h)
+	if err != nil || last != nil {
+		return closeUsedUp, nil, err
+	}
+	option, ok := optionOf(h, out)
+	if !ok {
+		return "", nil, nil
+	}
+	left := leftOf(h, option)
+	if left == nil {
+		return closeUsedUp, nil, nil
+	}
+	return "", &v1.LastAnswer{AnswerOptions: left, RemovedOption: option}, nil
 }
 
 // sending is a submission between the parts of its request: the attempt and
@@ -260,11 +309,12 @@ type sending struct {
 // slot, and only then, as the crop of a sheet in PNG — the boxes of a workbook
 // page, which no task is solved on, are refused —; and every tap must be of a
 // slot bound choice, in order and once, but the one option of the answer
-// options tapped with no work, which goes alone. act is the request's action of the
-// debug mode, which the route of the reading carries.
-func (s *Service) sent(ctx context.Context, h held, req *v1.SubmitWorkRequest, category formatv0.AgeCategory, act *debug.Action) (sending, error) {
+// options tapped with no work, which goes alone. On the last answer, last, a
+// tap of the task's one slot takes only one of the options left. act is the
+// request's action of the debug mode, which the route of the reading carries.
+func (s *Service) sent(ctx context.Context, h held, req *v1.SubmitWorkRequest, category formatv0.AgeCategory, act *debug.Action, last *v1.LastAnswer) (sending, error) {
 	out := sending{attemptID: h.row.ID, task: h.task, ai: !byTap(h.task), values: map[string]string{}}
-	switch option, ok, err := optionTapped(h, req); {
+	switch option, ok, err := optionTapped(h, req, last); {
 	case err != nil:
 		return sending{}, err
 	case ok:
@@ -292,6 +342,10 @@ func (s *Service) sent(ctx context.Context, h held, req *v1.SubmitWorkRequest, c
 	for _, c := range req.GetTappedChoices() {
 		out.tapped = append(out.tapped, observation.Tapped{Place: c.GetAnswerSlot(), Value: c.GetValue()})
 		out.values[placeKey(c.GetAnswerSlot())] = c.GetValue()
+	}
+	if option, ok := optionOf(h, out); ok && last != nil && !slices.Contains(last.GetAnswerOptions(), option) {
+		// The slot bound choice on its last answer: the option taken out, or another.
+		return sending{}, rpc.Malformed("tapped_choices")
 	}
 	if !out.ai {
 		// A task tapped alone is judged in this transaction, which checks its taps.

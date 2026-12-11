@@ -177,7 +177,8 @@ func (a *AttemptService) submitPaper(ctx context.Context, req *v1.SubmitWorkRequ
 				if err := store.CloseAttempt(ctx, tx, profileID, row.ID, closeCorrect, now); err != nil {
 					return nil, store.KeyTarget{}, err
 				}
-				again, _ := proto.Marshal(&v1.SubmitWorkResponse{Solved: answer.GetSolved()})
+				answer.Closed = v1.CloseReason_CLOSE_REASON_CORRECT
+				again, _ := proto.Marshal(&v1.SubmitWorkResponse{Solved: answer.GetSolved(), Closed: answer.GetClosed()})
 				return answer, store.KeyTarget{ProfileID: profileID, AttemptID: row.ID, Response: again}, nil
 			}
 			if c.outcome() == nil {

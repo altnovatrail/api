@@ -116,11 +116,11 @@ type Owed struct {
 }
 
 // givesEvidence is the attempts a of a module that give evidence: closed
-// correct, with the solution shown or unchecked; or left, abandoned or not
+// correct, with the solution shown, unchecked or with its answers used up; or left, abandoned or not
 // suitable with wrong answers, since one with none gives no evidence. Nor does
 // an attempt that grown-up mode acted on, whose work may be the grown-up's.
 const givesEvidence = `a.closed_at IS NOT NULL AND a.grown_up_at IS NULL
-	AND (a.close_reason IN ('correct', 'solution_shown', 'unchecked')
+	AND (a.close_reason IN ('correct', 'solution_shown', 'unchecked', 'answers_used_up')
 		OR (a.close_reason IN ('left', 'abandoned', 'not_suitable') AND a.wrong_answers > 0))`
 
 // owedWhere is the closed attempts that owe their evidence, on the packages of

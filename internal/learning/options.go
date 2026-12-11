@@ -25,8 +25,13 @@ const (
 )
 
 // optionsStream keeps the shuffle of the answer options apart from the other
-// uses of an attempt's seed, so that the order says nothing of the instance.
-const optionsStream = 0x6f7074696f6e73
+// uses of an attempt's seed, so that the order says nothing of the instance;
+// lastStream keeps the shuffle of the options left on the last answer apart
+// from it, so that they stand in a new order.
+const (
+	optionsStream = 0x6f7074696f6e73
+	lastStream    = 0x6c617374
+)
 
 // answerOptions is the options of the answer of task, an instance, in the order
 // the attempt of seed shows them, the same at every read: none unless the task
@@ -95,8 +100,8 @@ func keyAndWrong(slot verdict.AnswerSlot) []string {
 // a tap on the one answer slot of a task, not bound choice, with no work. Not
 // such a request is false, for the other checks of a submission; one that taps
 // more than once, another slot or a value that is none of the options is
-// malformed.
-func optionTapped(h held, req *v1.SubmitWorkRequest) (string, bool, error) {
+// malformed — on the last answer, last, none of the options left.
+func optionTapped(h held, req *v1.SubmitWorkRequest, last *v1.LastAnswer) (string, bool, error) {
 	slot, place, ok := oneSlot(h.task)
 	taps := req.GetTappedChoices()
 	if !ok || slot.Binding == string(formatv0.AnswerSlotBindingChoice) || req.GetWork() != nil || len(taps) == 0 {
@@ -104,10 +109,71 @@ func optionTapped(h held, req *v1.SubmitWorkRequest) (string, bool, error) {
 	}
 	tap := taps[0]
 	if len(taps) != 1 || placeKey(tap.GetAnswerSlot()) != placeKey(place) ||
-		!slices.Contains(answerOptions(h.task, h.row.Seed), tap.GetValue()) {
+		!slices.Contains(shownOptions(h, last), tap.GetValue()) {
 		return "", false, rpc.Malformed("tapped_choices")
 	}
 	return tap.GetValue(), true, nil
+}
+
+// shownOptions is the answer options the attempt h shows: on the last answer,
+// last, the options left; else all of them.
+func shownOptions(h held, last *v1.LastAnswer) []string {
+	if last != nil {
+		return last.GetAnswerOptions()
+	}
+	return answerOptions(h.task, h.row.Seed)
+}
+
+// lastAnswerOf is the last answer of the profile's attempt h, when it is on it:
+// the one its first wrong option tapped gave, which that submission's answer
+// keeps. None on a task with no answer options, and before that tap.
+func lastAnswerOf(ctx context.Context, tx pgx.Tx, profileID string, h held) (*v1.LastAnswer, error) {
+	if h.row.WrongAnswers == 0 || len(answerOptions(h.task, h.row.Seed)) == 0 {
+		return nil, nil
+	}
+	answers, err := store.Answers(ctx, tx, profileID, h.row.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range answers {
+		answer := &v1.SubmitWorkResponse{}
+		if proto.Unmarshal(a.Answer, answer) == nil && answer.GetLastAnswer() != nil {
+			return answer.GetLastAnswer(), nil
+		}
+	}
+	return nil, nil
+}
+
+// optionOf is the option of the answer options of its attempt that the
+// submission out tapped: an option of a task not bound choice, or the one tap
+// of the one slot bound choice of a task whose options are its own. None for
+// a Check of what AI reads, and on a task with no answer options.
+func optionOf(h held, out sending) (string, bool) {
+	if out.option != nil {
+		return *out.option, true
+	}
+	if len(out.tapped) == 1 && len(answerOptions(h.task, h.row.Seed)) > 0 {
+		return out.tapped[0].Value, true
+	}
+	return "", false
+}
+
+// leftOf is what a wrong option tapped first leaves the attempt h: the options
+// but that one, in a new order its seed shuffles, the same at every read; none
+// when fewer than two would be left, and the answers are used up then.
+func leftOf(h held, wrong string) []string {
+	var left []string
+	for _, o := range answerOptions(h.task, h.row.Seed) {
+		if o != wrong {
+			left = append(left, o)
+		}
+	}
+	if len(left) < fewestOptions {
+		return nil
+	}
+	r := rand.New(rand.NewPCG(h.row.Seed, lastStream))
+	r.Shuffle(len(left), func(i, j int) { left[i], left[j] = left[j], left[i] })
+	return left
 }
 
 // verdictsOf is the verdicts of the submission out on task: of an option

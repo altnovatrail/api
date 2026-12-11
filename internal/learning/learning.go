@@ -424,6 +424,7 @@ const (
 	closeLeft      = "left"
 	closeUnchecked = "unchecked"
 	closeAbandoned = "abandoned"
+	closeUsedUp    = "answers_used_up"
 )
 
 // closeReasons is each close reason of the schema in the contract's words.
@@ -434,6 +435,7 @@ var closeReasons = map[string]v1.CloseReason{
 	closeAbandoned: v1.CloseReason_CLOSE_REASON_ABANDONED,
 	closeUnchecked: v1.CloseReason_CLOSE_REASON_UNCHECKED,
 	"not_suitable": v1.CloseReason_CLOSE_REASON_NOT_SUITABLE,
+	closeUsedUp:    v1.CloseReason_CLOSE_REASON_ANSWERS_USED_UP,
 }
 
 // refused answers what a request met: a refusal of the contract as it is, the

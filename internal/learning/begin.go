@@ -250,7 +250,8 @@ func (s *Service) leave(ctx context.Context, tx pgx.Tx, profileID string, now ti
 // many wrong answers it has, the current rung with the words the attempt keeps
 // for it or its fallback text, and whether "explain differently" was asked for
 // on it, and the techniques given on request, with the leading question given
-// on request. It reads, and so it is no action on the attempt:
+// on request, and the last answer when it is on it. It reads, and so it is no
+// action on the attempt:
 // its last action stays.
 func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAttemptRequest) (*v1.GetOpenAttemptResponse, error) {
 	s := l.s
@@ -280,6 +281,9 @@ func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAtt
 		}
 		if h.row.LeadingQuestion {
 			open.RequestedLeadingQuestion = leadingQuestion(h.task)
+		}
+		if open.LastAnswer, err = lastAnswerOf(ctx, tx, req.GetProfileId(), h); err != nil {
+			return err
 		}
 		if h.row.WrongAnswers > 0 {
 			open.Rung, open.ExplainedDifferently, err = rungHint(ctx, tx, req.GetProfileId(), h)

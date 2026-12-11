@@ -231,8 +231,8 @@ func TestATaskFromPaperIsOneCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s := slotOf(t, right); s.GetVerdict() != "correct" || s.GetValue() != "85" || right.GetSolved() == nil || right.GetNext() != nil ||
-		right.GetWrongAnswers() != 1 || right.GetTutorWords() != stubWordsEnglish {
-		t.Errorf("the right value = %v, want correct, solved, the tutor's words and no next", right)
+		right.GetWrongAnswers() != 1 || right.GetTutorWords() != stubWordsEnglish || right.GetClosed() != v1.CloseReason_CLOSE_REASON_CORRECT {
+		t.Errorf("the right value = %v, want correct, solved and closed so, the tutor's words and no next", right)
 	}
 	asked = s.checks()
 	if n := asked[len(asked)-1].Tasks; n != 1 {
@@ -253,8 +253,8 @@ func TestATaskFromPaperIsOneCheck(t *testing.T) {
 		t.Errorf("the attempt closed %q, its Check %v, %d submissions kept; want correct, and none", w.closeOf(t, a), w.paperCheck(t, a), kept)
 	}
 	again, err := w.attempts.SubmitWork(l.ctx, req)
-	if err != nil || !proto.Equal(again, &v1.SubmitWorkResponse{Solved: right.GetSolved()}) {
-		t.Errorf("the repeat = %v (%v), want the task solved alone", again, err)
+	if err != nil || !proto.Equal(again, &v1.SubmitWorkResponse{Solved: right.GetSolved(), Closed: v1.CloseReason_CLOSE_REASON_CORRECT}) {
+		t.Errorf("the repeat = %v (%v), want the task solved and closed alone", again, err)
 	}
 	if n := len(s.checks()); n != len(asked) {
 		t.Errorf("%d Checks after the repeat, %d before; want none more", n, len(asked))

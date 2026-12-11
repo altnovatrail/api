@@ -24,8 +24,8 @@ const lastRung = 3
 // outcomeOf is the outcome of an attempt closed with reason after wrong wrong
 // answers: correct at the first submission, or after the hint of the rung its
 // wrong answers reached; the solution shown; left unfinished, when the learner
-// left it, it was abandoned or its lesson run ended "not suitable"; or
-// unchecked. A hint asked for and "explain differently" do not change it, and
+// left it, it was abandoned or its lesson run ended "not suitable"; its answers
+// used up, a task with answer options failed twice; or unchecked. A hint asked for and "explain differently" do not change it, and
 // no hint of api is a sketch.
 func outcomeOf(reason string, wrong int) learnermodel.Outcome {
 	switch reason {
@@ -38,6 +38,8 @@ func outcomeOf(reason string, wrong int) learnermodel.Outcome {
 		return learnermodel.Outcome{Kind: learnermodel.OutcomeSolutionShown}
 	case "unchecked":
 		return learnermodel.Outcome{Kind: learnermodel.OutcomeUnchecked}
+	case "answers_used_up":
+		return learnermodel.Outcome{Kind: learnermodel.OutcomeAnswersUsedUp}
 	}
 	return learnermodel.Outcome{Kind: learnermodel.OutcomeLeftUnfinished}
 }

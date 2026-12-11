@@ -497,7 +497,7 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 		firsts.add(task, t, a.CloseReason == closeCorrect)
 		results := t.results()
 		if i == 0 {
-			in.Last, in.HasLast = engine.Last{Task: task, Left: a.CloseReason == closeLeft, Results: results}, true
+			in.Last, in.HasLast = engine.Last{Task: task, Left: a.CloseReason == closeLeft, UsedUp: a.CloseReason == closeUsedUp, Results: results}, true
 			if a.LessonID != nil {
 				in.Last.Lesson, in.Last.InLesson = *a.LessonID, true
 			}

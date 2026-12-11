@@ -6,7 +6,7 @@ canvas:
 items:
   - answer_slots:
       - binding: choice
-        options: ["3", "4"]
+        options: ["3", "4", "5"]
         check: {kind: choice, key: "3"}
 solution:
   - text: "There are 3."

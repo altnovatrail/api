@@ -454,7 +454,7 @@ func (s *Service) segmentBegun(ctx context.Context, tx pgx.Tx, profileID, runID 
 }
 
 // nextOf is what comes next in a lesson once the attempt row is closed by a
-// correct answer or by the solution shown: the place of the segment after its
+// correct answer, by the solution shown or with its answers used up: the place of the segment after its
 // own, of any kind, or that no segment is left after it; none outside a lesson,
 // where nextAfter gives the engine's choice.
 func (s *Service) nextOf(ctx context.Context, db store.Querier, profileID string, row store.Attempt) (*v1.Next, error) {
@@ -482,7 +482,7 @@ func (s *Service) nextOf(ctx context.Context, db store.Querier, profileID string
 }
 
 // nextAfter is what comes next once the attempt row is closed by a correct
-// answer or by the solution shown, for a learner of category at now: in a
+// answer, by the solution shown or with its answers used up, for a learner of category at now: in a
 // lesson as nextOf gives it; outside a lesson, the engine's choice, which the
 // close gave on the route of ownKey. A repeat gives the choice the close gave —
 // nothing to give, when it gave none — and asks the engine nothing. settled is

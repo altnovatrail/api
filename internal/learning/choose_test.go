@@ -2,6 +2,7 @@ package learning_test
 
 import (
 	"context"
+	"google.golang.org/protobuf/proto"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -231,6 +232,12 @@ func TestWhatComesNextOutsideALessonIsTheEnginesChoice(t *testing.T) {
 	again, err := w.attempts.SubmitWork(l.ctx, req)
 	if err != nil || again.GetNext().GetChoice().GetChoiceId() != solved.GetNext().GetChoice().GetChoiceId() {
 		t.Errorf("the repeat = %v (%v), want the same choice", again, err)
+	}
+	// An answer kept before the close reason was kept with it: the solved task names the close.
+	kept, _ := proto.Marshal(&v1.SubmitWorkResponse{Items: solved.GetItems(), Solved: solved.GetSolved()})
+	w.exec(t, `UPDATE submissions SET answer = $1 WHERE attempt_id = $2`, kept, pick)
+	if older, err := w.attempts.SubmitWork(l.ctx, req); err != nil || older.GetNext().GetChoice().GetChoiceId() != solved.GetNext().GetChoice().GetChoiceId() {
+		t.Errorf("the repeat of an answer kept with no close reason = %v (%v), want the same choice", older, err)
 	}
 
 	pairs := w.begin(t, l, l.adult, "pairs").GetAttemptId()

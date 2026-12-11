@@ -153,11 +153,11 @@ func TouchLessonRun(ctx context.Context, tx pgx.Tx, profileID, runID string, at 
 }
 
 // EndedSegments is the places of the run's task segments that have ended, in
-// order: those whose attempt was closed by a correct answer or by the solution
-// shown.
+// order: those whose attempt was closed by a correct answer, by the solution
+// shown or with its answers used up.
 func EndedSegments(ctx context.Context, tx pgx.Tx, profileID, runID string) ([]int, error) {
 	rows, err := tx.Query(ctx, `SELECT DISTINCT segment FROM attempts
-		WHERE profile_id = $1 AND lesson_run_id = $2 AND close_reason IN ('correct', 'solution_shown')
+		WHERE profile_id = $1 AND lesson_run_id = $2 AND close_reason IN ('correct', 'solution_shown', 'answers_used_up')
 		ORDER BY segment`, profileID, runID)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the ended segments: %w", err)
