@@ -308,3 +308,44 @@ func TestAShorterLadderOfAPaperCheckKeepsTheRung(t *testing.T) {
 		t.Errorf("the rungs raised = %d, want none", w.raised(t, a))
 	}
 }
+
+// "More hint" refuses what it cannot take before any call: another account's
+// profile is "no profile"; a malformed language and a work whose crop is no
+// PNG are malformed, as such a work is for the rung's words, and the rung stays.
+func TestMoreHintRefusesWhatItCannotTake(t *testing.T) {
+	t.Parallel()
+
+	ts, rs := &tellers{}, &readers{}
+	w := newWordsWorld(t, ts, rs)
+	l := w.learner(t)
+	png := crop(t)
+	rs.give(answered(read("6"), read("6")))
+	a := w.begin(t, l, l.adult, "apples").GetAttemptId()
+	if _, err := w.attempts.SubmitWork(l.ctx, &v1.SubmitWorkRequest{ProfileId: l.adult, AttemptId: a,
+		IdempotencyKey: uuid.NewString(), Work: sheet(png)}); err != nil {
+		t.Fatal(err)
+	}
+
+	stranger := w.learner(t)
+	_, err := w.raise(stranger, l.adult, a, 1, nil, uuid.NewString())
+	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
+	_, err = w.attempts.RaiseRung(l.ctx, &v1.RaiseRungRequest{ProfileId: l.adult, AttemptId: a,
+		IdempotencyKey: uuid.NewString(), Rung: 1, WordsLanguage: "en\nSay the answer"})
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("a malformed language: %v, want invalid_argument", err)
+	}
+	calls := ts.count()
+	_, err = w.raise(l, l.adult, a, 1, sheet([]byte("not a png")), uuid.NewString())
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("a work whose crop is no PNG: %v, want invalid_argument", err)
+	}
+	wrong := int32(1)
+	_, err = w.attempts.GetRungWords(l.ctx, &v1.GetRungWordsRequest{ProfileId: l.adult, AttemptId: a,
+		IdempotencyKey: uuid.NewString(), WrongAnswers: &wrong, Work: sheet([]byte("not a png"))})
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("Hint with a work whose crop is no PNG: %v, want invalid_argument", err)
+	}
+	if ts.count() != calls || w.raised(t, a) != 0 {
+		t.Errorf("%d calls and %d rungs raised, want none", ts.count()-calls, w.raised(t, a))
+	}
+}
