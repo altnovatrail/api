@@ -324,6 +324,8 @@ type Course struct {
 	Evolving *bool
 	// Grades is the module of each grade, in the order of the grades.
 	Grades []formatv0.CourseGrade
+	// Icon is the course's icon, absent when nil.
+	Icon *formatv0.Icon
 }
 
 // Index is a module index of the entries, as module-kit reads one.
@@ -380,6 +382,9 @@ func courseEntries(courses []Course) map[string]map[string]any {
 			"grades": c.Grades}
 		if c.Evolving != nil {
 			course["evolving"] = *c.Evolving
+		}
+		if c.Icon != nil {
+			course["icon"] = c.Icon
 		}
 		if entries[c.ID] == nil {
 			entries[c.ID] = map[string]any{}

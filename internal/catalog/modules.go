@@ -87,9 +87,17 @@ func (s *ModuleService) ListCourses(ctx context.Context, req *v1.ListCoursesRequ
 		}
 		courses = append(courses, &v1.Course{CourseId: string(c.ID), Version: string(c.Version), Title: string(c.Title),
 			Description: string(c.Description), Subject: string(c.Subject), Language: string(c.Languages.Explanation),
-			Evolving: c.Evolving != nil && *c.Evolving, Grades: grades})
+			Evolving: c.Evolving != nil && *c.Evolving, Grades: grades, Icon: iconOf(c.Icon)})
 	}
 	return &v1.ListCoursesResponse{Courses: courses}, nil
+}
+
+// iconOf is a course's icon as the contract gives it, nil for a course with none.
+func iconOf(icon *formatv0.Icon) *v1.Icon {
+	if icon == nil {
+		return nil
+	}
+	return &v1.Icon{Glyph: string(icon.Glyph), Colour: string(icon.Colour)}
 }
 
 // ConnectModule connects a module that the index names and whose current version

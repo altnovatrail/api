@@ -113,7 +113,8 @@ var courses = func() []packagestest.Course {
 		{Grade: 3, Module: "example/with-media-and-notice"}, {Grade: 4, Module: "example/older"}, {Grade: 5, Module: "example/none"}}
 	return []packagestest.Course{
 		{ID: "example/course", Version: "1.0.0", Release: "v0.1.0", Title: "Old", Grades: grades[:1]},
-		{ID: "example/course", Version: "1.1.0", Release: "v0.2.0", Title: "Course", Evolving: &yes, Grades: grades},
+		{ID: "example/course", Version: "1.1.0", Release: "v0.2.0", Title: "Course", Evolving: &yes, Grades: grades,
+			Icon: &formatv0.Icon{Glyph: formatv0.GlyphStar, Colour: formatv0.ColourBlue}},
 		{ID: "example/adults", Version: "0.1.0", Release: "v0.1.0", Title: "Adults", Grades: grades[:1]},
 		{ID: "example/later", Version: "1.0.0", Format: "0.4", Release: "v0.1.0", Title: "Later", Grades: grades},
 	}
@@ -867,8 +868,8 @@ func TestAFixedSetIsOnTheSheet(t *testing.T) {
 // learner, from the lowest: a module of another age category, of no current
 // version, or not in the index is no grade, and a course left with none, or
 // of a format api does not read, is none. The deployment's list narrows them as
-// it narrows the catalog, and a profile whose consent is not confirmed gets
-// none.
+// it narrows the catalog, a course has its icon or none, and a profile whose
+// consent is not confirmed gets none.
 func TestTheCoursesAreTheirCurrentVersionsWithTheLearnersGrades(t *testing.T) {
 	t.Parallel()
 
@@ -901,8 +902,12 @@ func TestTheCoursesAreTheirCurrentVersionsWithTheLearnersGrades(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := res.GetCourses()[0]; !c.GetEvolving() || c.GetSubject() != "mathematics" || c.GetLanguage() != "en" || c.GetDescription() != "A course of Course." {
+	if c := res.GetCourses()[0]; !c.GetEvolving() || c.GetSubject() != "mathematics" || c.GetLanguage() != "en" || c.GetDescription() != "A course of Course." ||
+		c.GetIcon().GetGlyph() != "star" || c.GetIcon().GetColour() != "blue" {
 		t.Errorf("the course = %v, want its fields of the index", c)
+	}
+	if adults, err := w.modules.ListCourses(l.ctx, &v1.ListCoursesRequest{ProfileId: l.adult}); err != nil || len(adults.GetCourses()) == 0 || adults.GetCourses()[0].GetIcon() != nil {
+		t.Errorf("the course with no icon = %v, %v; want no icon", adults, err)
 	}
 
 	if err := w.set.List([]formatv0.ModuleID{"example/with-media-and-notice"}); err != nil {
