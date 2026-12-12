@@ -1,5 +1,6 @@
 id: grown
 title: For grown-ups
 skills: [comparing]
+technique: count-on
 segments:
   - task: grown-ups

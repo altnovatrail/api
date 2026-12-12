@@ -84,15 +84,14 @@ func answers(c *v1.IndicatorCounts) [3]int32 {
 }
 
 // The answers count the attempts of tasks of a module that give evidence the
-// model reads, but for one closed "unchecked": no attempt of a task with a
-// rubric, left with no wrong answer, that grown-up mode acted on, whose
+// model reads, but for one closed "unchecked": no attempt left with no wrong
+// answer, that grown-up mode acted on, whose
 // evidence is owed on a package the image no longer holds, or of a task from
 // paper or of a module on the sheet. Those that had help are in the
 // hints alone, a correct answer after a technique asked for too, and the
 // others closed correct with no wrong answer at the first try; an attempt of
 // a module disconnected since still counts. The days and the minutes count
-// every attempt of a task of a module, of a task with a rubric too, and none
-// from paper.
+// every attempt of a task of a module, and none from paper.
 func TestTheAnswersLeaveOutWhatGivesNoEvidence(t *testing.T) {
 	t.Parallel()
 
@@ -103,20 +102,18 @@ func TestTheAnswersLeaveOutWhatGivesNoEvidence(t *testing.T) {
 	w.exec(t, `UPDATE profiles SET created_at = $2 WHERE id = $1`, l.child, now.AddDate(0, 0, -100))
 	day := func(back int) time.Time { return now.AddDate(0, 0, -back) }
 	for _, a := range []tried{
-		{started: day(2), reason: "correct"},                               // the first try
-		{started: day(2), reason: "correct", wrong: 1},                     // a rung of the ladder
-		{started: day(2), reason: "correct", techniques: true},             // a technique on request
-		{started: day(2), reason: "correct", leading: true},                // the leading question on request
-		{started: day(3), reason: "left", wrong: 2},                        // left with a wrong answer: a hint
-		{started: day(3), reason: "not_suitable", wrong: 1},                // as left
-		{started: day(3), reason: "solution_shown"},                        // answered, neither
-		{started: day(3), reason: "left"},                                  // left with no wrong answer
-		{started: day(3), reason: "abandoned"},                             // as left
-		{started: day(3), reason: "correct", grown: true},                  // grown-up mode acted on
-		{started: day(3), reason: "unchecked"},                             // no outcome of the learner's
-		{started: day(4), task: "story", reason: "done", techniques: true}, // a task with a rubric
-		{started: day(4), task: "story", reason: "unchecked"},
-		{started: day(4), reason: "correct", digest: "sha256:" + strings.Repeat("0", 64)}, // its package gone, its evidence owed                 // a task with a rubric, unchecked
+		{started: day(2), reason: "correct"},                                              // the first try
+		{started: day(2), reason: "correct", wrong: 1},                                    // a rung of the ladder
+		{started: day(2), reason: "correct", techniques: true},                            // a technique on request
+		{started: day(2), reason: "correct", leading: true},                               // the leading question on request
+		{started: day(3), reason: "left", wrong: 2},                                       // left with a wrong answer: a hint
+		{started: day(3), reason: "not_suitable", wrong: 1},                               // as left
+		{started: day(3), reason: "solution_shown"},                                       // answered, neither
+		{started: day(3), reason: "left"},                                                 // left with no wrong answer
+		{started: day(3), reason: "abandoned"},                                            // as left
+		{started: day(3), reason: "correct", grown: true},                                 // grown-up mode acted on
+		{started: day(3), reason: "unchecked"},                                            // no outcome of the learner's
+		{started: day(4), reason: "correct", digest: "sha256:" + strings.Repeat("0", 64)}, // its package gone, its evidence owed
 		{started: day(5), paper: true, reason: "correct"},                                 // a task from paper
 		{started: day(5), sheet: true, reason: "correct"},                                 // a module on the sheet
 		{started: day(5), paper: true, sheet: true, lasted: 10 * time.Minute},             // one open

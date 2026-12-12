@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/altnovatrail/module-kit/module"
 	"github.com/altnovatrail/module-kit/moduleindex"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/spec"
@@ -424,8 +425,8 @@ func TestAWithdrawalOfAVersionThatIsNotCurrentOrNotInTheWindow(t *testing.T) {
 	const earlier, newer = "sha256:0000000000000000000000000000000000000000000000000000000000000001", "sha256:0000000000000000000000000000000000000000000000000000000000000002"
 	entries := func(withdrawn string) []packagestest.Entry {
 		return []packagestest.Entry{
-			{ID: "example/smallest", Version: "0.1.0", Format: "0.6", Digest: earlier, Release: "v0.1.0", Withdrawn: withdrawn},
-			{ID: "example/smallest", Version: "0.2.0", Format: "0.6", Digest: newer, Release: "v0.2.0"},
+			{ID: "example/smallest", Version: "0.1.0", Format: module.FormatVersion, Digest: earlier, Release: "v0.1.0", Withdrawn: withdrawn},
+			{ID: "example/smallest", Version: "0.2.0", Format: module.FormatVersion, Digest: newer, Release: "v0.2.0"},
 			{ID: "example/older", Version: "0.1.0", Format: "0.3", Digest: outOfWindow, Release: "v0.1.0", Withdrawn: withdrawn},
 		}
 	}
@@ -480,7 +481,7 @@ func TestTheSetGivesTheStatusTheCurrentVersionAndTheFiles(t *testing.T) {
 		packagestest.Entry{Pkg: media, Release: "v0.2.0"},
 		packagestest.Entry{ID: "example/older", Version: "0.1.0", Format: "0.3", Digest: outOfWindow, Release: "v0.1.0"},
 		// A digest two entries name is given when either gives it.
-		packagestest.Entry{ID: "example/twice", Version: "0.1.0", Format: "0.6", Digest: older.Digest, Release: "v0.1.0", Withdrawn: "wrong_key"},
+		packagestest.Entry{ID: "example/twice", Version: "0.1.0", Format: module.FormatVersion, Digest: older.Digest, Release: "v0.1.0", Withdrawn: "wrong_key"},
 	)
 	for digest, want := range map[formatv0.Digest]packages.Status{
 		older.Digest: packages.Given,

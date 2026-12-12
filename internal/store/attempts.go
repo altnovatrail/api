@@ -69,14 +69,19 @@ type Attempt struct {
 	ModuleKit     string
 	TaskID        string
 	Seed          uint64
-	Instance      *int
-	ChoiceID      *string
-	LessonRunID   *string
-	Segment       *int
-	PreviousID    *string
-	LastActionAt  time.Time
-	CloseReason   *string
-	WrongAnswers  int
+	// WidgetSeed is the seed of the widget the task stands on, given to the
+	// device: nil for a task on no widget.
+	WidgetSeed   *uint64
+	Instance     *int
+	ChoiceID     *string
+	LessonRunID  *string
+	Segment      *int
+	PreviousID   *string
+	LastActionAt time.Time
+	CloseReason  *string
+	WrongAnswers int
+	// RungsRaised is how many rungs "More hint" raised with no wrong answer.
+	RungsRaised int
 	// RequestedTechniques and LeadingQuestion say whether a hint asked for gave
 	// the task's techniques, and its leading question.
 	RequestedTechniques bool
@@ -104,17 +109,22 @@ const attemptColumns = `id, kind = 'paper', coalesce(package_digest, ''), coales
 	coalesce(module_version, ''), coalesce(module_format_version, ''), coalesce(module_kit_version, ''),
 	coalesce(task_id, ''), coalesce(seed, 0), instance, choice_id, lesson_run_id, segment, previous_attempt_id,
 	last_action_at, close_reason, wrong_answers, requested_techniques_at IS NOT NULL, leading_question_at IS NOT NULL, correct_words_given, paper_check, paper_history,
-	paper_reading`
+	paper_reading, widget_seed, rungs_raised`
 
 func scanAttempt(row pgx.Row) (Attempt, error) {
 	var a Attempt
 	var seed int64
+	var widgetSeed *int64
 	err := row.Scan(&a.ID, &a.Paper, &a.PackageDigest, &a.ModuleID, &a.ModuleVersion, &a.FormatVersion, &a.ModuleKit,
 		&a.TaskID, &seed, &a.Instance, &a.ChoiceID, &a.LessonRunID, &a.Segment, &a.PreviousID, &a.LastActionAt,
 		&a.CloseReason, &a.WrongAnswers, &a.RequestedTechniques, &a.LeadingQuestion,
-		&a.CorrectWordsGiven, &a.PaperCheck, &a.PaperHistory, &a.PaperReading)
-	// The seed is module-kit's uint64, kept as the bits of a bigint.
+		&a.CorrectWordsGiven, &a.PaperCheck, &a.PaperHistory, &a.PaperReading, &widgetSeed, &a.RungsRaised)
+	// The seeds are module-kit's uint64, kept as the bits of a bigint.
 	a.Seed = uint64(seed)
+	if widgetSeed != nil {
+		u := uint64(*widgetSeed)
+		a.WidgetSeed = &u
+	}
 	return a, err
 }
 
@@ -152,8 +162,8 @@ func AttemptTask(ctx context.Context, db Querier, profileID, attemptID string) (
 }
 
 // NewAttempt is what an attempt begins with: its package, the versions its
-// verdict repeats by, its task, seed and instance, and one of the three ways it
-// begins.
+// verdict repeats by, its task, seed, widget seed and instance, and one of the
+// three ways it begins.
 type NewAttempt struct {
 	PackageDigest string
 	ModuleID      string
@@ -162,9 +172,12 @@ type NewAttempt struct {
 	ModuleKit     string
 	TaskID        string
 	Seed          uint64
-	Instance      *int
-	ChoiceID      *string
-	PreviousID    *string
+	// WidgetSeed is the seed of the widget the task stands on: nil for a task
+	// on no widget.
+	WidgetSeed *uint64
+	Instance   *int
+	ChoiceID   *string
+	PreviousID *string
 	// LessonRunID and Segment are the run and the place of the segment of an
 	// attempt of a lesson's task.
 	LessonRunID *string
@@ -193,10 +206,10 @@ func BeginAttempt(ctx context.Context, tx pgx.Tx, profileID string, a NewAttempt
 	var id string
 	err := tx.QueryRow(ctx, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version,
 			module_format_version, module_kit_version, task_id, seed, instance, choice_id, previous_attempt_id,
-			lesson_run_id, segment, started_at, last_action_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14) RETURNING id`,
+			lesson_run_id, segment, started_at, last_action_at, widget_seed)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15) RETURNING id`,
 		profileID, a.PackageDigest, a.ModuleID, a.ModuleVersion, a.FormatVersion, a.ModuleKit, a.TaskID,
-		int64(a.Seed), a.Instance, a.ChoiceID, a.PreviousID, a.LessonRunID, a.Segment, at).Scan(&id)
+		int64(a.Seed), a.Instance, a.ChoiceID, a.PreviousID, a.LessonRunID, a.Segment, at, bitsOf(a.WidgetSeed)).Scan(&id)
 	var pgErr *pgconn.PgError
 	switch {
 	case errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == "attempts_choice_id_key":
@@ -342,92 +355,11 @@ func Submit(ctx context.Context, tx pgx.Tx, profileID, attemptID string, answer,
 	return id, nil
 }
 
-// How a submission of an essay ends, and the source of its words, as the schema
-// writes them.
-const (
-	EssayFeedback   = "feedback"
-	EssayUnreadable = "unreadable"
-	EssayUnchecked  = "unchecked"
-	// The marks of a criterion.
-	MarkMet         = "met"
-	MarkNotMet      = "not_met"
-	MarkNotAssessed = "not_assessed"
-	// SourceNoFeedback is the phrase "no feedback this time" in place of words
-	// that failed a check; the model's words are SourceModel.
-	SourceNoFeedback = "no_feedback"
-)
-
-// Essay is how a submission of an essay ended: its end, and beside feedback the
-// mark of each criterion by its number in the rubric, from 1, and the source of
-// the words. Neither the text read nor the words are in it.
-type Essay struct {
-	End    string
-	Marks  []string
-	Source *string
-}
-
-// EssaySubmission is a submission of an essay as the server keeps it: when it
-// came, and how it ended.
-type EssaySubmission struct {
-	AttemptID   string
-	SubmittedAt time.Time
-	Essay
-}
-
-// SubmitEssay records a submission of an essay of the attempt, by its answer —
-// without the text read and the words of the feedback — and how it ended, as
-// the attempt's next, whose last action is at. It gives the submission's ID.
-func SubmitEssay(ctx context.Context, tx pgx.Tx, profileID, attemptID string, answer []byte, e Essay, at time.Time) (string, error) {
-	var id string
-	err := tx.QueryRow(ctx, `INSERT INTO submissions (profile_id, attempt_id, number, submitted_at, answer, essay_end, marks, words_source)
-		SELECT $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5, $6, $7 FROM submissions WHERE profile_id = $1 AND attempt_id = $2
-		RETURNING id`, profileID, attemptID, at, answer, e.End, e.Marks, e.Source).Scan(&id)
-	if err != nil {
-		return "", fmt.Errorf("store: record the essay: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE attempts SET last_action_at = $3 WHERE profile_id = $1 AND id = $2`,
-		profileID, attemptID, at); err != nil {
-		return "", fmt.Errorf("store: count the essay: %w", err)
-	}
-	return id, nil
-}
-
-// EssaySubmissions is the submissions of the profile's attempts of attemptIDs
-// that are essays, by attempt and in order.
-func EssaySubmissions(ctx context.Context, db Lister, profileID string, attemptIDs []string) ([]EssaySubmission, error) {
-	rows, err := db.Query(ctx, `SELECT attempt_id, submitted_at, essay_end, marks, words_source FROM submissions
-		WHERE profile_id = $1 AND attempt_id = ANY($2::uuid[]) AND essay_end IS NOT NULL ORDER BY attempt_id, number`,
-		profileID, attemptIDs)
-	if err != nil {
-		return nil, fmt.Errorf("store: read the essays: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (EssaySubmission, error) {
-		var e EssaySubmission
-		err := r.Scan(&e.AttemptID, &e.SubmittedAt, &e.End, &e.Marks, &e.Source)
-		return e, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("store: read the essays: %w", err)
-	}
-	return out, nil
-}
-
-// Submitted says whether the profile's attempt has a submission, however it
-// ended: what "Done" asks of an attempt with a rubric.
-func Submitted(ctx context.Context, db Querier, profileID, attemptID string) (bool, error) {
-	var submitted bool
-	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM submissions WHERE profile_id = $1 AND attempt_id = $2)`,
-		profileID, attemptID).Scan(&submitted); err != nil {
-		return false, fmt.Errorf("store: read whether the attempt has a submission: %w", err)
-	}
-	return submitted, nil
-}
-
-// LastSubmission is the answer of the attempt's last submission with a
-// verdict, and whether it has one.
+// LastSubmission is the answer of the attempt's last submission, and whether
+// it has one.
 func LastSubmission(ctx context.Context, db Querier, profileID, attemptID string) ([]byte, bool, error) {
 	var answer []byte
-	err := db.QueryRow(ctx, `SELECT answer FROM submissions WHERE profile_id = $1 AND attempt_id = $2 AND essay_end IS NULL
+	err := db.QueryRow(ctx, `SELECT answer FROM submissions WHERE profile_id = $1 AND attempt_id = $2
 		ORDER BY number DESC LIMIT 1`, profileID, attemptID).Scan(&answer)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -487,4 +419,13 @@ func openAttempts(ctx context.Context, tx pgx.Tx, accountID string) (map[string]
 		return nil, fmt.Errorf("store: read the open attempts: %w", err)
 	}
 	return open, nil
+}
+
+// bitsOf is seed as the bits of a bigint, or NULL.
+func bitsOf(seed *uint64) *int64 {
+	if seed == nil {
+		return nil
+	}
+	bits := int64(*seed)
+	return &bits
 }

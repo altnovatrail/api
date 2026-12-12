@@ -1,6 +1,7 @@
 package learning_test
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,9 @@ import (
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/google/uuid"
+
+	"github.com/altnovatrail/api/internal/config"
+	"github.com/altnovatrail/api/internal/packages/packagestest"
 )
 
 // lessons is the lessons of the module for the profile.
@@ -40,6 +44,15 @@ func listed(res *v1.ListLessonsResponse) string {
 	return strings.Join(out, "; ")
 }
 
+// techniques is the lessons as "ID technique", in order.
+func techniques(res *v1.ListLessonsResponse) string {
+	var out []string
+	for _, m := range res.GetLessons() {
+		out = append(out, strings.TrimPrefix(m.GetLesson(), module+"/lesson/")+" "+m.GetTechnique())
+	}
+	return strings.Join(out, "; ")
+}
+
 // rows is how many choices and runs the profile has, and when its runs were
 // last acted on.
 func (w *world) rows(t *testing.T, profile string) string {
@@ -55,8 +68,8 @@ func (w *world) rows(t *testing.T, profile string) string {
 
 // The lessons of a module are those that suit the learner, in the author's
 // order, each with its state — new, open with the task segments ended, passed —
-// and the lesson of an open run that does not suit the learner after them, in a
-// group of its own; the tile shows the open run, else the first not passed,
+// and the technique it gives; the lesson of an open run that does not suit the
+// learner after them, in a group of its own; the tile shows the open run, else the first not passed,
 // else the first. The look writes nothing.
 func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 	t.Parallel()
@@ -64,15 +77,24 @@ func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 	w := newWorld(t)
 	l := w.learner(t)
 	res := w.lessons(t, l, l.child)
-	if got := listed(res); got != "basics NEW 0; essay NEW 0" || res.GetTileLesson() != module+"/lesson/basics" ||
+	if got := listed(res); got != "basics NEW 0; telling NEW 1" || res.GetTileLesson() != module+"/lesson/basics" ||
 		res.GetLessons()[0].GetTitle() != "Choosing and adding" || res.GetLessons()[0].GetSegments() != 5 {
 		t.Errorf("the lessons = %s, tile %s, %v", got, res.GetTileLesson(), res.GetLessons())
 	}
-	if got := listed(w.lessons(t, l, l.adult)); got != "basics NEW 0; essay NEW 0; grown NEW 0" {
+	// Each lesson of the module names a skill of the first tier.
+	for _, m := range res.GetLessons() {
+		if m.GetTier() != 1 {
+			t.Errorf("the tier of %s = %d, want 1", m.GetLesson(), m.GetTier())
+		}
+	}
+	if got := techniques(res); got != "basics compare-tens; telling " {
+		t.Errorf("the techniques = %s, want basics its own and telling none", got)
+	}
+	if got := listed(w.lessons(t, l, l.adult)); got != "basics NEW 0; grown NEW 0; telling NEW 1" {
 		t.Errorf("the adult's lessons = %s, want grown too", got)
 	}
 
-	run := w.open(t, l, l.child, "essay").GetLessonRunId()
+	run := w.open(t, l, l.child, "telling").GetLessonRunId()
 	basics := w.open(t, l, l.child, "basics").GetLessonRunId()
 	a, err := w.segment(l, l.child, basics, 2)
 	if err != nil {
@@ -83,7 +105,7 @@ func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 	}
 	before := w.rows(t, l.child)
 	res = w.lessons(t, l, l.child)
-	if got := listed(res); got != "basics OPEN 0 [2]; essay OPEN 0" || res.GetTileLesson() != module+"/lesson/basics" {
+	if got := listed(res); got != "basics OPEN 0 [2]; telling OPEN 1" || res.GetTileLesson() != module+"/lesson/basics" {
 		t.Errorf("with two open runs = %s, tile %s; want both open, the tile on the one begun last", got, res.GetTileLesson())
 	}
 	if after := w.rows(t, l.child); after != before {
@@ -100,12 +122,39 @@ func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 		VALUES ($1, $2, $3, '0.9.0', $4, $5)`, l.child, module+"/lesson/withdrawn", module, string(w.earlier.Digest),
 		w.lessonChoice(t, l.child, "withdrawn"))
 	res = w.lessons(t, l, l.child)
-	if got := listed(res); got != "basics PASSED 0; essay PASSED 0; grown OPEN 1" || res.GetTileLesson() != module+"/lesson/grown" {
+	if got := listed(res); got != "basics PASSED 0; telling PASSED 1; grown OPEN 2" || res.GetTileLesson() != module+"/lesson/grown" {
 		t.Errorf("passed = %s, tile %s", got, res.GetTileLesson())
 	}
+	if got := techniques(res); got != "basics compare-tens; telling ; grown count-on" {
+		t.Errorf("the techniques = %s, want the open run's lesson its own too", got)
+	}
 	w.exec(t, `UPDATE lesson_runs SET end_reason = 'abandoned', ended_at = now() WHERE lesson_id = $1`, module+"/lesson/grown")
-	if res := w.lessons(t, l, l.child); listed(res) != "basics PASSED 0; essay PASSED 0" || res.GetTileLesson() != module+"/lesson/basics" {
+	if res := w.lessons(t, l, l.child); listed(res) != "basics PASSED 0; telling PASSED 1" || res.GetTileLesson() != module+"/lesson/basics" {
 		t.Errorf("every lesson passed = %s, tile %s; want the first", listed(res), res.GetTileLesson())
+	}
+}
+
+// The lesson of an open run that the current version does not list gives the
+// technique its run's package names, not the current version's.
+func TestAnOpenRunsLessonGivesTheTechniqueOfItsPackage(t *testing.T) {
+	t.Parallel()
+
+	built(t)
+	next := packagestest.OwnEdited(t, "choices", "1.1.0", func(path string, data []byte) []byte {
+		if path == "lessons/grown.yaml" {
+			return bytes.Replace(data, []byte("technique: count-on"), []byte("technique: compare-tens"), 1)
+		}
+		return data
+	})
+	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: next, Release: "v0.3.0"},
+		packagestest.Entry{Pkg: current, Release: "v0.2.0"}), gate(t, "", config.RungFull), nil)
+	w.current, w.connected = next, []string{module}
+	l := w.learner(t)
+	w.exec(t, `INSERT INTO lesson_runs (profile_id, lesson_id, module_id, module_version, package_digest, choice_id)
+		VALUES ($1, $2, $3, '1.0.0', $4, $5)`, l.child, module+"/lesson/grown", module, string(current.Digest),
+		w.lessonChoice(t, l.child, "grown"))
+	if got := techniques(w.lessons(t, l, l.child)); got != "basics compare-tens; telling ; grown count-on" {
+		t.Errorf("the techniques = %s, want grown's of its run's package", got)
 	}
 }
 

@@ -74,7 +74,6 @@ func bandsOf(pkg *modulepackage.Package) []learnermodel.Band {
 // assessabilities is each assessability of the format in learner-model's words.
 var assessabilities = map[formatv0.SkillAssessability]learnermodel.Assessability{
 	formatv0.SkillAssessabilityVerdict: learnermodel.AssessabilityVerdict,
-	formatv0.SkillAssessabilityRubric:  learnermodel.AssessabilityRubric,
 	formatv0.SkillAssessabilityNone:    learnermodel.AssessabilityNone,
 }
 
@@ -113,8 +112,7 @@ func graphOf(pkg *modulepackage.Package) (learnermodel.Graph, error) {
 }
 
 // checkKinds is each check kind of the format that learner-model knows, in its
-// words. A rubric it does not know: its slot is a kind not given, and no
-// evidence holds a task with one (О-17).
+// words. One it does not know, as the state of a widget, is a kind not given.
 var checkKinds = map[formatv0.CheckKind]learnermodel.CheckKind{
 	formatv0.CheckKindNumber:    learnermodel.CheckKindNumber,
 	formatv0.CheckKindFraction:  learnermodel.CheckKindFraction,

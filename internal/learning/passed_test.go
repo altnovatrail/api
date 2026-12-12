@@ -55,9 +55,9 @@ func tasksOf(s *v1.SkillState) [2]int32 {
 	return [2]int32{s.GetPoolTasks(), s.GetSolvedTasks()}
 }
 
-// skillMapOf is the skill map of the module, posts when none is given, for the
-// profile, by the skill's local ID.
-func (w *world) skillMapOf(t *testing.T, l learner, profile string, module ...string) map[string]*v1.SkillState {
+// skillMapAnswer is the answer of the skill map of the module, posts when none
+// is given, for the profile.
+func (w *world) skillMapAnswer(t *testing.T, l learner, profile string, module ...string) *v1.GetSkillMapResponse {
 	t.Helper()
 	id := posts
 	if len(module) > 0 {
@@ -67,8 +67,24 @@ func (w *world) skillMapOf(t *testing.T, l learner, profile string, module ...st
 	if err != nil {
 		t.Fatal(err)
 	}
+	return res
+}
+
+// moduleTasksOf is how many tasks the pools of the module's skills hold
+// together and how many of them the learner solved, as the skill map of the
+// module, posts when none is given, gives them for the profile.
+func (w *world) moduleTasksOf(t *testing.T, l learner, profile string, module ...string) [2]int32 {
+	t.Helper()
+	res := w.skillMapAnswer(t, l, profile, module...)
+	return [2]int32{res.GetPoolTasks(), res.GetSolvedTasks()}
+}
+
+// skillMapOf is the skill map of the module, posts when none is given, for the
+// profile, by the skill's local ID.
+func (w *world) skillMapOf(t *testing.T, l learner, profile string, module ...string) map[string]*v1.SkillState {
+	t.Helper()
 	out := map[string]*v1.SkillState{}
-	for _, s := range res.GetSkills() {
+	for _, s := range w.skillMapAnswer(t, l, profile, module...).GetSkills() {
 		out[s.GetSkill()] = s
 	}
 	return out
@@ -150,7 +166,9 @@ func TestTasksPassedOpenTheSkillAfterThemThoughItIsNotMastered(t *testing.T) {
 
 // A task answered wrong and left for another is not solved, though its attempt
 // is closed and gives evidence; one solved after a hint and a wrong answer is;
-// and one whose attempt is still open, answered wrong, is not.
+// and one whose attempt is still open, answered wrong, is not. The map counts
+// the module's tasks together the same way: the seven of counting and the two
+// of the gaps between posts, one of them solved.
 func TestATaskAnsweredWrongAndLeftIsNotSolved(t *testing.T) {
 	t.Parallel()
 
@@ -168,6 +186,9 @@ func TestATaskAnsweredWrongAndLeftIsNotSolved(t *testing.T) {
 	if got := counting(); w.closeOf(t, helped) != "correct" || got != [2]int32{7, 1} {
 		t.Fatalf("counting = %v after a task closed %q after a hint and a wrong answer, want one of 7 solved", got, w.closeOf(t, helped))
 	}
+	if got := w.moduleTasksOf(t, l, l.child); got != [2]int32{9, 1} {
+		t.Errorf("the module's tasks = %v, want one of 9 solved", got)
+	}
 	open := w.beginPosts(t, l, l.child, "count-3")
 	w.wrongs(t, l, l.child, open, []*v1.TappedChoice{tap(1, 1, "5")})
 	if got := counting(); w.closeOf(t, open) != "" || got != [2]int32{7, 1} {
@@ -179,7 +200,9 @@ func TestATaskAnsweredWrongAndLeftIsNotSolved(t *testing.T) {
 // an adult alone admits none for a child, so the gaps between posts, whose one
 // task is written by hand, have no tasks for the child — on the map, not
 // passed, none of none — and one for the adult. Once the child passes patterns, the gaps
-// hold taking turns back no more, and the engine gives its task.
+// hold taking turns back no more, and the engine gives its task. The map counts
+// the module's tasks together of the pools alone: a child's four, of patterns
+// and taking turns, and an adult's five.
 func TestASkillWithNoTasksHoldsNoSkillAfterIt(t *testing.T) {
 	t.Parallel()
 
@@ -196,6 +219,9 @@ func TestASkillWithNoTasksHoldsNoSkillAfterIt(t *testing.T) {
 	}
 	if got := w.skillMapOf(t, l, l.adult, turns)["posts-and-gaps"]; got.GetNoTasks() || tasksOf(got) != [2]int32{1, 0} {
 		t.Errorf("an adult's gaps = %v, want one task, not solved", got)
+	}
+	if child, adult := w.moduleTasksOf(t, l, l.child, turns), w.moduleTasksOf(t, l, l.adult, turns); child != [2]int32{4, 0} || adult != [2]int32{5, 0} {
+		t.Errorf("the module's tasks = %v for the child and %v for the adult, want 4 and 5, none solved", child, adult)
 	}
 
 	for range 2 {
@@ -218,6 +244,9 @@ func TestASkillWithNoTasksHoldsNoSkillAfterIt(t *testing.T) {
 	}
 	if got := w.skillMapOf(t, l, l.child, turns)["patterns"]; !got.GetTasksPassed() || tasksOf(got) != [2]int32{2, 2} {
 		t.Fatalf("patterns = %v, want both tasks solved and passed", got)
+	}
+	if got := w.moduleTasksOf(t, l, l.child, turns); got != [2]int32{4, 2} {
+		t.Errorf("the module's tasks = %v, want two of 4 solved", got)
 	}
 	c, err := w.chooseNext(l, l.child)
 	if err != nil {

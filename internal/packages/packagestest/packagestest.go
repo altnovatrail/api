@@ -5,7 +5,7 @@
 //
 // The vectors of packages hold no answer slot bound choice, so the package
 // holds modules of its own too, synthetic, under modules/: choices, whose tasks
-// a tap checks, with one that AI would read and one with a rubric, and a
+// a tap checks, with one that AI would read, a skill no verdict assesses, and a
 // picture no task shows, which a test may put in a statement; and posts,
 // a skill of seven tasks a tap checks for every learner and one for adults alone,
 // and a skill of two after it; and turns, a skill after two: one of two tasks a
@@ -59,6 +59,17 @@ func Built(t testing.TB, name string, version ...string) *modulepackage.Package 
 		t.Fatal(err)
 	}
 	return build(t, name, module, version)
+}
+
+// Example is the package of the module format's valid example module name, of
+// format/examples/module/valid/.
+func Example(t testing.TB, name string) *modulepackage.Package {
+	t.Helper()
+	module, err := fs.Sub(spec.Format, "examples/module/valid/"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return build(t, name, module, nil)
 }
 
 // Own is the package of this package's own module name, under modules/; with
@@ -313,6 +324,8 @@ type Course struct {
 	Evolving *bool
 	// Grades is the module of each grade, in the order of the grades.
 	Grades []formatv0.CourseGrade
+	// Icon is the course's icon, absent when nil.
+	Icon *formatv0.Icon
 }
 
 // Index is a module index of the entries, as module-kit reads one.
@@ -369,6 +382,9 @@ func courseEntries(courses []Course) map[string]map[string]any {
 			"grades": c.Grades}
 		if c.Evolving != nil {
 			course["evolving"] = *c.Evolving
+		}
+		if c.Icon != nil {
+			course["icon"] = c.Icon
 		}
 		if entries[c.ID] == nil {
 			entries[c.ID] = map[string]any{}

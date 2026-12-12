@@ -183,14 +183,13 @@ func (s *Service) holdRun(ctx context.Context, tx pgx.Tx, profileID, runID strin
 // the lesson and each of its tasks suited to the learner allow; a lesson the
 // learner chose opens a new run with a choice of its own (openChosen). A
 // request names one of the two, or it is malformed. A choice opens one run:
-// once it has ended, the choice gets "run ended". Two openings at once give the one run: the second reads the
-// first's again. It carries no key and repeats by the state of the run. A
-// segment that this code cannot begin for the learner — a task whose kinds of
-// call the gate does not admit on the route, an essay's or a sheet's, one on a
-// workbook, or one in a zone or on the whole sheet — is not checked
-// here: its attempt is "not admitted", and the run stays open. The segment of a
-// task with a rubric ends once its attempt is closed "done". The choice an end
-// of its run gives goes by the route own_key_provider names.
+// once it has ended, the choice gets "run ended". Two openings at once give the
+// one run: the second reads the first's again. It carries no key and repeats by
+// the state of the run. A segment that this code cannot begin for the learner —
+// a task whose kinds of call the gate does not admit on the route, a sheet's,
+// one on a workbook, or one in a zone — is not checked here: its attempt is
+// "not admitted", and the run stays open. The choice an end of its run gives
+// goes by the route own_key_provider names.
 func (l *LearningService) OpenLesson(ctx context.Context, req *v1.OpenLessonRequest) (*v1.OpenLessonResponse, error) {
 	s := l.s
 	category, err := s.learner(ctx, req.GetProfileId())
@@ -455,9 +454,9 @@ func (s *Service) segmentBegun(ctx context.Context, tx pgx.Tx, profileID, runID 
 }
 
 // nextOf is what comes next in a lesson once the attempt row is closed by a
-// correct answer, by the solution shown or by "Done": the place of the segment
-// after its own, of any kind, or that no segment is left after it; none outside
-// a lesson, where nextAfter gives the engine's choice.
+// correct answer, by the solution shown or with its answers used up: the place of the segment after its
+// own, of any kind, or that no segment is left after it; none outside a lesson,
+// where nextAfter gives the engine's choice.
 func (s *Service) nextOf(ctx context.Context, db store.Querier, profileID string, row store.Attempt) (*v1.Next, error) {
 	if row.LessonRunID == nil {
 		return nil, nil
@@ -483,12 +482,12 @@ func (s *Service) nextOf(ctx context.Context, db store.Querier, profileID string
 }
 
 // nextAfter is what comes next once the attempt row is closed by a correct
-// answer, by the solution shown or by "Done", for a learner of category at now:
-// in a lesson as nextOf gives it; outside a lesson, the engine's choice, which
-// the close gave on the route of ownKey. A repeat gives the choice the close
-// gave — nothing to give, when it gave none — and asks the engine nothing.
-// settled is as choose takes it: in a lesson, the end of the goal for the
-// tutor is checked here once it wrote evidence, as choose checks it.
+// answer, by the solution shown or with its answers used up, for a learner of category at now: in a
+// lesson as nextOf gives it; outside a lesson, the engine's choice, which the
+// close gave on the route of ownKey. A repeat gives the choice the close gave —
+// nothing to give, when it gave none — and asks the engine nothing. settled is
+// as choose takes it: in a lesson, the end of the goal for the tutor is checked
+// here once it wrote evidence, as choose checks it.
 func (s *Service) nextAfter(ctx context.Context, tx pgx.Tx, profileID string, row store.Attempt, category formatv0.AgeCategory, ownKey string, now time.Time, repeat bool, settled *model.Settled) (*v1.Next, error) {
 	if row.LessonRunID != nil {
 		if settled != nil && settled.Written > 0 {

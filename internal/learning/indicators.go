@@ -234,8 +234,8 @@ func due(sk learnermodel.SkillReadout, at time.Time) bool {
 }
 
 // mapSkills is what read gives of each skill of the graphs of pkgs whose
-// assessability is a verdict and that has practice: a skill with a rubric or
-// without assessment is never among them, and so never mastered.
+// assessability is a verdict and that has practice: a skill without assessment
+// is never among them, and so never mastered.
 func mapSkills(pkgs []*modulepackage.Package, read learnermodel.Readout) []learnermodel.SkillReadout {
 	practised := map[string]learnermodel.SkillReadout{}
 	for _, m := range read.Modules {

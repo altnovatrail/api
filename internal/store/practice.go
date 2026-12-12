@@ -15,8 +15,7 @@ import (
 // it was closed correct with no wrong
 // answer, and whether it had help: a wrong answer, by which the program gave a
 // rung of the hint ladder, or a technique or the leading question on request.
-// Its ID, by which the portrait's letter finds its evidence, and whether it is
-// an essay with feedback: a submission of it ended with a feedback.
+// Its ID, by which the portrait's letter finds its evidence.
 type Practice struct {
 	StartedAt     time.Time
 	LastActionAt  time.Time
@@ -26,7 +25,6 @@ type Practice struct {
 	FirstTry      bool
 	Hinted        bool
 	ID            string
-	Essay         bool
 }
 
 // practiceColumns are the columns of a Practice of the attempts a.
@@ -35,8 +33,7 @@ const practiceColumns = `a.started_at, a.last_action_at, a.package_digest,
 			EXISTS (SELECT 1 FROM evidence e WHERE e.profile_id = a.profile_id AND e.attempt_id = a.id),
 			coalesce(a.close_reason = 'correct', false) AND a.wrong_answers = 0,
 			a.wrong_answers > 0 OR a.requested_techniques_at IS NOT NULL OR a.leading_question_at IS NOT NULL,
-			a.id::text,
-			EXISTS (SELECT 1 FROM submissions s WHERE s.profile_id = a.profile_id AND s.attempt_id = a.id AND s.essay_end = 'feedback')`
+			a.id::text`
 
 // PracticeOf is the profile's attempts of tasks of modules begun from from to
 // before to, open or closed, of any module, connected or not since, in the

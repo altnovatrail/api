@@ -57,7 +57,7 @@ func (p *ProgressService) SetModuleLevel(ctx context.Context, req *v1.SetModuleL
 		if err != nil {
 			return err
 		}
-		read, _, err := s.readModule(ctx, tx, profileID, pkg, category, connected, settled, now)
+		read, _, _, err := s.readModule(ctx, tx, profileID, pkg, category, connected, settled, now)
 		if err != nil {
 			return err
 		}

@@ -95,6 +95,7 @@ func WriteSkillState(ctx context.Context, tx pgx.Tx, profileID string, s SkillSt
 // its evidence is built of: what it was of, how it closed, its last action, the
 // techniques given on request, whether a hint asked for gave the
 // task's leading question, how many times "explain differently" was asked for,
+// how many rungs "More hint" raised,
 // whether the solution of its task reached the device before it began, and the
 // answers of its submissions, in order.
 type Owed struct {
@@ -109,17 +110,17 @@ type Owed struct {
 	RequestedTechniques bool
 	LeadingQuestion     bool
 	ExplainedAgain      int
+	RungsRaised         int
 	SolutionSeenBefore  bool
 	Answers             [][]byte
 }
 
 // givesEvidence is the attempts a of a module that give evidence: closed
-// correct, with the solution shown or unchecked; or left, abandoned or not
-// suitable with wrong answers, since one with none gives no evidence. "Done",
-// the close of a task with a rubric, gives none (О-17), nor does an attempt
-// that grown-up mode acted on, whose work may be the grown-up's.
+// correct, with the solution shown, unchecked or with its answers used up; or left, abandoned or not
+// suitable with wrong answers, since one with none gives no evidence. Nor does
+// an attempt that grown-up mode acted on, whose work may be the grown-up's.
 const givesEvidence = `a.closed_at IS NOT NULL AND a.grown_up_at IS NULL
-	AND (a.close_reason IN ('correct', 'solution_shown', 'unchecked')
+	AND (a.close_reason IN ('correct', 'solution_shown', 'unchecked', 'answers_used_up')
 		OR (a.close_reason IN ('left', 'abandoned', 'not_suitable') AND a.wrong_answers > 0))`
 
 // owedWhere is the closed attempts that owe their evidence, on the packages of
@@ -139,10 +140,11 @@ func OwedAttempts(ctx context.Context, tx pgx.Tx, profileID string, digests []st
 			a.leading_question_at IS NOT NULL,
 			(SELECT count(*) FROM attempt_rungs r WHERE r.profile_id = a.profile_id AND r.attempt_id = a.id
 				AND r.explained_at IS NOT NULL),
+			a.rungs_raised,
 			EXISTS (SELECT 1 FROM attempts p WHERE p.profile_id = a.profile_id AND p.module_id = a.module_id
 				AND p.task_id = a.task_id AND p.close_reason IN ('correct', 'solution_shown')
 				AND p.closed_at <= a.started_at),
-			ARRAY(SELECT s.answer FROM submissions s WHERE s.profile_id = a.profile_id AND s.attempt_id = a.id AND s.essay_end IS NULL
+			ARRAY(SELECT s.answer FROM submissions s WHERE s.profile_id = a.profile_id AND s.attempt_id = a.id
 				ORDER BY s.number)
 		FROM attempts a WHERE a.profile_id = $1 AND `+owedWhere("$2")+` ORDER BY a.closed_at, a.id`, profileID, digests)
 	if err != nil {
@@ -151,7 +153,7 @@ func OwedAttempts(ctx context.Context, tx pgx.Tx, profileID string, digests []st
 	owed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Owed, error) {
 		var o Owed
 		err := row.Scan(&o.ID, &o.PackageDigest, &o.ModuleID, &o.TaskID, &o.Instance, &o.CloseReason, &o.WrongAnswers,
-			&o.LastActionAt, &o.RequestedTechniques, &o.LeadingQuestion, &o.ExplainedAgain, &o.SolutionSeenBefore,
+			&o.LastActionAt, &o.RequestedTechniques, &o.LeadingQuestion, &o.ExplainedAgain, &o.RungsRaised, &o.SolutionSeenBefore,
 			&o.Answers)
 		return o, err
 	})

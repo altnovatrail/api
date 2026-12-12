@@ -724,6 +724,50 @@ func TestTheLetterAndTheAbilitiesNameOneHardestSkillAfterARetiredOne(t *testing.
 	}
 }
 
+// What api gathers for the letter can be over the bound of tutor's text — a
+// trap whose catalog words run long is enough —; the letter rests on what
+// fits, and is written, not refused as an AI failure before any call.
+func TestALetterOverTheBoundIsFittedAndWritten(t *testing.T) {
+	t.Parallel()
+
+	long := "Chose the first number seen, not the greater one. " + strings.Repeat("Read both numbers before choosing. ", 800)
+	ls := &letters{}
+	g := gate(t, adultFacts, config.RungAuthor)
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", func(path string, data []byte) []byte {
+		data = twoAreas(path, data)
+		if path == "traps.yaml" {
+			data = []byte(strings.Replace(string(data), "Chose the first number seen, not the greater one.", long, 1))
+		}
+		return data
+	})
+	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"}), g, letterOptions(ls, expected))
+	w.current, w.connected = pkg, []string{module}
+	l := w.learner(t)
+	w.exec(t, `UPDATE profiles SET created_at = $2 WHERE id = $1`, l.adult, letterDay.AddDate(0, 0, -100))
+	for i := range 10 {
+		w.clock.set(letterDay.AddDate(0, 0, -1-i%5))
+		if i < 6 {
+			w.solve(t, l, l.adult, "five")
+		} else {
+			w.solve(t, l, l.adult)
+		}
+	}
+	w.clock.set(letterDay)
+	got, err := w.writeLetter(l, l.adult, v1.LetterOccasion_LETTER_OCCASION_MONTH, uuid.NewString())
+	if err != nil || got.GetLetter() == nil || got.GetOutcome() != nil {
+		t.Fatalf("the month's letter = %v, %v; want it written", got, err)
+	}
+	r := ls.last()
+	if err := r.Check(); err != nil {
+		t.Errorf("the request given = %v", err)
+	}
+	for _, sk := range r.Skills {
+		if len(sk.Traps) > 0 {
+			t.Errorf("the skill %s keeps its trap of %d bytes", sk.ID, len(sk.Traps[0].Description))
+		}
+	}
+}
+
 func (d *debugStub) WriteLetter(ctx context.Context, r tutor.LetterRequest, own string) tutor.LetterAnswer {
 	answer := d.Stub.WriteLetter(ctx, r, own)
 	d.recorded("WriteLetter", r.Route, tutor.CallLetter, "{}", 0)

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altnovatrail/spec/types/exportv11"
+	"github.com/altnovatrail/spec/types/exportv12"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/altnovatrail/api/internal/store"
@@ -81,18 +81,18 @@ func TestAChoiceTowardTheGoalKeepsItsItem(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	items := map[exportv11.ChoiceReasonCode]int{}
+	items := map[exportv12.ChoiceReasonCode]int{}
 	for _, c := range exported.Profile.Choices {
 		switch {
-		case c.ReasonCode == exportv11.ChoiceReasonCodeToGoal && c.GoalItem != nil && (c.GoalItem.Area == nil) != (c.GoalItem.Skill == nil):
+		case c.ReasonCode == exportv12.ChoiceReasonCodeToGoal && c.GoalItem != nil && (c.GoalItem.Area == nil) != (c.GoalItem.Skill == nil):
 			items[c.ReasonCode]++
-		case c.ReasonCode != exportv11.ChoiceReasonCodeToGoal && c.GoalItem == nil:
+		case c.ReasonCode != exportv12.ChoiceReasonCodeToGoal && c.GoalItem == nil:
 			items[c.ReasonCode]++
 		default:
 			t.Errorf("the exported choice %+v", c)
 		}
 	}
-	if items[exportv11.ChoiceReasonCodeToGoal] != 2 || items[exportv11.ChoiceReasonCodeProbe] != 1 || items[exportv11.ChoiceReasonCodeQueue] != 1 {
+	if items[exportv12.ChoiceReasonCodeToGoal] != 2 || items[exportv12.ChoiceReasonCodeProbe] != 1 || items[exportv12.ChoiceReasonCodeQueue] != 1 {
 		t.Errorf("the exported choices by their codes = %v, want two toward the goal, one probe and one of the queue", items)
 	}
 }

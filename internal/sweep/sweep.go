@@ -6,7 +6,7 @@
 // their day, and the records of keys and OpenFGA's changelog after a day — and
 // closes what a learner abandoned: an attempt with no action for 7 days, and a
 // lesson run with none for 30. Before them it closes "unchecked" the attempts
-// and lesson runs on the packages the image no longer gives, which are the two
+// and lesson runs on the packages the image no longer gives, which are two
 // steps of the job after a rollout too. A pass keeps no state for the next:
 // each step chooses its work again by a query, so a pass cut short is taken up
 // by the next one. Its log is counts alone.
@@ -82,6 +82,10 @@ type job struct {
 	model *model.Model
 	// gone is the digests of the packages the image no longer gives, of its set.
 	gone []string
+	// kept is the modules the index of the image names: every row of a profile
+	// that names another module is deleted. The daily job has none, and deletes
+	// nothing so.
+	kept []string
 	log  *slog.Logger
 	// moment is what a line of a failure names: the daily job or the job after a
 	// rollout.

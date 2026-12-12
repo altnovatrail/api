@@ -109,13 +109,6 @@ func TestTheGateAdmitsByTheFactsAndTheStage(t *testing.T) {
 			if got := g.Reads(tutor.CallSheet, tc.category, tc.provider); got != tc.want {
 				t.Errorf("Reads(sheet, %s, %q) = %v, want %v", tc.category, tc.provider, got, tc.want)
 			}
-			// The essay and the rubric are admitted by the author's word at the
-			// rung author alone, where the sheet is.
-			for _, call := range []tutor.Call{tutor.CallEssay, tutor.CallRubric} {
-				if got := g.Reads(call, tc.category, tc.provider); got != tc.want {
-					t.Errorf("Reads(%s, %s, %q) = %v, want %v", call, tc.category, tc.provider, got, tc.want)
-				}
-			}
 		})
 	}
 }
@@ -149,14 +142,14 @@ func TestTheReportSaysWhatWasDeclared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (admission.Report{TableVersion: "0.8", FactsFile: true, Rung: "author", RungSet: true, Reading: "single"}); r != want {
+	if want := (admission.Report{TableVersion: "0.9", FactsFile: true, Rung: "author", RungSet: true, Reading: "single"}); r != want {
 		t.Errorf("Report = %+v, want %+v", r, want)
 	}
 	_, r, err = admission.Load(config.Admission{Rung: config.RungFull})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (admission.Report{TableVersion: "0.8", Rung: "full", Reading: "single"}); r != want {
+	if want := (admission.Report{TableVersion: "0.9", Rung: "full", Reading: "single"}); r != want {
 		t.Errorf("Report of nothing declared = %+v, want %+v", r, want)
 	}
 }
@@ -216,9 +209,8 @@ func TestTheReportCountsThePlatformsKeys(t *testing.T) {
 	}
 }
 
-// The gate reads a sheet and an essay, and assesses an essay,
-// by tutor, which calls no model for a reading with no task or an assessment
-// with no text.
+// The gate reads a sheet by tutor, which calls no model for a reading with no
+// task.
 func TestTheGateReadsByTutor(t *testing.T) {
 	t.Parallel()
 
@@ -227,18 +219,6 @@ func TestTheGateReadsByTutor(t *testing.T) {
 	})
 	if read.Outcome.Kind != tutor.Failed || len(read.Observations) != 0 || len(read.Outcome.Usage) != 0 {
 		t.Errorf("ReadSheet with no task = %v, want a failure with no call", read.Outcome.Kind)
-	}
-	essay := load(t, keyed(t, "", config.RungAuthor)).ReadEssay(t.Context(), tutor.EssayReading{
-		Route: tutor.Route{AI: admissionv0.AiRoutePlatformAi, Category: admissionv0.AgeCategoryAdult},
-	})
-	if essay.Outcome.Kind != tutor.Failed || essay.Observation != nil || len(essay.Outcome.Usage) != 0 {
-		t.Errorf("ReadEssay with no task = %v, want a failure with no call", essay.Outcome.Kind)
-	}
-	assessed := load(t, keyed(t, "", config.RungAuthor)).AssessEssay(t.Context(), tutor.RubricAssessment{
-		Route: tutor.Route{AI: admissionv0.AiRoutePlatformAi, Category: admissionv0.AgeCategoryAdult},
-	})
-	if assessed.Outcome.Kind != tutor.Failed || assessed.Feedback != "" || len(assessed.Outcome.Usage) != 0 {
-		t.Errorf("AssessEssay with no text = %v, want a failure with no call", assessed.Outcome.Kind)
 	}
 }
 
@@ -454,18 +434,6 @@ func TestTheGatePricesWhatItAdmits(t *testing.T) {
 	if p := g.Price(tutor.CallSheet, child); p.Expected || p.ExpectedUSD != 0 {
 		t.Errorf("the price of a route not admitted = %+v, want none", p)
 	}
-	// The essay and the rubric have the expected price of the entries the
-	// author's word admits at the rung author, and none at the rung full, which
-	// admits neither.
-	full := load(t, keyed(t, file(t, adultFacts), config.RungFull))
-	for _, call := range []tutor.Call{tutor.CallEssay, tutor.CallRubric} {
-		if p := g.Price(call, adult); !p.Expected || p.ExpectedUSD <= 0 || p.ExpectedUSD > 0.05 {
-			t.Errorf("the price of %s for an adult = %+v, want an expected price of cents", call, p)
-		}
-		if p := full.Price(call, adult); p.Expected {
-			t.Errorf("the price of %s at the rung full = %+v, want none", call, p)
-		}
-	}
 }
 
 // The dev mode's stub: with no key of the platform, tutor admits the reading
@@ -519,9 +487,8 @@ func TestTheStubAdmitsAndPricesAndCallsNothing(t *testing.T) {
 // apiCalls are the kinds of call api makes, and before are the first three of
 // them: the reading of a sheet, the words and the hint.
 var (
-	apiCalls = []tutor.Call{tutor.CallSheet, tutor.CallWords, tutor.CallHint, tutor.CallCorrect,
-		tutor.CallEssay, tutor.CallRubric}
-	before = []tutor.Call{tutor.CallSheet, tutor.CallWords, tutor.CallHint}
+	apiCalls = []tutor.Call{tutor.CallSheet, tutor.CallWords, tutor.CallHint, tutor.CallCorrect}
+	before   = []tutor.Call{tutor.CallSheet, tutor.CallWords, tutor.CallHint}
 )
 
 // chosen says whether tu chooses an entry for one of the kinds of call api

@@ -210,8 +210,8 @@ func TestTasksPassedAreCountedByFirstTries(t *testing.T) {
 		t.Errorf("pairs retrained on comparing = %v, want %v", got, on)
 	}
 	// No task of the module suits a learner from 13: none of its skills is
-	// passed, and each skill with a verdict has no tasks; telling, of a rubric, is
-	// neither.
+	// passed, and each skill with a verdict has no tasks; telling, with no
+	// verdict, is neither.
 	if got := passedOf(s, pkg, formatv0.AgeCategoryFrom13ToConsent, pairsRight, closedOn(t, "greater", on, right)); len(got) != 0 {
 		t.Errorf("a learner with no tasks = %v, want none", got)
 	}
@@ -276,7 +276,7 @@ func TestATaskIsSolvedOnceAnAttemptOfItClosedCorrect(t *testing.T) {
 		"the template solved twice":     {[]store.ClosedAttempt{closedOn(t, "greater", on, right), closedOn(t, "greater", on, wrong)}, pool{tasks: 2, tried: 1, solved: 1}},
 		"solved when it trained adding": {[]store.ClosedAttempt{closedOn(t, "pairs", []string{adding}, right, right)}, pool{tasks: 2}},
 	}
-	for _, reason := range []string{closeLeft, closeAbandoned, closeShown, closeUnchecked, closeDone, "not_suitable"} {
+	for _, reason := range []string{closeLeft, closeAbandoned, closeShown, closeUnchecked, "not_suitable"} {
 		cases["answered wrong and closed "+reason] = struct {
 			closed []store.ClosedAttempt
 			want   pool
@@ -285,6 +285,57 @@ func TestATaskIsSolvedOnceAnAttemptOfItClosedCorrect(t *testing.T) {
 	for name, tc := range cases {
 		if got := counts(poolsOf(s, pkg, formatv0.AgeCategoryUnder13, tc.closed...)[comparing]); got != tc.want {
 			t.Errorf("%s: the pool of comparing = %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+// bothSkills is an edit for OwnEdited: the task pick names comparing beside
+// adding as its primary skills.
+func bothSkills(path string, data []byte) []byte {
+	if path != "tasks/pick.yaml" {
+		return data
+	}
+	return []byte(strings.Replace(string(data), "primary: [adding]", "primary: [adding, comparing]", 1))
+}
+
+// The pools of a module taken together hold each task once: pick, primary to
+// adding and to comparing, is in both pools and counts once in the module's,
+// and once as solved whether the learner solved it on both skills or on one.
+// The tasks the deployment does not give add nothing: a child's module holds
+// greater, pairs and pick, an adult's grown-ups too.
+func TestTheModulesPoolsTogetherCountEachTaskOnce(t *testing.T) {
+	t.Parallel()
+
+	s := &Service{admits: gateTutor{noAI(t)}}
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", bothSkills)
+	right := learnermodel.VerdictCorrect
+	both := closedOn(t, "pick", []string{adding, comparing}, right)
+	for name, tc := range map[string]struct {
+		category          formatv0.AgeCategory
+		closed            []store.ClosedAttempt
+		adding, comparing pool
+		module            together
+	}{
+		"a child with no attempt": {formatv0.AgeCategoryUnder13, nil, pool{tasks: 1}, pool{tasks: 3}, together{tasks: 3}},
+		"a child, pick solved on both": {formatv0.AgeCategoryUnder13, []store.ClosedAttempt{both},
+			pool{tasks: 1, tried: 1, right: 1, solved: 1}, pool{tasks: 3, tried: 1, right: 1, solved: 1}, together{tasks: 3, solved: 1}},
+		"a child, pick solved when it trained adding alone": {formatv0.AgeCategoryUnder13, []store.ClosedAttempt{closedOn(t, "pick", []string{adding}, right)},
+			pool{tasks: 1, tried: 1, right: 1, solved: 1}, pool{tasks: 3}, together{tasks: 3, solved: 1}},
+		"a child, pick and greater solved": {formatv0.AgeCategoryUnder13, []store.ClosedAttempt{both, closedOn(t, "greater", []string{comparing}, right)},
+			pool{tasks: 1, tried: 1, right: 1, solved: 1}, pool{tasks: 3, tried: 2, right: 2, solved: 2}, together{tasks: 3, solved: 2}},
+		"an adult, pick solved": {formatv0.AgeCategoryAdult, []store.ClosedAttempt{both},
+			pool{tasks: 1, tried: 1, right: 1, solved: 1}, pool{tasks: 4, tried: 1, right: 1, solved: 1}, together{tasks: 4, solved: 1}},
+		"from 13, no task suits": {formatv0.AgeCategoryFrom13ToConsent, []store.ClosedAttempt{both}, pool{}, pool{}, together{}},
+	} {
+		pass, modules := s.pools([]*modulepackage.Package{pkg}, tc.category, firstTriesOf(tc.closed, choicesGraphs))
+		if got := counts(pass[adding]); got != tc.adding {
+			t.Errorf("%s: the pool of adding = %+v, want %+v", name, got, tc.adding)
+		}
+		if got := counts(pass[comparing]); got != tc.comparing {
+			t.Errorf("%s: the pool of comparing = %+v, want %+v", name, got, tc.comparing)
+		}
+		if got := modules["example/choices"]; got != tc.module {
+			t.Errorf("%s: the module's pools together = %+v, want %+v", name, got, tc.module)
 		}
 	}
 }

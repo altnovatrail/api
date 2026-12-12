@@ -177,7 +177,8 @@ func (a *AttemptService) submitPaper(ctx context.Context, req *v1.SubmitWorkRequ
 				if err := store.CloseAttempt(ctx, tx, profileID, row.ID, closeCorrect, now); err != nil {
 					return nil, store.KeyTarget{}, err
 				}
-				again, _ := proto.Marshal(&v1.SubmitWorkResponse{Solved: answer.GetSolved()})
+				answer.Closed = v1.CloseReason_CLOSE_REASON_CORRECT
+				again, _ := proto.Marshal(&v1.SubmitWorkResponse{Solved: answer.GetSolved(), Closed: answer.GetClosed()})
 				return answer, store.KeyTarget{ProfileID: profileID, AttemptID: row.ID, Response: again}, nil
 			}
 			if c.outcome() == nil {
@@ -455,7 +456,7 @@ func slotVerdict(s tutor.SlotChecked) *v1.AnswerSlotVerdict {
 }
 
 // firstMistake is the box of the first mistake of the first task the Check
-// did not judge correct, where the wavy line of "Show where" goes; none when
+// did not judge correct, where the line marker of "Show where" goes; none when
 // that task has no mistake with a place.
 func firstMistake(c *paperv1.Check) *observationv1.CropBox {
 	for _, slot := range c.GetSlots() {

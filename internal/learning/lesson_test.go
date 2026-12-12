@@ -84,7 +84,7 @@ func TestAChoiceOfALessonOpensOneRun(t *testing.T) {
 	}
 	run := res.GetRun()
 	if run.GetLessonRunId() == "" || run.GetPackageDigest() != string(w.current.Digest) || len(run.GetEndedSegments()) != 0 ||
-		run.GetOpenAttempt() != nil || run.GetLesson().GetModuleFormatVersion() != "0.6" {
+		run.GetOpenAttempt() != nil || run.GetLesson().GetModuleFormatVersion() != string(w.current.View.Manifest.ModuleFormatVersion) {
 		t.Errorf("the run = %v", run)
 	}
 	if view := string(run.GetLesson().GetJson()); !strings.Contains(view, "Choosing and adding") || !strings.Contains(view, `"task":"pairs"`) ||
@@ -274,10 +274,10 @@ func TestTheSegmentsOfALessonGoInOrder(t *testing.T) {
 	}
 
 	// A segment this code cannot begin is "not admitted", and the run stays open.
-	essay := w.open(t, l, l.adult, "essay").GetLessonRunId()
-	_, err = w.segment(l, l.adult, essay, 2)
+	telling := w.open(t, l, l.adult, "telling").GetLessonRunId()
+	_, err = w.segment(l, l.adult, telling, 2)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_ADMITTED)
-	if got := w.endOf(t, essay); got != "" {
+	if got := w.endOf(t, telling); got != "" {
 		t.Errorf("the run ended %q, want open", got)
 	}
 }

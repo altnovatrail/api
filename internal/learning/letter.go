@@ -229,7 +229,8 @@ func readyWith(st letterState, outcome *v1.Outcome) *v1.WritePortraitLetterRespo
 // portrait. The causes but those of AI refuse it; the AI closed — not admitted,
 // the limit of its provider or the quota of the day — and a call that gave no
 // letter are an outcome, with the last letter standing, and spend nothing but
-// what a call that went cost. tutor checks the request before the quota is
+// what a call that went cost. tutor fits the request to the bound of its text,
+// dropping the least of it first, and checks it before the quota is
 // reserved: one it refuses calls nothing and spends nothing, an outcome "AI
 // failure". The call runs between two transactions (rpc.Across); a letter
 // written in its place meanwhile — another device's of the month — stays and is
@@ -347,6 +348,8 @@ func (s *Service) letterAsked(ctx context.Context, tx pgx.Tx, req *v1.WritePortr
 	if l.request, err = s.letterRequestOf(ctx, tx, profileID, category, got, now, language, route); err != nil {
 		return lettering{}, err
 	}
+	// What api gathers can be over the bound of tutor's text; the letter rests on what fits.
+	l.request = l.request.Fitted()
 	if err := l.request.Check(); err != nil {
 		// What tutor would refuse before any call is no call: nothing is spent.
 		rpc.NoteFailure(ctx, err)
@@ -445,8 +448,7 @@ func (s *Service) letterWritten(ctx context.Context, tx pgx.Tx, profileID string
 
 // letterOf is the letter the call of l wrote, as api keeps it.
 func letterOf(l lettering) store.Letter {
-	out := store.Letter{HardSkill: l.answer.HardSkill, WrittenAt: l.at, Language: l.request.Language, TaskCount: l.tasks,
-		EssayCount: l.request.Essays}
+	out := store.Letter{HardSkill: l.answer.HardSkill, WrittenAt: l.at, Language: l.request.Language, TaskCount: l.tasks}
 	for _, para := range l.answer.Paragraphs {
 		pieces := make([]store.LetterPiece, 0, len(para))
 		for _, pc := range para {
@@ -463,7 +465,7 @@ func letterOf(l lettering) store.Letter {
 // letterProto is a letter as the contract gives it.
 func letterProto(l store.Letter) *v1.PortraitLetter {
 	out := &v1.PortraitLetter{HardSkill: l.HardSkill, WrittenAt: timestamppb.New(l.WrittenAt), TaskCount: int32(l.TaskCount),
-		EssayCount: int32(l.EssayCount), Language: l.Language}
+		Language: l.Language}
 	for _, para := range l.Paragraphs {
 		p := &v1.LetterParagraph{}
 		for _, pc := range para {

@@ -74,14 +74,10 @@ func TestNoAnswerOptions(t *testing.T) {
 		{"two items", formatv0.Task{Items: []formatv0.Item{{AnswerSlots: []formatv0.AnswerSlot{number("7")}},
 			{AnswerSlots: []formatv0.AnswerSlot{number("8")}}}}},
 		{"a number with no trap values", slotTask(number("7"))},
-		{"a slot bound sheet", slotTask(formatv0.AnswerSlot{Binding: formatv0.AnswerSlotBindingSheet,
-			Check: formatv0.Check{Kind: formatv0.CheckKindNumber, Key: ptr("7")}})},
 		{"a time with no trap values", slotTask(formatv0.AnswerSlot{Binding: formatv0.AnswerSlotBindingAnywhere,
 			Check: formatv0.Check{Kind: formatv0.CheckKindTime, Key: ptr("3:15")}})},
 		{"a predicate", slotTask(formatv0.AnswerSlot{Binding: formatv0.AnswerSlotBindingAnywhere,
 			Check: formatv0.Check{Kind: formatv0.CheckKindPredicate, Predicate: ptr("value > 2"), TrapValues: traps("1", "2")}})},
-		{"a rubric", slotTask(formatv0.AnswerSlot{Binding: formatv0.AnswerSlotBindingAnywhere,
-			Check: formatv0.Check{Kind: formatv0.CheckKindRubric}})},
 		{"no answer slot", formatv0.Task{}},
 	} {
 		if got := answerOptions(c.task, 42); got != nil {

@@ -273,8 +273,8 @@ func (m *Model) fold(ctx context.Context, in inputs, state learnermodel.State, a
 	}
 
 	for _, o := range owed {
-		e, ok, err := evidence(ctx, m.set.Packages[formatv0.Digest(o.PackageDigest)], o, grade)
-		if err != nil || !ok {
+		e, err := evidence(ctx, m.set.Packages[formatv0.Digest(o.PackageDigest)], o, grade)
+		if err != nil {
 			continue
 		}
 		if !m.wrongKey[o.PackageDigest] {

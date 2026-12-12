@@ -101,15 +101,13 @@ func TestACallReservesTheExpectedPriceOrItsKindsValue(t *testing.T) {
 		{"a hint without the work, worst alone", tutor.CallHint, tutor.CallPrice{WorstUSD: 0.512, Worst: true}, 18_200},
 		{"the words after a correct answer tutor prices", tutor.CallCorrect,
 			tutor.CallPrice{ExpectedUSD: 0.013524, Expected: true, WorstUSD: 0.684872, Worst: true}, 13_524},
-		{"an essay", tutor.CallEssay, tutor.CallPrice{}, 15_000},
-		{"a rubric", tutor.CallRubric, tutor.CallPrice{}, 15_000},
 	} {
 		if got := quota.Reserve(tc.call, tc.price); got != tc.want {
 			t.Errorf("%s: Reserve = %d, want %d", tc.name, got, tc.want)
 		}
 	}
-	if quota.TypicalHandwriting <= 2*quota.Reserve(tutor.CallSheet, expected) || quota.TypicalRubric <= 0 {
-		t.Errorf("a typical task (%d, %d) holds less than its checks", quota.TypicalHandwriting, quota.TypicalRubric)
+	if quota.TypicalHandwriting <= 2*quota.Reserve(tutor.CallSheet, expected) {
+		t.Errorf("a typical task (%d) holds less than its checks", quota.TypicalHandwriting)
 	}
 }
 

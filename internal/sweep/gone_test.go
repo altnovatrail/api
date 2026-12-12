@@ -2,6 +2,7 @@ package sweep_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -220,8 +221,9 @@ func TestTheDailyJobClosesThemUncheckedBeforeAbandoned(t *testing.T) {
 	}
 }
 
-// With nothing the image no longer gives, the steps have nothing to choose and
-// ask the database nothing.
+// With nothing the image no longer gives, the steps that close have nothing to
+// choose and ask the database nothing; the step of the modules that left asks
+// it, since only the rows tell which modules they name.
 func TestAnImageThatGivesEverythingClosesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -233,8 +235,13 @@ func TestAnImageThatGivesEverythingClosesNothing(t *testing.T) {
 	}
 	down.Close()
 	report := sweep.After(down, gives, w.model, logging.New(&w.log, slog.LevelDebug)).Run(t.Context(), time.Now())
-	if !report.Clean() {
-		t.Errorf("report = %+v, want a clean pass that asked nothing", report)
+	for _, name := range []string{logging.StepGoneAttempts, logging.StepGoneRuns} {
+		if s := step(t, report, name); !s.Finished || s.Failed != 0 {
+			t.Errorf("%+v, want a step that asked nothing", s)
+		}
+	}
+	if s := step(t, report, logging.StepGoneModules); s.Finished || s.Failed != 1 {
+		t.Errorf("%+v, want the database asked and down", s)
 	}
 }
 
@@ -407,4 +414,136 @@ func TestTheJobAfterARolloutClosesTheEnginesAttemptsOfAModuleOnTheSheet(t *testi
 	if got := w.closed(t, paper); got != "open" {
 		t.Errorf("the task from paper closed %s, want it left open", got)
 	}
+}
+
+// gone is a module the index of no world names: one that left modules.
+const gone = "example/gone"
+
+// The job after a rollout deletes every row of a profile that names a module the
+// index no longer names — its connection, an attempt with its evidence and
+// submission, a lesson run, the engine's choices, the portrait letter of its
+// skill — unlinks and unnames what of another module pointed at it, resets the
+// caches of the learner model, and leaves the modules the index names, the
+// other profiles and an account being deleted as they were.
+func TestTheJobAfterARolloutDeletesWhatAModuleThatLeftHolds(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	today := time.Now().UTC()
+	account := w.account(t, "uid-learner", today)
+	profile := w.profile(t, account, today, false)
+	other := w.profile(t, account, today, false)
+	for _, p := range []string{profile, other} {
+		for _, module := range []string{gone, "example/choices"} {
+			if _, err := w.pool.Exec(t.Context(), `INSERT INTO connected_modules (profile_id, module_id) VALUES ($1, $2)`, p, module); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	goneChoice := w.id(t, `INSERT INTO engine_choices (profile_id, kind, module_id, task_id) VALUES ($1, 'task', $2, 'pick') RETURNING id`, profile, gone)
+	goneAttempt := w.id(t, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version, module_format_version,
+		module_kit_version, task_id, seed, choice_id, closed_at, close_reason)
+		VALUES ($1, $2, $3, '1.0.0', '0.4', 'v0.3.0', 'pick', 1, $4, now(), 'correct') RETURNING id`, profile, unknown, gone, goneChoice)
+	if _, err := w.pool.Exec(t.Context(), `INSERT INTO evidence (profile_id, seq, attempt_id, package_digest, module_id, evidence)
+		VALUES ($1, 1, $2, $3, $4, '\x00')`, profile, goneAttempt, unknown, gone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(t.Context(), `INSERT INTO submissions (profile_id, attempt_id, number, answer, submitted_at)
+		VALUES ($1, $2, 1, '{}', now())`, profile, goneAttempt); err != nil {
+		t.Fatal(err)
+	}
+	// The lesson the engine chose after another attempt of the module, run since: deleting the attempt
+	// must not take its choice away from under the run.
+	beforeChoice := w.id(t, `INSERT INTO engine_choices (profile_id, kind, module_id, task_id) VALUES ($1, 'task', $2, 'first') RETURNING id`, profile, gone)
+	beforeAttempt := w.id(t, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version, module_format_version,
+		module_kit_version, task_id, seed, choice_id, closed_at, close_reason)
+		VALUES ($1, $2, $3, '1.0.0', '0.4', 'v0.3.0', 'first', 1, $4, now() - interval '1 minute', 'correct') RETURNING id`,
+		profile, unknown, gone, beforeChoice)
+	runChoice := w.id(t, `INSERT INTO engine_choices (profile_id, kind, module_id, lesson_id, after_attempt_id)
+		VALUES ($1, 'lesson', $2, 'basics', $3) RETURNING id`, profile, gone, beforeAttempt)
+	w.id(t, `INSERT INTO lesson_runs (profile_id, lesson_id, module_id, module_version, package_digest, choice_id, last_action_at)
+		VALUES ($1, 'example/gone/basics', $2, '1.0.0', $3, $4, now()) RETURNING id`, profile, gone, unknown, runChoice)
+	// A choice of a module the index names, made after the attempt of the module
+	// that left and showing a skill of it on the map, stays, with neither.
+	kept := w.id(t, `INSERT INTO engine_choices (profile_id, kind, module_id, task_id, after_attempt_id, map_skill)
+		VALUES ($1, 'task', 'example/choices', 'pick', $2, 'example/gone/skill/counting') RETURNING id`, profile, goneAttempt)
+	keptAttempt := w.attempt(t, profile, string(choices.Digest), "", "1 minute")
+	if _, err := w.pool.Exec(t.Context(), `INSERT INTO portrait_letters (profile_id, written_at, language, paragraphs, books,
+		hard_skill, task_count) VALUES ($1, now(), 'en', '["a", "b", "c"]', '[]', 'example/gone/skill/counting', 1)`,
+		profile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(t.Context(), `UPDATE skill_states SET learner_model_version = 'v0.1.6', modules_release = 'v0.1.0',
+		format_window = '0.4', last_seq = 1 WHERE profile_id = $1`, profile); err != nil {
+		t.Fatal(err)
+	}
+	// The journal gives up nothing outside the job: neither a delete of its own,
+	// nor one that names another module.
+	if _, err := w.pool.Exec(t.Context(), `DELETE FROM evidence WHERE profile_id = $1`, profile); !restricted(err) {
+		t.Fatalf("a delete of the journal: %v, want it refused", err)
+	}
+	if err := pgx.BeginFunc(t.Context(), w.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), `SELECT set_config('api.gone_module', 'example/choices', true)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(t.Context(), `DELETE FROM evidence WHERE profile_id = $1`, profile)
+		return err
+	}); !restricted(err) {
+		t.Fatalf("a delete of the journal of another module: %v, want it refused", err)
+	}
+	// An account being deleted goes with what it holds.
+	deleting := w.account(t, "uid-deleting", today)
+	deletingProfile := w.profile(t, deleting, today, true)
+	if _, err := w.pool.Exec(t.Context(), `INSERT INTO connected_modules (profile_id, module_id) VALUES ($1, $2)`, deletingProfile, gone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(t.Context(), `UPDATE accounts SET deleting_at = now() WHERE id = $1`, deleting); err != nil {
+		t.Fatal(err)
+	}
+
+	report := w.after(t)
+	if !report.Clean() {
+		t.Fatalf("report = %+v, want a clean pass", report)
+	}
+	if s := step(t, report, logging.StepGoneModules); s.Done != 2 {
+		t.Errorf("%+v, want the module gone of both profiles of the account", s)
+	}
+	for table, where := range map[string]string{
+		"connected_modules": "module_id = $1", "attempts": "module_id = $1", "evidence": "module_id = $1",
+		"lesson_runs": "module_id = $1", "engine_choices": "module_id = $1", "submissions": "$1 = $1",
+		"portrait_letters": "starts_with(hard_skill, $1 || '/')", "engine_choices ": "starts_with(map_skill, $1 || '/')",
+	} {
+		if got := w.count(t, table+" WHERE profile_id <> '"+deletingProfile+"' AND "+where, gone); got != 0 {
+			t.Errorf("%s holds %d rows of the module that left, want none", table, got)
+		}
+	}
+	if got := w.count(t, "connected_modules WHERE profile_id = $1", deletingProfile); got != 1 {
+		t.Errorf("the account being deleted has %d connections, want its one kept", got)
+	}
+	for _, p := range []string{profile, other} {
+		if got := w.count(t, "connected_modules WHERE profile_id = $1 AND module_id = 'example/choices'", p); got != 1 {
+			t.Errorf("a profile kept %d connections of the module the index names, want 1", got)
+		}
+	}
+	if got := w.count(t, "engine_choices WHERE id = $1 AND after_attempt_id IS NULL AND map_skill IS NULL", kept); got != 1 {
+		t.Errorf("the choice of the module the index names: %d unlinked and unnamed, want it kept so", got)
+	}
+	if w.closed(t, keptAttempt) != "open" {
+		t.Errorf("the attempt of the module the index names closed %s, want it open", w.closed(t, keptAttempt))
+	}
+	if got := w.count(t, "skill_states WHERE profile_id = $1 AND last_seq = 0", profile); got != 1 {
+		t.Errorf("the cache of the skill state is not reset")
+	}
+
+	for _, s := range w.after(t) {
+		if !s.Finished || s.Failed != 0 || s.Done != 0 {
+			t.Errorf("the second pass: %+v, want nothing done", s)
+		}
+	}
+}
+
+// restricted says whether err is a refusal of the journal's trigger.
+func restricted(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23001"
 }

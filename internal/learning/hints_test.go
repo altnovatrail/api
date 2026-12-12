@@ -176,14 +176,6 @@ func TestAHintBeforeTheFirstWrongAnswerGivesTheTechniquesAndTheQuestion(t *testi
 		t.Errorf("recorded: techniques %v, question %v (%v); want neither", techniques, leading, err)
 	}
 
-	// A task with a rubric gives the techniques, whatever.
-	story := w.attempt(t, l.adult, string(w.current.Digest), "story")
-	if res := w.hint(t, l, l.adult, story); res.GetTechniques() == nil || res.GetLeadingQuestion() != "" {
-		t.Errorf("the hint of a task with a rubric = %v", res)
-	}
-	w.exec(t, `UPDATE attempts SET close_reason = 'left', closed_at = now() WHERE id = $1`, story)
-	_, err = w.attempts.GetHint(l.ctx, &v1.GetHintRequest{ProfileId: l.adult, AttemptId: story})
-	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_ATTEMPT_CLOSED)
 }
 
 // The fallback text of a rung follows the chain of the format, on the first
@@ -294,6 +286,8 @@ func TestTheWordsOfARungWithNoModelAdmittedAreItsFallbackText(t *testing.T) {
 	}
 	_, err = w.attempts.GetRungWords(l.ctx, &v1.GetRungWordsRequest{ProfileId: l.child, AttemptId: a, IdempotencyKey: uuid.NewString()})
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	// Under "Questions only" a task no sheet reads takes no work.
+	w.exec(t, `UPDATE profiles SET hint_mode = 'questions_only' WHERE id = $1`, l.child)
 	_, err = w.attempts.GetRungWords(l.ctx, &v1.GetRungWordsRequest{ProfileId: l.child, AttemptId: a, IdempotencyKey: uuid.NewString(),
 		WrongAnswers: &wrong, Work: sheet(crop(t))})
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
@@ -313,10 +307,7 @@ func TestTheWordsOfARungWithNoModelAdmittedAreItsFallbackText(t *testing.T) {
 	_, err = w.rungWords(l, l.child, a, 4)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 
-	// A task with a rubric has no rung, and a closed attempt is closed.
-	story := w.attempt(t, l.adult, string(w.current.Digest), "story")
-	_, err = w.rungWords(l, l.adult, story, 0)
-	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_RUNG)
+	// A closed attempt is closed.
 	w.begin(t, l, l.child, "pick")
 	_, err = w.rungWords(l, l.child, a, 4)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_ATTEMPT_CLOSED)
@@ -327,7 +318,8 @@ func TestTheWordsOfARungWithNoModelAdmittedAreItsFallbackText(t *testing.T) {
 }
 
 // The tutor's words of a rung reach the learner once they pass the leak check
-// and the form check, with the box of the first mistake as a mark; words that
+// and the form check, with no mark where no work went, whatever box the model
+// gave, since it places the first mistake on the work alone; words that
 // fail either give the fallback text with no outcome, and the request's line
 // of the log names the check that turned them down; a call that gives none
 // gives the fallback text with its outcome. The call gets the task's key of the
@@ -351,7 +343,7 @@ func TestTheWordsOfARungComeFromTheTutor(t *testing.T) {
 		check string
 	}{
 		{"words that pass", tutor.WordsAnswer{Question: "Which of the two numbers has more tens?", Box: box,
-			Outcome: tutor.Outcome{Kind: tutor.Answered}}, "Which of the two numbers has more tens?", v1.Cause_CAUSE_UNSPECIFIED, 1, ""},
+			Outcome: tutor.Outcome{Kind: tutor.Answered}}, "Which of the two numbers has more tens?", v1.Cause_CAUSE_UNSPECIFIED, 0, ""},
 		{"too many sentences", tutor.WordsAnswer{Question: "Look. Look again. Which number has more tens?", Box: box,
 			Outcome: tutor.Outcome{Kind: tutor.Answered}}, trapText, v1.Cause_CAUSE_UNSPECIFIED, 0, "form"},
 		{"no question", tutor.WordsAnswer{Question: "Look at the tens.", Outcome: tutor.Outcome{Kind: tutor.Answered}},
@@ -376,9 +368,6 @@ func TestTheWordsOfARungComeFromTheTutor(t *testing.T) {
 			if line := w.log.String()[before:]; tc.check != "" && !strings.Contains(line, `"words_check":"`+tc.check+`"`) ||
 				tc.check == "" && strings.Contains(line, "words_check") {
 				t.Errorf("the request's line = %s, want the check %q", line, tc.check)
-			}
-			if tc.marks > 0 && res.GetMarks()[0].GetCropBox().GetYmax() != 300 {
-				t.Errorf("the mark = %v, want the box", res.GetMarks()[0])
 			}
 			if r := w.hint(t, l, l.child, a).GetRung(); r.GetWords() != tc.words {
 				t.Errorf("the hint after = %v, want the words kept", r)
@@ -424,8 +413,9 @@ func TestTheWordsOfAHandwritingRungGoWithItsCrop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.GetWords() != "Which numbers did you add?" || len(res.GetMarks()) != 1 {
-		t.Errorf("the words = %v", res)
+	if m := res.GetMarks(); res.GetWords() != "Which numbers did you add?" || len(m) != 1 ||
+		m[0].GetKind() != v1.MarkKind_MARK_KIND_LINE_MARKER || m[0].GetCropBox().GetYmax() != 3 {
+		t.Errorf("the words = %v, want the line marker under the box", res)
 	}
 	if asked := ts.last(); string(asked.Crop) != string(png) || asked.Key != "7" || asked.Found != "" || asked.Style != "an adult" {
 		t.Errorf("the call = %+v, want the crop and the key", asked)

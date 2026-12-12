@@ -1,10 +1,10 @@
-module_format_version: "0.6"
+module_format_version: "0.7"
 id: example/choices
 version: "1.0.0"
 title: Choosing
 tagline: Small tasks of comparing, adding and telling
 description:
-  - Tasks where the learner picks the greater of two numbers, adds, or tells a short story.
+  - Tasks where the learner picks the greater of two numbers or adds.
   - Each task trains one skill of the graph.
 subject: mathematics
 audience:

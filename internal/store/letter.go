@@ -13,8 +13,7 @@ import (
 // Letter is a profile's portrait's letter as api keeps it: its three
 // paragraphs, each of pieces; its books, none to three; the full ID of the
 // skill where it is hard, empty when it names none; when it was written; the
-// language it is written in; and the tasks and the essays of the window it
-// rests on.
+// language it is written in; and the tasks of the window it rests on.
 type Letter struct {
 	Paragraphs [][]LetterPiece
 	Books      []LetterBook
@@ -22,7 +21,6 @@ type Letter struct {
 	WrittenAt  time.Time
 	Language   string
 	TaskCount  int
-	EssayCount int
 }
 
 // LetterPiece is a piece of a paragraph of a letter: words, or the name of a
@@ -48,9 +46,9 @@ func LetterOf(ctx context.Context, db Querier, profileID string) (Letter, bool, 
 	var l Letter
 	var paragraphs, books []byte
 	var hard *string
-	err := db.QueryRow(ctx, `SELECT paragraphs, books, hard_skill, written_at, language, task_count, essay_count
+	err := db.QueryRow(ctx, `SELECT paragraphs, books, hard_skill, written_at, language, task_count
 		FROM portrait_letters WHERE profile_id = $1`, profileID).
-		Scan(&paragraphs, &books, &hard, &l.WrittenAt, &l.Language, &l.TaskCount, &l.EssayCount)
+		Scan(&paragraphs, &books, &hard, &l.WrittenAt, &l.Language, &l.TaskCount)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Letter{}, false, nil
@@ -92,13 +90,13 @@ func ReplaceLetter(ctx context.Context, tx pgx.Tx, profileID string, basedOn *ti
 		return false, fmt.Errorf("store: hold the profile: %w", err)
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO portrait_letters (profile_id, paragraphs, books, hard_skill, written_at, language,
-			task_count, essay_count)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			task_count)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (profile_id) DO UPDATE SET paragraphs = EXCLUDED.paragraphs, books = EXCLUDED.books,
 			hard_skill = EXCLUDED.hard_skill, written_at = EXCLUDED.written_at, language = EXCLUDED.language,
-			task_count = EXCLUDED.task_count, essay_count = EXCLUDED.essay_count
-		WHERE portrait_letters.written_at = $9`,
-		profileID, paragraphs, books, hard, l.WrittenAt, l.Language, l.TaskCount, l.EssayCount, basedOn)
+			task_count = EXCLUDED.task_count
+		WHERE portrait_letters.written_at = $8`,
+		profileID, paragraphs, books, hard, l.WrittenAt, l.Language, l.TaskCount, basedOn)
 	if err != nil {
 		return false, fmt.Errorf("store: write the portrait's letter: %w", err)
 	}

@@ -2,6 +2,7 @@ package learning_test
 
 import (
 	"context"
+	"google.golang.org/protobuf/proto"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -98,11 +99,9 @@ func TestChooseNextGivesTheEnginesChoice(t *testing.T) {
 
 	w := newWorld(t)
 	l := w.learner(t)
-	// The records the engine reads besides: an attempt with a rubric closed
-	// "Done", and a run on a package the image does not hold, which it does not.
+	// The records the engine reads besides: a run on a package the image does not
+	// hold, which it does not.
 	w.exec(t, `UPDATE profiles SET grade = 2 WHERE id = $1`, l.child)
-	essay := w.attempt(t, l.child, string(w.current.Digest), "story")
-	w.exec(t, `UPDATE attempts SET close_reason = 'done', closed_at = now() WHERE id = $1`, essay)
 	w.exec(t, `INSERT INTO lesson_runs (profile_id, lesson_id, module_id, module_version, package_digest, choice_id, end_reason, ended_at)
 		VALUES ($1, $2, $3, '0.8.0', $4, $5, 'abandoned', now())`, l.child, module+"/lesson/basics", module,
 		"sha256:"+strings.Repeat("0", 64), w.lessonChoice(t, l.child, "basics"))
@@ -123,7 +122,7 @@ func TestChooseNextGivesTheEnginesChoice(t *testing.T) {
 	if row.reason == nil || *row.reason < 1 || *row.reason > 9 || row.mapSkill != nil || *row.packageDigest != string(w.current.Digest) ||
 		len(row.issued) == 0 || len(row.engineDigests) != 1 || row.engineDigests[0] != string(w.current.Digest) ||
 		len(row.digests) != 1 || !*row.poolLimited || row.ageCategory != "under_13" || row.engineVersion == "" ||
-		row.release != "v9.0.0" || row.window != "0.6" || row.lastSeq == nil || row.afterAttempt != nil || row.afterRun != nil ||
+		row.release != "v9.0.0" || row.window != string(w.current.View.Manifest.ModuleFormatVersion) || row.lastSeq == nil || row.afterAttempt != nil || row.afterRun != nil ||
 		row.grade == nil || *row.grade != 2 {
 		t.Errorf("the row of the choice = %+v", row)
 	}
@@ -234,6 +233,12 @@ func TestWhatComesNextOutsideALessonIsTheEnginesChoice(t *testing.T) {
 	if err != nil || again.GetNext().GetChoice().GetChoiceId() != solved.GetNext().GetChoice().GetChoiceId() {
 		t.Errorf("the repeat = %v (%v), want the same choice", again, err)
 	}
+	// An answer kept before the close reason was kept with it: the solved task names the close.
+	kept, _ := proto.Marshal(&v1.SubmitWorkResponse{Items: solved.GetItems(), Solved: solved.GetSolved()})
+	w.exec(t, `UPDATE submissions SET answer = $1 WHERE attempt_id = $2`, kept, pick)
+	if older, err := w.attempts.SubmitWork(l.ctx, req); err != nil || older.GetNext().GetChoice().GetChoiceId() != solved.GetNext().GetChoice().GetChoiceId() {
+		t.Errorf("the repeat of an answer kept with no close reason = %v (%v), want the same choice", older, err)
+	}
 
 	pairs := w.begin(t, l, l.adult, "pairs").GetAttemptId()
 	res, err := w.submit(l, l.adult, pairs, tap(1, 1, "21"), tap(2, 1, "30"))
@@ -287,11 +292,11 @@ func TestAChoiceOnADatabaseThatFailsIsUnavailable(t *testing.T) {
 			l := w.learner(t)
 			// A goal, whose choice across the modules counts the choices before it.
 			w.exec(t, `INSERT INTO goals (profile_id, area, set_at, until) VALUES ($1, 'numbers', now(), now() + interval '30 days')`, l.adult)
-			// An open run of a lesson whose task with a rubric does not begin, whose
+			// An open run of a lesson whose workbook page does not begin, whose
 			// ended segments the choice reads.
 			w.exec(t, `INSERT INTO lesson_runs (profile_id, lesson_id, module_id, module_version, package_digest, choice_id)
-				VALUES ($1, $2, $3, '1.0.0', $4, $5)`, l.adult, module+"/lesson/essay", module, string(w.current.Digest),
-				w.lessonChoice(t, l.adult, "essay"))
+				VALUES ($1, $2, $3, '1.0.0', $4, $5)`, l.adult, module+"/lesson/telling", module, string(w.current.Digest),
+				w.lessonChoice(t, l.adult, "telling"))
 			pick := w.attempt(t, l.adult, string(w.current.Digest), "pick")
 			_, submitErr := w.submit(l, l.adult, pick, tap(1, 1, "three and four"))
 			w.attempt(t, l.adult, string(w.current.Digest), "pick")
@@ -329,10 +334,6 @@ func TestAChildNamesNoProvider(t *testing.T) {
 		},
 		"CompleteLesson": func() error {
 			_, err := w.learning.CompleteLesson(l.ctx, &v1.CompleteLessonRequest{ProfileId: l.child, LessonRunId: run, OwnKeyProvider: own})
-			return err
-		},
-		"Done": func() error {
-			_, err := w.attempts.Done(l.ctx, &v1.DoneRequest{ProfileId: l.child, AttemptId: open, OwnKeyProvider: own})
 			return err
 		},
 	} {

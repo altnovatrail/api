@@ -482,7 +482,7 @@ func TestAnAttemptBeginsByAChoiceWithTheOpenViewOfItsTask(t *testing.T) {
 	l := w.learner(t)
 	start := w.begin(t, l, l.child, "pick")
 	if start.GetPackageDigest() != string(w.current.Digest) || start.GetSegment() != nil ||
-		start.GetTask().GetModuleFormatVersion() != "0.6" {
+		start.GetTask().GetModuleFormatVersion() != string(w.current.View.Manifest.ModuleFormatVersion) || start.GetWidgetSeed() != "" {
 		t.Errorf("the attempt = %v, want one on the current version, outside a lesson", start)
 	}
 	var open map[string]any
@@ -505,7 +505,7 @@ func TestAnAttemptBeginsByAChoiceWithTheOpenViewOfItsTask(t *testing.T) {
 		Scan(&digest, &moduleVersion, &format, &kit, &task, &instance); err != nil {
 		t.Fatal(err)
 	}
-	if digest != string(w.current.Digest) || moduleVersion != "1.0.0" || format != "0.6" || kit != version.ModuleKit() ||
+	if digest != string(w.current.Digest) || moduleVersion != "1.0.0" || format != string(w.current.View.Manifest.ModuleFormatVersion) || kit != version.ModuleKit() ||
 		task != "pick" || instance != nil {
 		t.Errorf("the row = %s %s %s %s %s %v", digest, moduleVersion, format, kit, task, instance)
 	}
@@ -632,7 +632,6 @@ func TestABeginningIsRefusedWhenItCannotBegin(t *testing.T) {
 		"no such task":                 {byChoice(l.child, "gone"), connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION},
 		"a task for adults":            {byChoice(l.child, "grown-ups"), connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_SUITABLE},
 		"a task AI reads":              {byChoice(l.child, "apples"), connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_ADMITTED},
-		"a task with a rubric":         {byChoice(l.adult, "story"), connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_ADMITTED},
 		"an earlier attempt not there": {&v1.BeginAttemptRequest{ProfileId: l.child, Start: &v1.BeginAttemptRequest_PreviousAttemptId{PreviousAttemptId: uuid.NewString()}}, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND},
 		"an earlier attempt no ID":     {&v1.BeginAttemptRequest{ProfileId: l.child, Start: &v1.BeginAttemptRequest_PreviousAttemptId{PreviousAttemptId: "x"}}, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND},
 		"a segment before the first":   {&v1.BeginAttemptRequest{ProfileId: l.child, Start: &v1.BeginAttemptRequest_Segment{Segment: &v1.SegmentPlace{LessonRunId: run}}}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
@@ -703,7 +702,7 @@ func TestASubmissionGetsItsVerdictAndTheCorrectOneSolvesTheTask(t *testing.T) {
 	}
 	if len(solved.GetKeys()) != 2 || solved.GetKeys()[0].GetKey() != "21" || solved.GetKeys()[1].GetAnswerSlot().GetItem() != 2 ||
 		solved.GetKeys()[1].GetKey() != "30" || !strings.Contains(string(solved.GetSolution()), "two tens") ||
-		solved.GetModuleFormatVersion() != "0.6" {
+		solved.GetModuleFormatVersion() != string(w.current.View.Manifest.ModuleFormatVersion) {
 		t.Errorf("the task solved = %v", solved)
 	}
 	if got := w.closeOf(t, a); got != "correct" {
@@ -797,7 +796,6 @@ func TestASubmissionThatTheTaskDoesNotTakeIsRefused(t *testing.T) {
 		"an attempt not there":          {&v1.SubmitWorkRequest{ProfileId: l.child, AttemptId: uuid.NewString()}, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND},
 		"another's attempt":             {&v1.SubmitWorkRequest{ProfileId: l.adult, AttemptId: pick}, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND},
 		"an ID that is none":            {&v1.SubmitWorkRequest{ProfileId: l.child, AttemptId: "x"}, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND},
-		"an essay":                      {&v1.SubmitWorkRequest{ProfileId: l.adult, AttemptId: w.attempt(t, l.adult, string(w.current.Digest), "story")}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
 		"no work where AI reads":        {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
 		"a crop that is no PNG":         {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples, Work: sheet([]byte{1})}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
 		"a crop wider than tutor reads": {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples, Work: sheet(pngOf(t, 4097, 1))}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
@@ -914,25 +912,6 @@ func TestReadingTheOpenAttemptIsNoAction(t *testing.T) {
 	}
 }
 
-// "Done" is for a task with a rubric, and one has no submission yet.
-func TestDoneIsOfATaskWithARubric(t *testing.T) {
-	t.Parallel()
-
-	w := newWorld(t)
-	l := w.learner(t)
-	a := w.begin(t, l, l.child, "pick").GetAttemptId()
-	_, err := w.attempts.Done(l.ctx, &v1.DoneRequest{ProfileId: l.child, AttemptId: a})
-	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
-	story := w.attempt(t, l.adult, string(w.current.Digest), "story")
-	_, err = w.attempts.Done(l.ctx, &v1.DoneRequest{ProfileId: l.adult, AttemptId: story})
-	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_SUBMISSION)
-	w.begin(t, l, l.adult, "grown-ups")
-	_, err = w.attempts.Done(l.ctx, &v1.DoneRequest{ProfileId: l.adult, AttemptId: story})
-	if r := refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_ATTEMPT_CLOSED); r.GetCloseReason() != v1.CloseReason_CLOSE_REASON_LEFT {
-		t.Errorf("the refusal = %v, want left", r)
-	}
-}
-
 // Each method of the profile with no consent confirmed is "no consent".
 func TestAProfileWithNoConsentIsRefused(t *testing.T) {
 	t.Parallel()
@@ -948,10 +927,6 @@ func TestAProfileWithNoConsentIsRefused(t *testing.T) {
 		},
 		"SubmitWork": func() error {
 			_, err := w.attempts.SubmitWork(l.ctx, &v1.SubmitWorkRequest{ProfileId: waiting, AttemptId: id, IdempotencyKey: id})
-			return err
-		},
-		"Done": func() error {
-			_, err := w.attempts.Done(l.ctx, &v1.DoneRequest{ProfileId: waiting, AttemptId: id})
 			return err
 		},
 		"GetHint": func() error {
@@ -1202,9 +1177,7 @@ const adultFacts = `anthropic:
 // facts of the deployment, its stage and the learner's age category, or by the
 // own key of a provider whose models are admitted, and only in a form tutor
 // reads by a kind of call the gate admits: one answer slot bound anywhere on a
-// handwriting sheet, or a sheet with a rubric, whose reading and assessment
-// tutor admits without an eval run at the stage author alone. A workbook page,
-// which no task is solved on, never begins.
+// handwriting sheet. A workbook page, which no task is solved on, never begins.
 func TestATaskOfHandwritingAsksTheGate(t *testing.T) {
 	t.Parallel()
 
@@ -1233,13 +1206,11 @@ func TestATaskOfHandwritingAsksTheGate(t *testing.T) {
 		"facts for an adult, the stage author": {adultFacts, config.RungAuthor, map[string]beginning{
 			"an adult":   {false, "apples", "", admitted},
 			"a child":    {true, "apples", "", refused},
-			"a rubric":   {false, "story", "", admitted}, // tutor admits it at the stage author alone
 			"a zone":     {false, "parity", "", refused},
 			"a workbook": {false, "table", "", refused},
 		}},
 		"facts for an adult, the stage full": {adultFacts, config.RungFull, map[string]beginning{
 			"an adult":   {false, "apples", "", refused},
-			"a rubric":   {false, "story", "", refused},
 			"a workbook": {false, "table", "", refused},
 		}},
 	} {

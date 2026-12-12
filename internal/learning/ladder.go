@@ -10,6 +10,7 @@ import (
 	"github.com/altnovatrail/module-kit/openview"
 	"github.com/altnovatrail/module-kit/verdict"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
+	paperv1 "github.com/altnovatrail/spec/contracts/novatrail/paper/v1"
 	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/altnovatrail/tutor"
 	"github.com/altnovatrail/tutor/words"
@@ -24,9 +25,36 @@ import (
 // rung is new, and the ladder speaks as its third.
 const lastRung = 3
 
-// rungOf is the rung that wrong answers give: the k-th gives the rung k, up to
-// the last; none before the first.
-func rungOf(wrongAnswers int) int { return min(wrongAnswers, lastRung) }
+// rungOf is the rung of the attempt row: each wrong answer and each rung "More
+// hint" raised raises it by one, up to lastRung; none before the first wrong
+// answer, before which no rung is raised. On a task from paper it never goes
+// back when a later Check gives a shorter ladder: its words are that ladder's
+// rung at it, its last when it has fewer (ladderRung).
+func rungOf(row store.Attempt) int { return min(row.WrongAnswers+row.RungsRaised, lastRung) }
+
+// ladderLast is the last rung of the ladder of the Check c of a task from
+// paper, which "More hint" raises no further: its length, or lastRung when it
+// gave none, whose rungs are then the platform's fallback texts.
+func ladderLast(c *paperv1.Check) int {
+	if n := len(c.GetHints()); n > 0 {
+		return min(n, lastRung)
+	}
+	return lastRung
+}
+
+// noNewRung says whether the last wrong answer of the attempt row raised no
+// rung: the rung before it, of the wrong answers before and the rungs raised,
+// was lastRung already.
+func noNewRung(row store.Attempt) bool {
+	return row.WrongAnswers > 0 && row.WrongAnswers-1+row.RungsRaised >= lastRung
+}
+
+// slotWrong is the count of wrong answers of the submission whose answer slot
+// the rung of the attempt row speaks of: the wrong answer that gave the rung,
+// or that gave the rung before a rung "More hint" raised, which keeps its
+// slot. No rung is raised past the last, so the wrong answers that reached it
+// are the rung less the rungs raised.
+func slotWrong(row store.Attempt, rung int) int { return max(rung-row.RungsRaised, 1) }
 
 // spot is the answer slot a rung speaks of: the first "not_yet" in order in the
 // submission that gave the rung — items by place, slots by order in an item —
@@ -41,9 +69,11 @@ type spot struct {
 }
 
 // spotOf is the answer slot rung speaks of on the attempt h: of the first
-// submission whose wrong answers reached the rung, the first slot "not_yet",
-// whose trap is found again by module-kit's verdict of the value it holds.
+// submission whose wrong answers reached the rung's (slotWrong), the first slot
+// "not_yet", whose trap is found again by module-kit's verdict of the value it
+// holds.
 func spotOf(ctx context.Context, tx pgx.Tx, profileID string, h held, rung int) (spot, error) {
+	wrong := slotWrong(h.row, rung)
 	answers, err := store.Answers(ctx, tx, profileID, h.row.ID)
 	if err != nil {
 		return spot{}, err
@@ -53,7 +83,7 @@ func spotOf(ctx context.Context, tx pgx.Tx, profileID string, h held, rung int) 
 		if err := proto.Unmarshal(written.Answer, answer); err != nil {
 			return spot{}, err
 		}
-		if answer.GetWrongAnswers() != int32(rung) {
+		if answer.GetWrongAnswers() != int32(wrong) {
 			continue
 		}
 		for _, item := range answer.GetItems() {

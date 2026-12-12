@@ -50,7 +50,7 @@ type asking struct {
 }
 
 // AskTutor answers a question of the learner's own about a task from paper or
-// of a module but an essay: one call of the words of a task from paper,
+// of a module: one call of the words of a task from paper,
 // tutor.PaperQuestion — about the first task not correct, with the tasks of the
 // Check the attempt keeps, or about the task of a module, with its statement,
 // solution and key (moduleAsked) —, the rung given, the hints given and the
@@ -153,7 +153,7 @@ func questionTaken(q string, turns []*v1.TutorTurn) error {
 
 // questionAsked checks a question before anything is called — an open attempt
 // of a task from paper, and its work while it keeps no Check, or of a task of a
-// module but an essay — and gives its calls with their reserve: the Check first
+// module — and gives its calls with their reserve: the Check first
 // when the attempt of a task from paper keeps none, then the words. A call not
 // admitted, or a reserve the quota or the limit does not hold, gives the
 // fallback text with the outcome and no call.
@@ -242,13 +242,9 @@ func (s *Service) questionAsked(ctx context.Context, tx pgx.Tx, req *v1.AskTutor
 // one task its statement, its solution and the keys of its answer slots, which
 // the model sees as it sees a Check's own answer and the learner never does,
 // with no value read, as api keeps none of the learner's answers; the rung of
-// the wrong answers so far, or 0 before the first; the hints given; and the
-// words in the module's language of explanations, as its hints are. An essay
-// has no answer to keep from the learner, and its question is refused.
+// the attempt (rungOf), or 0 before the first wrong answer; the hints given;
+// and the words in the module's language of explanations, as its hints are.
 func (s *Service) moduleAsked(ctx context.Context, tx pgx.Tx, req *v1.AskTutorRequest, q asking, h held, admitted bool) (asking, error) {
-	if rubric(h.task) {
-		return q, rpc.Malformed("attempt_id")
-	}
 	q.module = &h
 	q.paper.language = string(h.pkg.View.Manifest.Languages.Explanation)
 	if !admitted {
@@ -274,7 +270,7 @@ func (s *Service) moduleAsked(ctx context.Context, tx pgx.Tx, req *v1.AskTutorRe
 		Solution: strings.Join(solutionOf(h.task), "\n"), Answer: strings.Join(keys, "; ")}}
 	q.paper.task = 1
 	q.request = tutor.PaperWordsRequest{Route: q.route, Ask: tutor.PaperQuestion, Tasks: q.paper.tasks, Task: 1,
-		Rung: rungOf(h.row.WrongAnswers), Language: q.paper.language, Style: styles[formatv0.AgeCategory(q.route.Category)],
+		Rung: rungOf(h.row), Language: q.paper.language, Style: styles[formatv0.AgeCategory(q.route.Category)],
 		Asked: asked, Question: req.GetQuestion(), Turns: turnsOf(req.GetTurns())}
 	day, err := s.familyDay(ctx, tx, q.route, req.ClockOffsetMinutes)
 	if err != nil {
@@ -290,7 +286,7 @@ func (s *Service) moduleAsked(ctx context.Context, tx pgx.Tx, req *v1.AskTutorRe
 // givenRung is the last rung of the ladder given on the attempt row, up to its
 // rung now, or 0 while none is.
 func givenRung(ctx context.Context, tx pgx.Tx, profileID string, row store.Attempt) (int, error) {
-	for rung := max(rungOf(row.WrongAnswers), 1); rung >= 1; rung-- {
+	for rung := max(rungOf(row), 1); rung >= 1; rung-- {
 		_, found, err := store.RungOf(ctx, tx, profileID, row.ID, rung)
 		if err != nil {
 			return 0, err

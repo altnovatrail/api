@@ -24,8 +24,8 @@ const lastRung = 3
 // outcomeOf is the outcome of an attempt closed with reason after wrong wrong
 // answers: correct at the first submission, or after the hint of the rung its
 // wrong answers reached; the solution shown; left unfinished, when the learner
-// left it, it was abandoned or its lesson run ended "not suitable"; or
-// unchecked. A hint asked for and "explain differently" do not change it, and
+// left it, it was abandoned or its lesson run ended "not suitable"; its answers
+// used up, a task with answer options failed twice; or unchecked. A hint asked for and "explain differently" do not change it, and
 // no hint of api is a sketch.
 func outcomeOf(reason string, wrong int) learnermodel.Outcome {
 	switch reason {
@@ -38,15 +38,14 @@ func outcomeOf(reason string, wrong int) learnermodel.Outcome {
 		return learnermodel.Outcome{Kind: learnermodel.OutcomeSolutionShown}
 	case "unchecked":
 		return learnermodel.Outcome{Kind: learnermodel.OutcomeUnchecked}
+	case "answers_used_up":
+		return learnermodel.Outcome{Kind: learnermodel.OutcomeAnswersUsedUp}
 	}
 	return learnermodel.Outcome{Kind: learnermodel.OutcomeLeftUnfinished}
 }
 
 // evidence is the evidence of the attempt o, of a learner of grade, on its
-// package pkg, and false for an attempt of a task with a rubric, which gives
-// none (О-17): none begins in this code, and the path of a task with a rubric
-// takes one closed "unchecked" out of what is owed, which each settling would
-// find again. What it holds is the facts of the attempt, as learner-model
+// package pkg. What it holds is the facts of the attempt, as learner-model
 // describes them: the task, the start band by the grade, the outcome, the time
 // of the last action, the techniques given at a step and on request, whether a
 // hint asked for gave the leading question — a hint gives it only before the
@@ -54,36 +53,33 @@ func outcomeOf(reason string, wrong int) learnermodel.Outcome {
 // differently" was asked for, whether the solution of the task — not of a
 // template — reached the device before, what came of each item, and the traps
 // the program found.
-func evidence(ctx context.Context, pkg *modulepackage.Package, o store.Owed, grade learnermodel.Grade) (learnermodel.Evidence, bool, error) {
+func evidence(ctx context.Context, pkg *modulepackage.Package, o store.Owed, grade learnermodel.Grade) (learnermodel.Evidence, error) {
 	task, ok := pkg.View.Tasks[formatv0.TaskID(o.TaskID)]
 	if !ok {
-		return learnermodel.Evidence{}, false, fmt.Errorf("model: the package has no task %s", o.TaskID)
-	}
-	if rubric(task) {
-		return learnermodel.Evidence{}, false, nil
+		return learnermodel.Evidence{}, fmt.Errorf("model: the package has no task %s", o.TaskID)
 	}
 	got, err := instanceOf(pkg, task, o.Instance)
 	if err != nil {
-		return learnermodel.Evidence{}, false, err
+		return learnermodel.Evidence{}, err
 	}
 	described, err := Describe(pkg, task)
 	if err != nil {
-		return learnermodel.Evidence{}, false, err
+		return learnermodel.Evidence{}, err
 	}
 	start, err := learnermodel.BandByGrade(grade, bandsOf(pkg))
 	if err != nil {
-		return learnermodel.Evidence{}, false, fmt.Errorf("model: the start band: %w", err)
+		return learnermodel.Evidence{}, fmt.Errorf("model: the start band: %w", err)
 	}
 	answers := make([]*v1.SubmitWorkResponse, len(o.Answers))
 	for i, written := range o.Answers {
 		answers[i] = &v1.SubmitWorkResponse{}
 		if err := proto.Unmarshal(written, answers[i]); err != nil {
-			return learnermodel.Evidence{}, false, fmt.Errorf("model: read a submission: %w", err)
+			return learnermodel.Evidence{}, fmt.Errorf("model: read a submission: %w", err)
 		}
 	}
 	traps, err := trapsOf(ctx, pkg, got, answers)
 	if err != nil {
-		return learnermodel.Evidence{}, false, err
+		return learnermodel.Evidence{}, err
 	}
 	return learnermodel.Evidence{
 		Kind: learnermodel.EvidenceKind, Task: described, StartBand: start,
@@ -91,21 +87,10 @@ func evidence(ctx context.Context, pkg *modulepackage.Package, o store.Owed, gra
 		TechniqueOnRequest:       o.RequestedTechniques,
 		LeadingQuestionOnRequest: o.LeadingQuestion,
 		ExplainAgainCount:        int32(o.ExplainedAgain),
+		RungsRaisedCount:         int32(o.RungsRaised),
 		SolutionSeenBefore:       o.SolutionSeenBefore && task.Template == nil, HasSolutionSeenFact: task.Template == nil,
 		Items: itemsOf(len(got.Items), answers), Traps: traps,
-	}, true, nil
-}
-
-// rubric says whether the task has an item with a rubric, which has no verdict.
-func rubric(task formatv0.Task) bool {
-	for _, item := range task.Items {
-		for _, slot := range verdict.AnswerSlots(item) {
-			if slot.Check.Kind == formatv0.CheckKindRubric {
-				return true
-			}
-		}
-	}
-	return false
+	}, nil
 }
 
 // instanceOf is the task the attempt got: the task itself, or a template's

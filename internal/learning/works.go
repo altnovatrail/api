@@ -32,7 +32,6 @@ var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 // workKinds is each kind of a stored work, as the contract names it.
 var workKinds = map[string]v1.WorkKind{
 	store.WorkHandwriting: v1.WorkKind_WORK_KIND_HANDWRITING,
-	store.WorkEssay:       v1.WorkKind_WORK_KIND_ESSAY,
 	store.WorkDrawing:     v1.WorkKind_WORK_KIND_DRAWING,
 }
 
@@ -246,23 +245,17 @@ func (s *Service) workKind(ctx context.Context, profileID, attemptID string) (st
 	return kind, err
 }
 
-// workKind is what a work of the task is: an essay, when an item has a rubric;
-// handwriting, when an answer slot is checked by a key or a predicate; a
-// drawing, when none is checked.
+// workKind is what a work of the task is: handwriting, when an answer slot is
+// checked by a key or a predicate; a drawing, when none is checked.
 func workKind(task formatv0.Task) string {
-	kind := store.WorkDrawing
 	for _, item := range task.Items {
 		for _, slot := range verdict.AnswerSlots(item) {
-			switch slot.Check.Kind {
-			case formatv0.CheckKindRubric:
-				return store.WorkEssay
-			case "":
-			default:
-				kind = store.WorkHandwriting
+			if slot.Check.Kind != "" {
+				return store.WorkHandwriting
 			}
 		}
 	}
-	return kind
+	return store.WorkDrawing
 }
 
 // workSize is the size of the work, as StoredWork counts it.

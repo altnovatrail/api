@@ -229,3 +229,11 @@ func TestARowThatCannotBeReadIsLeftOut(t *testing.T) {
 		t.Errorf("the readings lack the trap that repeats:\n%s", without)
 	}
 }
+
+// deref is the string p points to, or "-".
+func deref(p *string) string {
+	if p == nil {
+		return "-"
+	}
+	return *p
+}

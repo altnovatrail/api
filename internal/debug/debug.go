@@ -1,7 +1,7 @@
 // Package debug is the debug mode: which models serve the calls of AI of a task
 // from paper, past the admission list, and what every call of a model made for
 // the account returned and cost — of a task from paper, of a task of a module,
-// of an essay, of the tutor's words, of grown-up mode —, for an account with
+// of the tutor's words, of grown-up mode —, for an account with
 // the right of the mode. The choice serves a task from paper alone, where the
 // author compares models; the record is of every call, so that the cost of a
 // session is all it spent. Its choice and
@@ -275,14 +275,12 @@ func (a *Action) cause(err error) v1.Cause {
 }
 
 // callKinds are the kinds of the contract of every kind of call of tutor,
-// tutor.Calls: a reading of handwriting, of a sheet, a page or an essay, is the
+// tutor.Calls: a reading of handwriting, of a sheet or a page, is the
 // work read, and the words with the work or without it, after a correct answer
 // too, are the tutor's words, and the portrait's letter is the learner's summary.
 var callKinds = map[tutor.Call]v1.DebugCallKind{
 	tutor.CallSheet:     v1.DebugCallKind_DEBUG_CALL_KIND_WORK_READING,
 	tutor.CallWorkbook:  v1.DebugCallKind_DEBUG_CALL_KIND_WORK_READING,
-	tutor.CallEssay:     v1.DebugCallKind_DEBUG_CALL_KIND_WORK_READING,
-	tutor.CallRubric:    v1.DebugCallKind_DEBUG_CALL_KIND_ESSAY_ASSESSMENT,
 	tutor.CallWords:     v1.DebugCallKind_DEBUG_CALL_KIND_TUTOR_WORDS,
 	tutor.CallHint:      v1.DebugCallKind_DEBUG_CALL_KIND_TUTOR_WORDS,
 	tutor.CallCorrect:   v1.DebugCallKind_DEBUG_CALL_KIND_TUTOR_WORDS,

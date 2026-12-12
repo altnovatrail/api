@@ -381,7 +381,7 @@ func TestAPageBeginsAsATaskOfHandwriting(t *testing.T) {
 	}
 }
 
-// An attempt of a task from paper has no rubric, no open view, no words after a
+// An attempt of a task from paper has no open view, no words after a
 // correct answer and no stored work; nor is it begun again as a task of a
 // module.
 func TestAnAttemptOfPaperTakesNoRequestOfAModule(t *testing.T) {
@@ -391,17 +391,8 @@ func TestAnAttemptOfPaperTakesNoRequestOfAModule(t *testing.T) {
 	l := w.learner(t)
 	a := w.beginPage(t, l, l.adult, 1)[0]
 	for name, call := range map[string]func() error{
-		"Done": func() error {
-			_, err := w.attempts.Done(l.ctx, &v1.DoneRequest{ProfileId: l.adult, AttemptId: a})
-			return err
-		},
 		"GetOpenAttempt": func() error {
 			_, err := w.learning.GetOpenAttempt(l.ctx, &v1.GetOpenAttemptRequest{ProfileId: l.adult, AttemptId: a})
-			return err
-		},
-		"SubmitEssay": func() error {
-			_, err := w.attempts.SubmitEssay(l.ctx, &v1.SubmitEssayRequest{ProfileId: l.adult, AttemptId: a, IdempotencyKey: uuid.NewString(),
-				Crop: pngOf(t, 40, 10)})
 			return err
 		},
 		"PutWork": func() error {

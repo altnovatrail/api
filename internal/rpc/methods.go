@@ -95,9 +95,8 @@ var methods = map[string]rule{
 
 	apiv1connect.AttemptServiceSubmitWorkProcedure:            toLearn,
 	apiv1connect.AttemptServiceGetCheckProgressProcedure:      toLearn,
-	apiv1connect.AttemptServiceSubmitEssayProcedure:           toLearn,
-	apiv1connect.AttemptServiceDoneProcedure:                  toLearn,
 	apiv1connect.AttemptServiceGetRungWordsProcedure:          toLearn,
+	apiv1connect.AttemptServiceRaiseRungProcedure:             toLearn,
 	apiv1connect.AttemptServiceGetCorrectAnswerWordsProcedure: toLearn,
 	apiv1connect.AttemptServiceExplainDifferentlyProcedure:    toLearn,
 	apiv1connect.AttemptServiceGetHintProcedure:               toLearn,
@@ -126,6 +125,8 @@ var methods = map[string]rule{
 	apiv1connect.PackageServiceGetManifestProcedure:      openView,
 	apiv1connect.PackageServiceGetSkillGraphProcedure:    openView,
 	apiv1connect.PackageServiceGetTechniquesProcedure:    openView,
+	apiv1connect.PackageServiceGetClassesProcedure:       openView,
+	apiv1connect.PackageServiceGetMemoProcedure:          openView,
 	apiv1connect.PackageServiceGetExamplesProcedure:      openView,
 	apiv1connect.PackageServiceGetSkillExamplesProcedure: openView,
 	apiv1connect.PackageServiceCheckPackagesProcedure:    ofAccount,
@@ -163,5 +164,7 @@ var methods = map[string]rule{
 var noLongerHeld = []string{
 	apiv1connect.AttemptServiceBeginStepProcedure,
 	apiv1connect.AttemptServiceShowSolutionProcedure,
+	apiv1connect.AttemptServiceSubmitEssayProcedure,
+	apiv1connect.AttemptServiceDoneProcedure,
 	apiv1connect.PackageServiceGetSolvingStepsProcedure,
 }

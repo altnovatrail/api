@@ -26,7 +26,7 @@ ARG JUST_VERSION=1.58.0
 # Go code is built, vetted, tested and read by CodeQL with it. In spec that code is its Go module
 # and the Go tools in tools/, and the checks build the module's zip as the Go module proxy will.
 # Every copy gets Go whatever its kind, unused where there is no Go code.
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 # buf formats, lints, compares with the previous release and generates code from the protobuf
 # API contracts, spec's contracts/. Every copy gets it as it gets Go, unused where there are
 # no contracts: the other repositories take the generated code from a release of spec.
@@ -38,8 +38,8 @@ ARG NODE_SHA256_AMD64=6e1db87ef58b8819e5d5402eff1536491b18edd8eb7bee5ef7897876e8
 ARG NODE_SHA256_ARM64=724282c3b43aec998aa9527380465b45d229e021b58035f5f4f63095eabfe5d5
 ARG JUST_SHA256_AMD64=4a5cc2f53e6f0f8c59092a6cc38291eb729d46a7dd95d3ae582008881b84931d
 ARG JUST_SHA256_ARM64=748237128c4c40cbdabc65e841d05ceba13cc23a91eaba395495894c1d9764df
-ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
-ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
 ARG BUF_SHA256_AMD64=fad1e38d6909bbb583a4da81d8c02a01046e2cd663bde7e337dd24277393764b
 ARG BUF_SHA256_ARM64=00eb190aa82df17f393e05b04889cc60a0b13b3259d336e21a87d5f23ab4fd26
 

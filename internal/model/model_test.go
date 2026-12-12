@@ -12,6 +12,7 @@ import (
 	"time"
 
 	learnermodel "github.com/altnovatrail/learner-model"
+	"github.com/altnovatrail/module-kit/module"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	observationv1 "github.com/altnovatrail/spec/contracts/novatrail/observation/v1"
@@ -138,7 +139,7 @@ type closed struct {
 	answers  [][]byte
 	// what is set when not zero.
 	requestedTechniques, leadingQuestion bool
-	explained                            int
+	explained, raised                    int
 }
 
 // attempt makes the closed attempt c of the learner, begun a minute before it
@@ -165,10 +166,10 @@ func (l learner) attempt(t testing.TB, c closed) string {
 	}
 	if err := l.pool.QueryRow(ctx, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version,
 			module_format_version, module_kit_version, task_id, seed, instance, choice_id, started_at, last_action_at,
-			close_reason, closed_at, wrong_answers, requested_techniques_at, leading_question_at)
+			close_reason, closed_at, wrong_answers, requested_techniques_at, leading_question_at, rungs_raised)
 		VALUES ($1, $2, 'example/choices', $3, '0.4', 'v0.3.0', $4, 1, $5, $6, $7::timestamptz - interval '1 minute', $7,
-			$8, $7, $9, $10, $11) RETURNING id`,
-		l.profile, digest, version, c.task, c.instance, choice, c.at, c.reason, c.wrong, requested, question).Scan(&id); err != nil {
+			$8, $7, $9, $10, $11, $12) RETURNING id`,
+		l.profile, digest, version, c.task, c.instance, choice, c.at, c.reason, c.wrong, requested, question, c.raised).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	for i, a := range c.answers {
@@ -292,7 +293,7 @@ func TestEachCloseGivesItsOutcome(t *testing.T) {
 			t.Errorf("the journal is not numbered in the order the attempts closed: %+v", entries)
 		}
 	}
-	if c := l.cache(t); c.LastSeq != int64(len(want)) || c.Mark.LearnerModel != version || c.Mark.Window != "0.6" || c.Mark.Release != "v9.0.0" {
+	if c := l.cache(t); c.LastSeq != int64(len(want)) || c.Mark.LearnerModel != version || c.Mark.Window != module.FormatVersion || c.Mark.Release != "v9.0.0" {
 		t.Errorf("the cache = %d %+v, want every piece taken under the image's mark", c.LastSeq, c.Mark)
 	}
 	if len(settled.State.Modules) != 1 || settled.State.Modules[0].Module != "example/choices" {
@@ -307,8 +308,9 @@ func TestEachCloseGivesItsOutcome(t *testing.T) {
 
 // The evidence holds the facts of the attempt: the task with its skills and
 // slots, the start band by the grade, what came of each item, the traps the
-// program found with their skills, the techniques, "explain differently", and
-// whether the solution was seen before; of a template, not that.
+// program found with their skills, the techniques, "explain differently", the
+// rungs "More hint" raised, and whether the solution was seen before; of a
+// template, not that.
 func TestTheEvidenceHoldsTheAttemptsFacts(t *testing.T) {
 	t.Parallel()
 
@@ -321,7 +323,7 @@ func TestTheEvidenceHoldsTheAttemptsFacts(t *testing.T) {
 		answer(0, []slot{{"unreadable", "blank", ""}}, []slot{{"unreadable", "blank", ""}}),
 		answer(1, []slot{{"not_yet", "", "12"}}, []slot{{"correct", "", "30"}}),
 		answer(1, []slot{{"correct", "", "21"}}, []slot{{"correct", "", "30"}}),
-	}, requestedTechniques: true, leadingQuestion: true, explained: 2})
+	}, requestedTechniques: true, leadingQuestion: true, explained: 2, raised: 1})
 	again := l.attempt(t, closed{pkg: current, task: "pairs", reason: "solution_shown", wrong: 3, at: at.Add(time.Minute)})
 	template := l.attempt(t, closed{pkg: current, task: "greater", instance: 0, reason: "correct", at: at.Add(2 * time.Minute)})
 	l.settle(t, m)
@@ -338,7 +340,8 @@ func TestTheEvidenceHoldsTheAttemptsFacts(t *testing.T) {
 	}
 	if e.StartBand != (learnermodel.BandRef{Place: 1, ID: "grades-1-2"}) || e.PracticeTime != at.Unix() ||
 		e.Kind != learnermodel.EvidenceKind || !e.LeadingQuestionOnRequest || e.LevelSetByAdult ||
-		e.TechniqueOnStep || !e.TechniqueOnRequest || e.ExplainAgainCount != 2 || !e.HasSolutionSeenFact || e.SolutionSeenBefore {
+		e.TechniqueOnStep || !e.TechniqueOnRequest || e.ExplainAgainCount != 2 || e.RungsRaisedCount != 1 ||
+		!e.HasSolutionSeenFact || e.SolutionSeenBefore {
 		t.Errorf("the evidence = %+v", e)
 	}
 	a, b := e.Items[0], e.Items[1]
@@ -364,7 +367,7 @@ func TestTheEvidenceHoldsTheAttemptsFacts(t *testing.T) {
 }
 
 // A slot whose check is a time of day is written as its own kind, and one with
-// a rubric, which learner-model does not know, as a kind not given.
+// the state of a widget, which learner-model does not know, as a kind not given.
 func TestATimeOfDayIsItsOwnKind(t *testing.T) {
 	t.Parallel()
 
@@ -377,7 +380,7 @@ func TestATimeOfDayIsItsOwnKind(t *testing.T) {
 	if err != nil || got.Items[0].Slots[0] != (learnermodel.Slot{Check: learnermodel.CheckKindTime}) {
 		t.Errorf("Describe = %+v, %v; want a time of day", got.Items, err)
 	}
-	slots[0].Check.Kind = formatv0.CheckKindRubric
+	slots[0].Check.Kind = formatv0.CheckKindState
 	if got, err := model.Describe(current, task); err != nil || got.Items[0].Slots[0] != (learnermodel.Slot{Check: learnermodel.CheckKindUnspecified}) {
 		t.Errorf("Describe = %+v, %v; want a kind not given", got.Items, err)
 	}
@@ -620,9 +623,8 @@ func TestASettlingFailsWithItsStatements(t *testing.T) {
 // recomputed; a piece of the journal that does not decode, or that the fold
 // refuses, is left out of the state, recomputed or appended; an attempt of a
 // task the package does not have, with a submission that does not decode or of
-// an instance the template does not have stays owed, unwritten. An attempt of a
-// task with a rubric owes none; a module of the engine that is none cannot be
-// read.
+// an instance the template does not have stays owed, unwritten. A module of the
+// engine that is none cannot be read.
 func TestWhatCannotBeReadStopsNothing(t *testing.T) {
 	t.Parallel()
 
@@ -651,7 +653,7 @@ func TestWhatCannotBeReadStopsNothing(t *testing.T) {
 	empty, _ := learnermodel.EncodeState(learnermodel.State{Kind: learnermodel.StateKind})
 	for _, bytes := range [][]byte{{0xff}, refused} {
 		l := newLearner(t, pool, nil)
-		a := l.attempt(t, closed{pkg: current, task: "pick", reason: "done", at: at})
+		a := l.attempt(t, closed{pkg: current, task: "pick", reason: "left", at: at})
 		if _, err := pool.Exec(t.Context(), `INSERT INTO evidence (profile_id, seq, attempt_id, package_digest, module_id, evidence)
 			VALUES ($1, 1, $2, $3, 'example/choices', $4)`, l.profile, a, current.Digest, bytes); err != nil {
 			t.Fatal(err)
@@ -683,13 +685,7 @@ func TestWhatCannotBeReadStopsNothing(t *testing.T) {
 		}
 	}
 
-	essay := newLearner(t, pool, nil)
-	essay.attempt(t, closed{pkg: current, task: "story", reason: "unchecked", at: at})
-	settled := essay.settle(t, m)
-	if journal, _ := essay.journal(t); len(journal) != 0 || settled.Written != 0 {
-		t.Errorf("the attempt of a task with a rubric has evidence: %+v", journal)
-	}
-	if _, err := m.Read(settled, time.Now(), []string{"none"}); err == nil {
+	if _, err := m.Read(cached.settle(t, m), time.Now(), []string{"none"}); err == nil {
 		t.Error("a module of the engine that is no module was read")
 	}
 }

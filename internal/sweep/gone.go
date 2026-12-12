@@ -24,23 +24,59 @@ type AfterJob struct {
 	job
 }
 
-// After is the job after a rollout on db: it closes "unchecked" the open
+// After is the job after a rollout on db: it deletes every row of a profile
+// that names a module the index of set no longer names — a module that left
+// modules — and rebuilds the profile's learner model; then it closes "unchecked" the open
 // attempts and lesson runs on the packages the image of set no longer gives —
 // withdrawn, or out of the window — and on those of the modules solved on the
 // sheet, whose tasks the engine no longer begins, and writes the evidence the
 // closed attempts owe. It needs neither the rights nor the sign-in service.
 func After(db DB, set *packages.Set, m *model.Model, log *slog.Logger) *AfterJob {
 	gone := slices.Compact(slices.Sorted(slices.Values(slices.Concat(set.NotGiven(), set.SheetDigests()))))
-	return &AfterJob{job{db: db, model: m, gone: gone, log: log, moment: logging.MomentAfter}}
+	return &AfterJob{job{db: db, model: m, gone: gone, kept: keptOf(set), log: log, moment: logging.MomentAfter}}
 }
 
 // Run runs one pass of the job after a rollout at now, until ctx ends, as the
 // daily job runs its own: the steps of logging.AfterSteps, a line for each.
 func (a *AfterJob) Run(ctx context.Context, now time.Time) Report {
 	return a.pass(ctx, now, logging.AfterSteps, map[string]stepFunc{
+		logging.StepGoneModules:  a.goneModules,
 		logging.StepGoneAttempts: a.goneAttempts,
 		logging.StepGoneRuns:     a.goneRuns,
 	})
+}
+
+// keptOf is the IDs of the modules the index of set names.
+func keptOf(set *packages.Set) []string {
+	ids := set.Modules()
+	kept := make([]string, len(ids))
+	for i, id := range ids {
+		kept[i] = string(id)
+	}
+	return kept
+}
+
+// goneModules deletes, a profile and a module at a time, every row of the
+// profile that names a module the index no longer names, in a transaction
+// under its account, and settles the profile's learner model from the evidence
+// left, its caches reset. One whose account was marked or went, or whose rows a
+// request took meanwhile, counts as nothing done.
+func (j *job) goneModules(ctx context.Context, now time.Time, step *Step) {
+	step.Finished = pages(ctx, j, step,
+		func(after string) ([]store.GoneOn, error) {
+			return store.GoneModules(ctx, j.db, j.kept, after, batch)
+		},
+		store.GoneOn.Key,
+		func(g store.GoneOn) (bool, error) {
+			return j.closeGone(ctx, store.OpenOn{ProfileID: g.ProfileID, AccountID: g.AccountID}, func(tx pgx.Tx) (bool, error) {
+				named, err := store.ForgetModule(ctx, tx, g.ProfileID, g.ModuleID)
+				if err != nil || !named {
+					return false, err
+				}
+				_, err = j.model.Settle(ctx, tx, g.ProfileID, now)
+				return err == nil, err
+			})
+		})
 }
 
 // goneAttempts closes "unchecked" the open attempts on the packages the image

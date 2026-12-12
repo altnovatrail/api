@@ -108,13 +108,14 @@ func slotOf(t *testing.T, res *v1.SubmitWorkResponse) *v1.AnswerSlotVerdict {
 // scripted is the stub of tutor whose calls of a task from paper a test answers
 // where it sets them, the stub the others, and which keeps every Check it is
 // asked; during runs as the work is checked, between the two transactions of a
-// Check.
+// Check, and hints, when set, are the ladder of the stub's Check.
 type scripted struct {
 	*tutorstub.Stub
 	mu        sync.Mutex
 	statement *tutor.StatementRead
 	checked   *tutor.PaperChecked
 	during    func()
+	hints     []string
 	asked     []tutor.PaperCheck
 }
 
@@ -130,7 +131,7 @@ func (s *scripted) ReadStatement(ctx context.Context, p tutor.PaperTask, own str
 
 func (s *scripted) CheckPaper(ctx context.Context, c tutor.PaperCheck, own string) tutor.PaperChecked {
 	s.mu.Lock()
-	given, during := s.checked, s.during
+	given, during, hints := s.checked, s.during, s.hints
 	s.asked = append(s.asked, c)
 	s.mu.Unlock()
 	if during != nil {
@@ -139,7 +140,11 @@ func (s *scripted) CheckPaper(ctx context.Context, c tutor.PaperCheck, own strin
 	if given != nil {
 		return *given
 	}
-	return s.Stub.CheckPaper(ctx, c, own)
+	checked := s.Stub.CheckPaper(ctx, c, own)
+	if hints != nil {
+		checked.Hints = hints
+	}
+	return checked
 }
 
 // checks are the Checks the stub was asked, in order.
@@ -226,8 +231,8 @@ func TestATaskFromPaperIsOneCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s := slotOf(t, right); s.GetVerdict() != "correct" || s.GetValue() != "85" || right.GetSolved() == nil || right.GetNext() != nil ||
-		right.GetWrongAnswers() != 1 || right.GetTutorWords() != stubWordsEnglish {
-		t.Errorf("the right value = %v, want correct, solved, the tutor's words and no next", right)
+		right.GetWrongAnswers() != 1 || right.GetTutorWords() != stubWordsEnglish || right.GetClosed() != v1.CloseReason_CLOSE_REASON_CORRECT {
+		t.Errorf("the right value = %v, want correct, solved and closed so, the tutor's words and no next", right)
 	}
 	asked = s.checks()
 	if n := asked[len(asked)-1].Tasks; n != 1 {
@@ -248,8 +253,8 @@ func TestATaskFromPaperIsOneCheck(t *testing.T) {
 		t.Errorf("the attempt closed %q, its Check %v, %d submissions kept; want correct, and none", w.closeOf(t, a), w.paperCheck(t, a), kept)
 	}
 	again, err := w.attempts.SubmitWork(l.ctx, req)
-	if err != nil || !proto.Equal(again, &v1.SubmitWorkResponse{Solved: right.GetSolved()}) {
-		t.Errorf("the repeat = %v (%v), want the task solved alone", again, err)
+	if err != nil || !proto.Equal(again, &v1.SubmitWorkResponse{Solved: right.GetSolved(), Closed: v1.CloseReason_CLOSE_REASON_CORRECT}) {
+		t.Errorf("the repeat = %v (%v), want the task solved and closed alone", again, err)
 	}
 	if n := len(s.checks()); n != len(asked) {
 		t.Errorf("%d Checks after the repeat, %d before; want none more", n, len(asked))

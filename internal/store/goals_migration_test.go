@@ -95,7 +95,11 @@ func TestTheMigrationRemovesEveryGoalSaved(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT recorded_at FROM evidence WHERE profile_id = $1 AND seq = 2`, withGoal).Scan(&at); err != nil {
 		t.Fatal(err)
 	}
-	want, err := learnermodel.EncodeEvidence(learnermodel.GoalSet(nil, at.Unix()))
+	// The migration writes the bytes of a goal set of kind 4, the kind learner-model wrote then.
+	const migrationKind = 4
+	none := learnermodel.GoalSet(nil, at.Unix())
+	none.Kind = migrationKind
+	want, err := learnermodel.EncodeEvidence(none)
 	if err != nil {
 		t.Fatal(err)
 	}

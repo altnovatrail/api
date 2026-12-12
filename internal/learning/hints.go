@@ -8,6 +8,7 @@ import (
 	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
+	observationv1 "github.com/altnovatrail/spec/contracts/novatrail/observation/v1"
 	"github.com/altnovatrail/spec/types/admissionv0"
 	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/altnovatrail/tutor"
@@ -28,13 +29,12 @@ import (
 const closeShown = "solution_shown"
 
 // GetHint is a hint the learner asks for, with no AI and no work: before the
-// first wrong answer, and on a task with a rubric, the IDs of the task's
-// techniques and its leading question, of the instance the attempt got, when it
-// has one — which the attempt records as given, each only when the task has it,
-// and which is an action on the attempt —; after it, the words
-// of the current rung that the attempt keeps, or its fallback text, with no
-// question. A task from paper has its own (paperHint). It repeats by the
-// attempt's state.
+// first wrong answer, the IDs of the task's techniques and its leading
+// question, of the instance the attempt got, when it has one — which the
+// attempt records as given, each only when the task has it, and which is an
+// action on the attempt —; after it, the words of the current rung that the
+// attempt keeps, or its fallback text, with no question. A task from paper has
+// its own (paperHint). It repeats by the attempt's state.
 func (a *AttemptService) GetHint(ctx context.Context, req *v1.GetHintRequest) (*v1.GetHintResponse, error) {
 	s := a.s
 	if _, err := s.learner(ctx, req.GetProfileId()); err != nil {
@@ -55,7 +55,7 @@ func (a *AttemptService) GetHint(ctx context.Context, req *v1.GetHintRequest) (*
 			answer, err = paperHint(ctx, tx, profileID, h)
 			return err
 		}
-		if h.row.WrongAnswers == 0 || rubric(h.task) {
+		if h.row.WrongAnswers == 0 {
 			question := leadingQuestion(h.task)
 			given := techniques(h.task)
 			if err := store.GiveRequested(ctx, tx, profileID, h.row.ID, len(given) > 0, question != "", now); err != nil {
@@ -83,7 +83,8 @@ func leadingQuestion(task formatv0.Task) string {
 	return string(*task.LeadingQuestion)
 }
 
-// rungHint is the current rung of the attempt h, which has a wrong answer, with
+// rungHint is the current rung of the attempt h, which has a wrong answer — as
+// its wrong answers and the rungs "More hint" raised give it (rungOf) —, with
 // the words the attempt keeps for it or its fallback text — on a task from
 // paper, the rung of the ladder its last Check gave (paperRung) — and whether
 // "explain differently" was asked for on it.
@@ -95,7 +96,7 @@ func rungHint(ctx context.Context, tx pgx.Tx, profileID string, h held) (*v1.Run
 		}
 		return &v1.RungHint{Rung: int32(rung), Words: words.Text}, found && kept.Explained, err
 	}
-	rung := rungOf(h.row.WrongAnswers)
+	rung := rungOf(h.row)
 	kept, found, err := store.RungOf(ctx, tx, profileID, h.row.ID, rung)
 	if err != nil {
 		return nil, false, err
@@ -139,10 +140,16 @@ type telling struct {
 	// request, nil on a task of a module.
 	paper  *paperTelling
 	answer tutor.WordsAnswer
+	// raised is the rungs "More hint" had raised on the attempt when the request
+	// read it.
+	raised int
 	// ready is an answer with no call: the words the attempt keeps.
 	ready proto.Message
-	// called says whether the words were called, between two transactions.
+	// called says whether the words were called, between two transactions, and
+	// worked whether the work went with them, by which the model may place the
+	// first mistake.
 	called bool
+	worked bool
 	// day is the family day of the account on platform AI, and reserve what the
 	// call took of its quota.
 	day     quota.Day
@@ -181,7 +188,7 @@ func (s *Service) call(ctx context.Context, t telling, own string) telling {
 	if p := t.paper; p != nil {
 		t.answer, t.called = s.paperWords.TellPaperWords(ctx, p.request, own), true
 	} else {
-		t.answer, t.called = s.teller.TellWords(ctx, t.request, own), true
+		t.answer, t.called, t.worked = s.teller.TellWords(ctx, t.request, own), true, len(t.request.Crop) > 0
 		t.request.Crop = nil
 	}
 	noteCall(ctx, t.answer.Outcome, time.Since(start))
@@ -276,25 +283,34 @@ func notCurrent(ctx context.Context, wrong int) error {
 	})
 }
 
+// notCurrentRung refuses a request that names a rung that is not the attempt's,
+// with the rung it has: "More hint", or "explain differently" of a rung "More
+// hint" raised.
+func notCurrentRung(ctx context.Context, rung int) error {
+	return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_CURRENT, func(r *v1.Refusal) {
+		r.Data = &v1.Refusal_CurrentRung{CurrentRung: int32(rung)}
+	})
+}
+
 // current says whether a request that names named wrong answers is for the
-// words of the attempt's last, of wrong: the same count, or, for "explain
-// differently" (thirdOn), any count from the third on — from the fourth wrong
-// answer on no rung is new, and the learner reads the third's words still.
-func current(named, wrong int, thirdOn bool) bool {
-	return named == wrong || (thirdOn && named >= lastRung && named <= wrong)
+// words of the attempt row's last: the same count,
+// or, for "explain differently" (lastOn), an earlier count whose rung was the
+// last already — once the last rung is given no wrong answer gives a new one,
+// and the learner reads the last rung's words still. The rungs raised are all
+// before the last rung, so a count that reached it with them did.
+func current(named int, row store.Attempt, lastOn bool) bool {
+	return named == row.WrongAnswers ||
+		(lastOn && named <= row.WrongAnswers && named+row.RungsRaised >= lastRung && rungOf(row) == lastRung)
 }
 
 // named checks the wrong answer a request for words names, by its count, on the
-// attempt h: a task with a rubric, or no wrong answer yet, has no rung, and one
-// that is not the last is "not current".
-func named(ctx context.Context, h held, wrongAnswers *int32, thirdOn bool) error {
-	if rubric(h.task) {
-		return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_RUNG)
-	}
+// attempt h: no wrong answer yet has no rung, and one that is not the last is
+// "not current".
+func named(ctx context.Context, h held, wrongAnswers *int32, lastOn bool) error {
 	if wrongAnswers == nil {
 		return rpc.Malformed("wrong_answers")
 	}
-	if !current(int(*wrongAnswers), h.row.WrongAnswers, thirdOn) {
+	if !current(int(*wrongAnswers), h.row, lastOn) {
 		return notCurrent(ctx, h.row.WrongAnswers)
 	}
 	if h.row.WrongAnswers == 0 {
@@ -303,10 +319,19 @@ func named(ctx context.Context, h held, wrongAnswers *int32, thirdOn bool) error
 	return nil
 }
 
-// keptWords is the words the attempt keeps for the rung of wrongAnswers, held
-// in tx: what a repeat gets, while the attempt is open and the wrong answer is
-// still current.
-func (s *Service) keptWords(ctx context.Context, tx pgx.Tx, profileID, attemptID string, wrongAnswers int32, thirdOn bool) (string, error) {
+// rungNamed checks the rung a request names, when it names one, against the
+// attempt's rung now: "not current", with the attempt's rung, when it differs.
+func rungNamed(ctx context.Context, named *int32, rung int) error {
+	if named != nil && int(*named) != rung {
+		return notCurrentRung(ctx, rung)
+	}
+	return nil
+}
+
+// keptWords is the words the attempt keeps for the rung of wrongAnswers, and of
+// rung when the request names one, held in tx: what a repeat gets, while the
+// attempt is open and the wrong answer and the rung are still current.
+func (s *Service) keptWords(ctx context.Context, tx pgx.Tx, profileID, attemptID string, wrongAnswers int32, rung *int32, lastOn bool) (string, error) {
 	h, err := s.holdAny(ctx, tx, profileID, attemptID, s.clock())
 	if refusal, ok := rpc.Kept(err); ok {
 		// The close is the next request's to write: a repeat answers from the record.
@@ -315,8 +340,11 @@ func (s *Service) keptWords(ctx context.Context, tx pgx.Tx, profileID, attemptID
 	if err != nil {
 		return "", err
 	}
-	if !current(int(wrongAnswers), h.row.WrongAnswers, thirdOn) {
+	if !current(int(wrongAnswers), h.row, lastOn) {
 		return "", notCurrent(ctx, h.row.WrongAnswers)
+	}
+	if err := rungNamed(ctx, rung, rungOf(h.row)); err != nil {
+		return "", err
 	}
 	hint, _, err := rungHint(ctx, tx, profileID, h)
 	if err != nil {
@@ -349,10 +377,11 @@ func ownKeySent(ctx context.Context, category formatv0.AgeCategory, own *v1.OwnK
 // GetRungWords gives the words of the rung a wrong answer gave, which the
 // request names by the count of wrong answers of its submission's answer and
 // sends the work of again: the tutor's question, once it passed the leak check
-// and the form check, with the box of the first mistake as a mark (markOf), or
-// the rung's fallback text. The attempt keeps them until it closes. Words that
-// do not come are no refusal: the fallback text comes with the outcome. From
-// the fourth wrong answer on no rung is new, and the words of the same wrong
+// and the form check, with the line marker under the box of the first mistake
+// the model gave (modelMarks), or the rung's fallback text. The attempt keeps
+// them until it closes. Words that do not come are no refusal: the fallback
+// text comes with the outcome. A wrong answer once the last rung is given, by
+// wrong answers or "More hint", raises none, and the words of the same wrong
 // answer asked again, or a repeat under the key, are the words the attempt
 // keeps, with no AI and no marks. When the deployment admits the words, the
 // call runs between two transactions, as the reading does (rpc.Across). A task
@@ -378,12 +407,12 @@ func (a *AttemptService) GetRungWords(ctx context.Context, req *v1.GetRungWordsR
 			if err := proto.Unmarshal(record.Response, answer); err != nil {
 				return nil, err
 			}
-			words, err := s.keptWords(ctx, tx, profileID, attemptID, req.GetWrongAnswers(), false)
+			words, err := s.keptWords(ctx, tx, profileID, attemptID, req.GetWrongAnswers(), nil, false)
 			answer.Words, answer.Repeated = words, true
 			return answer, err
 		},
 	}
-	task, paper, known := s.attemptOf(ctx, profileID, attemptID)
+	_, paper, known := s.attemptOf(ctx, profileID, attemptID)
 	if paper {
 		answer, err := s.paperRungWords(ctx, req, key)
 		if err != nil {
@@ -394,10 +423,9 @@ func (a *AttemptService) GetRungWords(ctx context.Context, req *v1.GetRungWordsR
 	act := s.debugged(ctx, v1.DebugActionKind_DEBUG_ACTION_KIND_WORDS, attemptID)
 	defer act.End()
 	route := routeOf(act, category, req.GetOwnKey())
-	// The words take the work of a sheet alone; a task a tap checks, and a wrong
-	// answer that was an option tapped, ask them with no work, which the checks of
-	// the request hold to.
-	admitted := s.teller.Words(known && sheetRead(task) && req.GetWork() != nil, category, req.GetOwnKey().GetProvider())
+	// The words take the work when it goes: always after a wrong answer read on
+	// the sheet, under "Show where" after any other too (rungWork).
+	admitted := s.teller.Words(known && req.GetWork() != nil, category, req.GetOwnKey().GetProvider())
 	prepare := func(tx pgx.Tx) (telling, error) {
 		h, err := s.holdAny(ctx, tx, profileID, attemptID, s.clock())
 		if err != nil {
@@ -448,34 +476,19 @@ func (a *AttemptService) GetRungWords(ctx context.Context, req *v1.GetRungWordsR
 
 // rungAsked checks a request for the words of a rung on the attempt h, before
 // anything is called: the wrong answer it names, a rung that is new, and the
-// work, which goes when AI reads the task as a sheet, and only then, as its
-// crop. The rung whose words the attempt keeps already is answered with them, with no
-// call.
+// work, as its crop (rungWork). The rung whose words the attempt keeps already
+// is answered with them, with no call.
 func (s *Service) rungAsked(ctx context.Context, tx pgx.Tx, h held, req *v1.GetRungWordsRequest, route tutor.Route, admitted bool) (telling, error) {
 	if err := named(ctx, h, req.WrongAnswers, false); err != nil {
 		return telling{h: h}, err
 	}
-	if h.row.WrongAnswers > lastRung {
+	if noNewRung(h.row) {
 		return telling{h: h}, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 	}
-	t := telling{h: h, rung: rungOf(h.row.WrongAnswers), wrong: h.row.WrongAnswers}
-	ai := sheetRead(h.task)
-	if ai {
-		// The wrong answer of an option tapped had no work, and its words take none.
-		tapped, err := optionAnswered(ctx, tx, req.GetProfileId(), h.task, h.row, wrongOf(h.row.WrongAnswers))
-		if err != nil {
-			return t, err
-		}
-		ai = !tapped
-	}
-	var crop []byte
-	switch {
-	case ai != (req.GetWork() != nil):
-		return t, rpc.Malformed("work")
-	case ai:
-		if crop = req.GetWork().GetSheet().GetCrop(); !cropTaken(crop) {
-			return t, rpc.Malformed("work")
-		}
+	t := telling{h: h, rung: rungOf(h.row), wrong: h.row.WrongAnswers, raised: h.row.RungsRaised}
+	crop, err := rungWork(ctx, tx, h, req.GetProfileId(), req.GetWork())
+	if err != nil {
+		return t, err
 	}
 	kept, found, err := store.RungOf(ctx, tx, req.GetProfileId(), h.row.ID, t.rung)
 	if err != nil {
@@ -489,6 +502,42 @@ func (s *Service) rungAsked(ctx context.Context, tx pgx.Tx, h held, req *v1.GetR
 		return t, err
 	}
 	return wordsCalled(ctx, tx, req.GetProfileId(), t, route, crop)
+}
+
+// rungWork checks the work a request for the words of the last wrong answer of
+// the attempt h sends, and gives its crop: the work of a wrong answer AI read on
+// the sheet goes always; beside one an option tapped gave, or one of a task no
+// sheet reads, the strokes on the sheet go under "Show where" alone, so that
+// the model places the mistake behind it, the verdict staying the key's.
+func rungWork(ctx context.Context, tx pgx.Tx, h held, profileID string, work *v1.Work) ([]byte, error) {
+	read := sheetRead(h.task)
+	if read {
+		tapped, err := optionAnswered(ctx, tx, profileID, h.task, h.row, wrongOf(h.row.WrongAnswers))
+		if err != nil {
+			return nil, err
+		}
+		read = !tapped
+	}
+	if work == nil {
+		if read {
+			return nil, rpc.Malformed("work")
+		}
+		return nil, nil
+	}
+	if !read {
+		showWhere, err := store.ShowsWhere(ctx, tx, profileID)
+		if err != nil {
+			return nil, err
+		}
+		if !showWhere {
+			return nil, rpc.Malformed("work")
+		}
+	}
+	crop := work.GetSheet().GetCrop()
+	if !cropTaken(crop) {
+		return nil, rpc.Malformed("work")
+	}
+	return crop, nil
 }
 
 // spotted is t with what its words speak of: the answer slot of its rung on a
@@ -531,8 +580,9 @@ func wordsCalled(ctx context.Context, tx pgx.Tx, profileID string, t telling, ro
 
 // heldAgain is the attempt of t held again after its call of words, and the
 // rung as the attempt keeps it now: another device may have closed the
-// attempt, sent another wrong answer, or had the rung worded, while the words
-// were called. The attempt's row, held, puts such requests one after the other.
+// attempt, sent another wrong answer, raised the rung, or had the rung worded,
+// while the words were called. The attempt's row, held, puts such requests one
+// after the other.
 func (s *Service) heldAgain(ctx context.Context, tx pgx.Tx, profileID string, t telling) (held, store.Rung, bool, error) {
 	h, err := s.holdAny(ctx, tx, profileID, t.h.row.ID, s.clock())
 	if err != nil {
@@ -541,8 +591,32 @@ func (s *Service) heldAgain(ctx context.Context, tx pgx.Tx, profileID string, t 
 	if h.row.WrongAnswers != t.wrong {
 		return held{}, store.Rung{}, false, notCurrent(ctx, h.row.WrongAnswers)
 	}
+	if h.row.RungsRaised != t.raised {
+		return held{}, store.Rung{}, false, notCurrentRung(ctx, rungOf(h.row))
+	}
 	kept, found, err := store.RungOf(ctx, tx, profileID, h.row.ID, t.rung)
 	return h, kept, found, err
+}
+
+// lineMarker is the marks of words with the box of the first mistake: the line
+// marker under its line, while the profile's hint mode is "Show where", with
+// the model's words or the Check's ladder alone, never a fallback text.
+func lineMarker(box *observationv1.CropBox, words store.Words, showWhere bool) []*v1.Mark {
+	if box == nil || !showWhere || words.Source != store.SourceModel {
+		return nil
+	}
+	return []*v1.Mark{{Kind: v1.MarkKind_MARK_KIND_LINE_MARKER, Place: &v1.Mark_CropBox{CropBox: box}}}
+}
+
+// modelMarks is the marks of the words of t on a task of a module: the line
+// marker under the box the model gave with them (lineMarker), when the work
+// went with the call, by which alone the model places the first mistake.
+func modelMarks(ctx context.Context, tx pgx.Tx, profileID string, t telling, words store.Words) ([]*v1.Mark, error) {
+	if !t.worked || t.answer.Box == nil {
+		return nil, nil
+	}
+	showWhere, err := store.ShowsWhere(ctx, tx, profileID)
+	return lineMarker(t.answer.Box, words, showWhere), err
 }
 
 // rungTold writes what came of the words of t and answers it, on the attempt
@@ -565,9 +639,11 @@ func (s *Service) rungTold(ctx context.Context, tx pgx.Tx, profileID string, t t
 			return nil, store.KeyTarget{}, err
 		}
 		answer = &v1.GetRungWordsResponse{Rung: int32(t.rung), Words: words.Text, Outcome: outcome}
-		if t.answer.Box != nil && words.Source == store.SourceModel {
-			answer.Marks = []*v1.Mark{{Kind: v1.MarkKind_MARK_KIND_FRAME, Place: &v1.Mark_CropBox{CropBox: t.answer.Box}}}
+		marks, err := modelMarks(ctx, tx, profileID, t, words)
+		if err != nil {
+			return nil, store.KeyTarget{}, err
 		}
+		answer.Marks = marks
 	}
 	// An answer of the contract always marshals.
 	written, _ := proto.Marshal(&v1.GetRungWordsResponse{Rung: answer.GetRung(), Outcome: answer.GetOutcome()})
@@ -575,16 +651,17 @@ func (s *Service) rungTold(ctx context.Context, tx pgx.Tx, profileID string, t t
 }
 
 // ExplainDifferently words the current rung anew, without the work: one call of
-// AI on a rung, for the wrong answer the request names, with the tutor's
+// AI on a rung, for the wrong answer the request names and the rung it names
+// when "More hint" raised it, with the tutor's
 // questions asked so far. Its words, once they passed the leak check and the
 // form check, or the rung's fallback text, are what the learner reads on the
 // rung from then on; when they are the words the learner reads already, the
 // outcome says so, and the right is spent all the same, as it is once the call
 // went. On platform AI a deployment that admits no model for the words makes no
 // call and refuses "not admitted", and the right stays; on an own key that is
-// an outcome. From the fourth wrong answer on it words the third rung, if it
-// was not asked for there already, for the count of any wrong answer from the
-// third on. A repeat under the key gets the words the attempt keeps, with the
+// an outcome. Once the last rung is given it words the last rung, if it was
+// not asked for there already, for the count of any wrong answer whose rung was
+// the last. A repeat under the key gets the words the attempt keeps, with the
 // outcome it got, and no AI.
 func (a *AttemptService) ExplainDifferently(ctx context.Context, req *v1.ExplainDifferentlyRequest) (*v1.ExplainDifferentlyResponse, error) {
 	s := a.s
@@ -607,7 +684,7 @@ func (a *AttemptService) ExplainDifferently(ctx context.Context, req *v1.Explain
 			if err := proto.Unmarshal(record.Response, answer); err != nil {
 				return nil, err
 			}
-			answer.Words, err = s.keptWords(ctx, tx, profileID, attemptID, req.GetWrongAnswers(), true)
+			answer.Words, err = s.keptWords(ctx, tx, profileID, attemptID, req.GetWrongAnswers(), req.Rung, true)
 			return answer, err
 		},
 	}
@@ -689,14 +766,18 @@ func noWords(answer *v1.ExplainDifferentlyResponse) []byte {
 }
 
 // otherAsked checks a request to explain the rung differently on the attempt h,
-// before anything is called: the wrong answer it names, and a rung where it was
-// not asked for yet. It gives the words the learner reads on the rung, and, when
+// before anything is called: the wrong answer it names, the rung when "More
+// hint" raised it, and a rung where it was not asked for yet. It gives the words the learner reads on the rung, and, when
 // the words are admitted, the call.
 func (s *Service) otherAsked(ctx context.Context, tx pgx.Tx, h held, req *v1.ExplainDifferentlyRequest, route tutor.Route, admitted bool) (telling, error) {
+	rung := rungOf(h.row)
 	if err := named(ctx, h, req.WrongAnswers, true); err != nil {
 		return telling{h: h}, err
 	}
-	t := telling{h: h, rung: rungOf(h.row.WrongAnswers), wrong: h.row.WrongAnswers}
+	if err := rungNamed(ctx, req.Rung, rung); err != nil {
+		return telling{h: h}, err
+	}
+	t := telling{h: h, rung: rung, wrong: h.row.WrongAnswers, raised: h.row.RungsRaised}
 	kept, found, err := store.RungOf(ctx, tx, req.GetProfileId(), h.row.ID, t.rung)
 	switch {
 	case err != nil:

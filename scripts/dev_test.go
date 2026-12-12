@@ -1,7 +1,7 @@
 // The tests of scripts/dev.sh, the run on the dev projects: its loader of the dev file, the custom
 // token it signs, how it puts a run on the stub of tutor or on the models, and how it tells a task
-// AI reads and an essay, sums the counters of the quota, gives the check's account its tariff and
-// makes the synthetic child of `just dev-app` once.
+// AI reads, sums the counters of the quota, gives the check's account its tariff, makes the
+// synthetic child of `just dev-app` once and gives a local run production's list of modules.
 // They run the script's own functions in bash, with jq and openssl, as the devcontainer and its
 // toolchain stage, where CI runs the tests, have them.
 package scripts_test
@@ -246,35 +246,6 @@ func TestATaskAIReadsIsToldFromOneByTap(t *testing.T) {
 		_, stderr, err := bash(t, nil, `handwritten "`+path+`"`)
 		if (err == nil) != tc.reads {
 			t.Errorf("%s: handwritten = %v, %s; want AI reads it %v", tc.name, err, stderr, tc.reads)
-		}
-	}
-}
-
-// The check knows an essay by its answer slot bound to the sheet, and tells it from a task AI reads
-// anywhere on the sheet and from one checked by tap.
-func TestAnEssayIsTold(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	for _, tc := range []struct {
-		name, task string
-		essay      bool
-	}{
-		{"an essay", `{"canvas":{"kind":"handwriting_sheet"},"items":[{"answer_slots":[{"id":"a","binding":"sheet"}]}]}`, true},
-		{"a sheet read anywhere", `{"canvas":{"kind":"handwriting_sheet"},"items":[{"answer_slots":[{"id":"a","binding":"anywhere"}]}]}`, false},
-		{"slots by tap", `{"items":[{"answer_slots":[{"id":"a","binding":"choice","options":["1","2"]}]}]}`, false},
-	} {
-		start, err := json.Marshal(map[string]any{"attempt_id": "x", "task": map[string]any{"json": []byte(tc.task)}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		path := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "-")+".json")
-		if err := os.WriteFile(path, start, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		_, stderr, err := bash(t, nil, `on_essay "`+path+`"`)
-		if (err == nil) != tc.essay {
-			t.Errorf("%s: on_essay = %v, %s; want an essay %v", tc.name, err, stderr, tc.essay)
 		}
 	}
 }
@@ -571,5 +542,49 @@ func TestThePackagesAreThePinnedReleaseOrALocalOne(t *testing.T) {
 	}
 	if _, stderr, err := bash(t, []string{"API_DEV_MODULES_DIR=stand/modules"}, script); err == nil || !strings.Contains(stderr, "absolute") {
 		t.Errorf("packaged of a relative folder = %q, %v; want it stopped", stderr, err)
+	}
+}
+
+// A local run with no list of its own takes production's, less the IDs the index it reads does
+// not hold, in their order, and exports it to the binary; a list the dev file or the environment
+// sets, even empty, wins, and with no index the run reads the whole one. An index that is not
+// JSON stops it.
+func TestALocalRunTakesProductionsListOfModules(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	pinned := write("pinned.json", `{"modules":{"example/number-puzzles":{},"novatrail/grade-3-math":{},"novatrail/check-board":{},`+
+		`"novatrail/olympiad-tasks-1":{},"novatrail/olympiad-tasks-2":{},"novatrail/olympiad-tasks-3":{},`+
+		`"novatrail/olympiad-tasks-4":{},"novatrail/olympiad-tasks-5":{},"novatrail/olympiad-tasks-6":{}}}`)
+	fewer := write("fewer.json", `{"modules":{"novatrail/olympiad-tasks-1":{},"novatrail/check-board":{},"example/number-puzzles":{}}}`)
+	none := write("none.json", `{"modules":{"example/number-puzzles":{}}}`)
+	show := ` && bash -c 'printf %s "${API_CATALOG_MODULES-unset}"'`
+	for _, tc := range []struct {
+		name, set, index, want string
+	}{
+		{"the pinned index", "unset API_CATALOG_MODULES", pinned, "novatrail/check-board," +
+			"novatrail/olympiad-tasks-1,novatrail/olympiad-tasks-2,novatrail/olympiad-tasks-3,novatrail/olympiad-tasks-4," +
+			"novatrail/olympiad-tasks-5,novatrail/olympiad-tasks-6"},
+		{"an index of fewer modules", "unset API_CATALOG_MODULES", fewer, "novatrail/check-board,novatrail/olympiad-tasks-1"},
+		{"no index", "unset API_CATALOG_MODULES", filepath.Join(dir, "missing.json"), "unset"},
+		{"an index of none of them", "unset API_CATALOG_MODULES", none, "unset"},
+		{"a list set", "export API_CATALOG_MODULES=novatrail/olympiad-tasks-1", pinned, "novatrail/olympiad-tasks-1"},
+		{"a list set empty", "export API_CATALOG_MODULES=", pinned, ""},
+	} {
+		stdout, stderr, err := bash(t, nil, tc.set+` && listed "`+tc.index+`"`+show)
+		if err != nil || stdout != tc.want {
+			t.Errorf("%s: listed = %q, %q, %v; want %q", tc.name, stdout, stderr, err, tc.want)
+		}
+	}
+	broken := write("broken.json", "not JSON")
+	if _, stderr, err := bash(t, nil, `unset API_CATALOG_MODULES && listed "`+broken+`"`); err == nil || !strings.Contains(stderr, "is not one of modules") {
+		t.Errorf("listed of an index that is not JSON = %q, %v; want it stopped", stderr, err)
 	}
 }

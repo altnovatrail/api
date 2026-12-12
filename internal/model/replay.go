@@ -50,8 +50,8 @@ func (m *Model) logOf(ctx context.Context, in inputs, journal []store.Entry) Log
 		}
 	}
 	for _, o := range in.owed {
-		e, ok, err := evidence(ctx, m.set.Packages[formatv0.Digest(o.PackageDigest)], o, in.grade)
-		if err == nil && ok && !m.wrongKey[o.PackageDigest] {
+		e, err := evidence(ctx, m.set.Packages[formatv0.Digest(o.PackageDigest)], o, in.grade)
+		if err == nil && !m.wrongKey[o.PackageDigest] {
 			out.evidence = append(out.evidence, e)
 		}
 	}

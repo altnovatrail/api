@@ -298,6 +298,10 @@ func TestTheJobsQueriesFailOnADatabaseDown(t *testing.T) {
 			return err
 		},
 		"OpenRunsOn": func() error { _, err := store.OpenRunsOn(t.Context(), down, []string{"d"}, "", 1); return err },
+		"GoneModules": func() error {
+			_, err := store.GoneModules(t.Context(), down, []string{"example/kept"}, "", 1)
+			return err
+		},
 		"DropConsentRecords": func() error {
 			_, err := store.DropConsentRecords(t.Context(), down, today)
 			return err

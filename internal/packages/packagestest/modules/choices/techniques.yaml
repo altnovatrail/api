@@ -2,6 +2,16 @@ techniques:
   count-on:
     title: Count on
     description: Start from the bigger number and count on by the smaller.
+    picture:
+      picture: pictures/dot.png
+      alt: A dot for each step counted on.
+      width: 40
+      height: 40
   compare-tens:
     title: Compare the tens
     description: The number with more tens is the greater.
+    picture:
+      picture: pictures/dot.png
+      alt: A dot for the greater number.
+      width: 40
+      height: 40

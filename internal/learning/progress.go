@@ -96,11 +96,11 @@ func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRe
 		if err != nil {
 			return err
 		}
-		read, pass, err := s.readModule(ctx, tx, profileID, pkg, category, connected, settled, now)
+		read, pass, all, err := s.readModule(ctx, tx, profileID, pkg, category, connected, settled, now)
 		if err != nil {
 			return err
 		}
-		answer = skillMap(pkg.View, string(pkg.Digest), read, pass, offered(teachers, connected))
+		answer = skillMap(pkg.View, string(pkg.Digest), read, pass, all, offered(teachers, connected))
 		band, set, err := s.levelOf(ctx, tx, profileID, read, string(module))
 		if err != nil {
 			return err
@@ -116,18 +116,19 @@ func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRe
 
 // readModule reads the profile's settled state at now for the module of pkg,
 // one of connected, in tx: the pool of each of its skills for a learner of
-// category, by the module's closed attempts, and the model with the skills of
-// the module whose tasks are all done mastered.
+// category, by the module's closed attempts, and those pools taken together,
+// and the model with the skills of the module whose tasks are all done
+// mastered.
 func (s *Service) readModule(ctx context.Context, tx pgx.Tx, profileID string, pkg *modulepackage.Package, category formatv0.AgeCategory,
-	connected []store.ConnectedModule, settled model.Settled, now time.Time) (learnermodel.Readout, passing, error) {
+	connected []store.ConnectedModule, settled model.Settled, now time.Time) (learnermodel.Readout, passing, together, error) {
 	module := string(pkg.View.Manifest.ID)
 	closed, err := store.ClosedAttempts(ctx, tx, profileID, module)
 	if err != nil {
-		return learnermodel.Readout{}, nil, err
+		return learnermodel.Readout{}, nil, together{}, err
 	}
-	pass := s.tasksPassed([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, s.model.Graphs([]string{module})))
+	pass, modules := s.pools([]*modulepackage.Package{pkg}, category, firstTriesOf(closed, s.model.Graphs([]string{module})))
 	read, err := s.readModel(settled, now, s.engineIDs(connected, category), pass)
-	return read, pass, err
+	return read, pass, modules[module], err
 }
 
 // offered gives, of an anchor skill, the modules of teachers that teach it and
@@ -151,10 +152,11 @@ func offered(teachers map[formatv0.AnchorSkillID][]formatv0.ModuleID, connected 
 // skillMap is the map of the module of view, of the package digest: the state
 // of each skill of its graph with a verdict, by local ID — with no practice, the
 // count of its evidence alone —, with what its pool says of its tasks, by full
-// ID in pass, and of each anchor skill its graph names as a
-// prerequisite or a skill it teaches, with the modules offered that teach it.
-func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Readout, pass passing, offers func(anchor string) []string) *v1.GetSkillMapResponse {
-	out := &v1.GetSkillMapResponse{PackageDigest: digest}
+// ID in pass, with how many tasks their pools hold together and how many of
+// them the learner solved, by all, and of each anchor skill its graph names as
+// a prerequisite or a skill it teaches, with the modules offered that teach it.
+func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Readout, pass passing, all together, offers func(anchor string) []string) *v1.GetSkillMapResponse {
+	out := &v1.GetSkillMapResponse{PackageDigest: digest, PoolTasks: all.tasks, SolvedTasks: all.solved}
 	graph := view.SkillGraph
 	if graph == nil {
 		return out
@@ -183,9 +185,9 @@ func skillMap(view formatv0.CanonicalView, digest string, read learnermodel.Read
 // assessability is a verdict, by local ID — with no practice, the count of its
 // evidence alone —, as read gives it, with what its pool says of its tasks —
 // whether they are passed, whether it has none, how many it holds and how many
-// the learner solved —, by full ID in pass; a skill with a rubric or without
-// assessment has none. It is the step of a module that the skill map and the
-// cognitive map share.
+// the learner solved —, by full ID in pass; a skill without assessment has
+// none. It is the step of a module that the skill map and the cognitive map
+// share.
 func skillStates(view formatv0.CanonicalView, read learnermodel.Readout, pass passing) []*v1.SkillState {
 	practised := map[string]learnermodel.SkillReadout{}
 	for _, m := range read.Modules {
@@ -281,9 +283,7 @@ func anchorState(a learnermodel.AnchorReadout, offered []string) *v1.AnchorSkill
 // time, and, on the first page, the traps that repeat in its closed attempts
 // and the adult's last correction of the level of each module that has one.
 // Each attempt has when the engine chose its task, or its run's lesson, and why
-// — but one begun again —, and an attempt with a rubric each of its
-// submissions, how it ended and, once the attempt is closed, the marks of its
-// feedback.
+// — but one begun again.
 func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRequest) (*v1.GetProgressResponse, error) {
 	s := p.s
 	profileID := req.GetProfileId()
@@ -305,22 +305,8 @@ func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRe
 			last := records[len(records)-1]
 			answer.NextPageToken = tokenOf(store.Cursor{StartedAt: last.StartedAt, ID: last.ID})
 		}
-		ids := make([]string, len(records))
-		for i, r := range records {
-			ids[i] = r.ID
-		}
-		essays, err := store.EssaySubmissions(ctx, tx, profileID, ids)
-		if err != nil {
-			return err
-		}
-		of := map[string][]store.EssaySubmission{}
-		for _, e := range essays {
-			of[e.AttemptID] = append(of[e.AttemptID], e)
-		}
 		for _, r := range records {
-			record := attemptRecord(r, s.set.Packages[formatv0.Digest(r.PackageDigest)])
-			record.EssaySubmissions = essayRecords(of[r.ID], r.CloseReason != nil)
-			answer.Attempts = append(answer.Attempts, record)
+			answer.Attempts = append(answer.Attempts, attemptRecord(r, s.set.Packages[formatv0.Digest(r.PackageDigest)]))
 		}
 		if after != nil {
 			return nil
@@ -349,7 +335,7 @@ func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRe
 
 // solvedBy is the close reasons of an attempt solved: those whose progress
 // names the skills its task trains.
-var solvedBy = map[string]bool{closeCorrect: true, closeShown: true, closeDone: true}
+var solvedBy = map[string]bool{closeCorrect: true, closeShown: true}
 
 // attemptRecord is the attempt r in the progress, with the titles of pkg, the
 // package it went on: of its lesson, and of the skills of its task once it is
@@ -439,22 +425,4 @@ func cursorOf(token string) (*store.Cursor, error) {
 		return nil, errToken
 	}
 	return &store.Cursor{StartedAt: time.UnixMicro(micros).UTC(), ID: id}, nil
-}
-
-// essayRecords is the submissions of an essay in the progress, in order: how
-// each ended, and beside feedback the mark of each criterion by its number,
-// once the attempt is closed — the essay finished, or its rewriting abandoned
-// —, since an adult reads the marks then.
-func essayRecords(essays []store.EssaySubmission, closed bool) []*v1.EssayRecord {
-	var out []*v1.EssayRecord
-	for _, e := range essays {
-		r := &v1.EssayRecord{SubmittedAt: timestamppb.New(e.SubmittedAt), End: submissionEnds[e.End]}
-		if closed {
-			for _, m := range e.Marks {
-				r.CriterionMarks = append(r.CriterionMarks, criterionMarks[m])
-			}
-		}
-		out = append(out, r)
-	}
-	return out
 }

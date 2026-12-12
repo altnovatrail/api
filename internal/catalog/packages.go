@@ -13,9 +13,9 @@ import (
 )
 
 // PackageService gives what a package gives by its digest: the open views of its
-// manifest, skill graph, technique catalog, example tasks and examples of each
-// skill, which go without a token by Connect GET and are cached for a day, and
-// which digests the image still gives. GetSolvingSteps, which no screen asks any
+// manifest, skill graph, technique catalog, class catalog, memo, example tasks
+// and examples of each skill, which go without a token by Connect GET and are
+// cached for a day, and which digests the image still gives. GetSolvingSteps, which no screen asks any
 // more, answers unimplemented: the checks before the handler know it not.
 type PackageService struct {
 	apiv1connect.UnimplementedPackageServiceHandler
@@ -54,6 +54,26 @@ func (s *PackageService) GetTechniques(ctx context.Context, req *v1.GetTechnique
 		return nil, err
 	}
 	return &v1.GetTechniquesResponse{Techniques: v.techniques}, nil
+}
+
+// GetClasses gives the open view of the package's class catalog: the title,
+// description and signals of each class, without the techniques and traps that
+// would tell what solves its tasks.
+func (s *PackageService) GetClasses(ctx context.Context, req *v1.GetClassesRequest) (*v1.GetClassesResponse, error) {
+	v, err := s.c.given(ctx, req.GetPackageDigest())
+	if err != nil {
+		return nil, err
+	}
+	return &v1.GetClassesResponse{Classes: v.classes}, nil
+}
+
+// GetMemo gives the open view of the package's memo, which is the memo whole.
+func (s *PackageService) GetMemo(ctx context.Context, req *v1.GetMemoRequest) (*v1.GetMemoResponse, error) {
+	v, err := s.c.given(ctx, req.GetPackageDigest())
+	if err != nil {
+		return nil, err
+	}
+	return &v1.GetMemoResponse{Memo: v.memo}, nil
 }
 
 // GetExamples gives the example tasks the package's manifest names, in its

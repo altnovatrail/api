@@ -70,16 +70,6 @@ func (s *Service) reserveFor(ctx context.Context, tx pgx.Tx, profileID string, r
 	return s.reserveOf(ctx, tx, profileID, quota.Reserve(call, s.price(call, route)), day)
 }
 
-// reserveEssay reserves the reading of an essay together with its assessment by
-// the rubric on platform AI by route, as reserveFor reserves one call: one
-// charge of the two prices, which the quota holds whole or not at all, given as
-// the two parts each call settles by itself — the reading's, and the
-// assessment's, which an essay that cannot be read gives back whole. A refusal
-// is the reading's.
-func (s *Service) reserveEssay(ctx context.Context, tx pgx.Tx, profileID string, route tutor.Route, day quota.Day) (reading, assessing reserve, err error) {
-	return s.reservePair(ctx, tx, profileID, route, tutor.CallEssay, tutor.CallRubric, day)
-}
-
 // reservePair reserves two calls on platform AI by route that go one after the
 // other in one request, as reserveFor reserves one: one charge of the two
 // prices, which the quota holds whole or not at all, given as the two parts each
@@ -175,7 +165,7 @@ func (s *Service) afterCall(ctx context.Context, r reserve, o tutor.Outcome) {
 }
 
 // release gives the reserve r back whole, as afterCall settles a call that no
-// model got: the assessment of an essay that was not read.
+// model got: the second of a pair that did not go.
 func (s *Service) release(ctx context.Context, r reserve) {
 	s.afterCall(ctx, r, tutor.Outcome{Kind: tutor.NotAdmitted})
 }
