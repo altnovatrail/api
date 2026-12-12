@@ -6,7 +6,7 @@ require (
 	connectrpc.com/connect/v2 v2.0.2
 	firebase.google.com/go/v4 v4.23.0
 	github.com/altnovatrail/engine v0.1.26
-	github.com/altnovatrail/learner-model v0.1.24
+	github.com/altnovatrail/learner-model v0.1.25
 	github.com/altnovatrail/module-kit v0.5.0
 	github.com/altnovatrail/spec v0.31.0
 	github.com/altnovatrail/spec/contracts v0.31.0
