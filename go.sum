@@ -52,8 +52,8 @@ github.com/altnovatrail/engine v0.1.27 h1:hrKt6gp/7KAQM8QN+0R+temypLH73ro360xbQT
 github.com/altnovatrail/engine v0.1.27/go.mod h1:Apgw3CcC1MozaR/PHi6uFtLATcaQZB1QqHPYi6k2+zU=
 github.com/altnovatrail/learner-model v0.1.25 h1:EePxKPeXRWaR4BpO5lk/AZN7uOyz7JnJvXtbS0b2XR4=
 github.com/altnovatrail/learner-model v0.1.25/go.mod h1:RXiblPvAomqm/gZw1jRhGO7Ns8dI7m1uk5g9zmUkxEU=
-github.com/altnovatrail/module-kit v0.5.0 h1:4SgKjzRInAprgUG+9Wus4NvO1hBHi0s/V2pg+62EztM=
-github.com/altnovatrail/module-kit v0.5.0/go.mod h1:dhV04/YVkcpjyxUrUg44BusUsTaRZ6xHOV/sbxLr6EE=
+github.com/altnovatrail/module-kit v0.5.1 h1:dMrLt7MKA8/Y3p7tsE8dwpKPH7iKQlApFsxkuIC0/v4=
+github.com/altnovatrail/module-kit v0.5.1/go.mod h1:2Z0uInBxNZw2c9omtaZdNDJ8iKdwD98mFiPp/aBoqLE=
 github.com/altnovatrail/spec v0.31.0 h1:TelG81VycRUZn2BoosmHJm1/ShbYAnwnmZsuG0YVhPI=
 github.com/altnovatrail/spec v0.31.0/go.mod h1:/JG4n8d9/3wY4DZg8V7PLoB1Y48uPjAyIBqoH/rwxXE=
 github.com/altnovatrail/spec/contracts v0.31.0 h1:2u/yo8TMbDmZXi9fY00bBvsdZgbZwqy14L0MH2JXXwQ=
