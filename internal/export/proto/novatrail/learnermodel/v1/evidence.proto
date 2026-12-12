@@ -14,8 +14,8 @@ import "novatrail/learnermodel/v1/common.proto";
 message Evidence {
   // The kind of the evidence, from 1: what fields it carries. Every version of the model reads
   // every kind; a field a later kind adds is "not recorded" in an earlier one, and absent there.
-  // Kind 2, from format 0.4, adds `leading_question_on_request`, kind 3 `level_set_by_adult`, and
-  // kind 4 `goal_set`. A goal set is the one record a version before kind 4 refuses rather than
+  // Kind 2, from format 0.4, adds `leading_question_on_request`, kind 3 `level_set_by_adult`,
+  // kind 4 `goal_set`, and kind 5 `rungs_raised_count`. A goal set is the one record a version before kind 4 refuses rather than
   // reads, since it names no task: so that version never takes it for an attempt.
   optional int32 kind = 1;
   // The full ID of the task; of a template, the ID of the template. The module is read from it.
@@ -57,6 +57,10 @@ message Evidence {
   optional bool leading_question_on_request = 20;
   // How many times the learner asked to explain otherwise. The model does not read it.
   optional int32 explain_again_count = 16;
+  // How many rungs of the hint ladder the learner raised by "More hint", with no wrong answer. The
+  // model does not read it. Not recorded in kinds 1 to 4, where it is absent; a goal set never holds
+  // it.
+  optional int32 rungs_raised_count = 23;
   // Whether the solution of this task had gone to the learner's device before, so that every
   // answer of the attempt is given with help; absent for a template, whose instances differ.
   optional bool solution_seen_before = 17;
@@ -117,6 +121,9 @@ enum Outcome {
   OUTCOME_LEFT_UNFINISHED = 5;
   // Closed without a check.
   OUTCOME_UNCHECKED = 6;
+  // A task with answer options whose last answer, after a wrong option tapped, was wrong too: the
+  // program closed it, with no key shown. A failure, as the items' first verdicts already say.
+  OUTCOME_ANSWERS_USED_UP = 7;
 }
 
 // One item of the task in the attempt.
