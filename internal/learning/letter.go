@@ -229,7 +229,8 @@ func readyWith(st letterState, outcome *v1.Outcome) *v1.WritePortraitLetterRespo
 // portrait. The causes but those of AI refuse it; the AI closed — not admitted,
 // the limit of its provider or the quota of the day — and a call that gave no
 // letter are an outcome, with the last letter standing, and spend nothing but
-// what a call that went cost. tutor checks the request before the quota is
+// what a call that went cost. tutor fits the request to the bound of its text,
+// dropping the least of it first, and checks it before the quota is
 // reserved: one it refuses calls nothing and spends nothing, an outcome "AI
 // failure". The call runs between two transactions (rpc.Across); a letter
 // written in its place meanwhile — another device's of the month — stays and is
@@ -347,6 +348,8 @@ func (s *Service) letterAsked(ctx context.Context, tx pgx.Tx, req *v1.WritePortr
 	if l.request, err = s.letterRequestOf(ctx, tx, profileID, category, got, now, language, route); err != nil {
 		return lettering{}, err
 	}
+	// What api gathers can be over the bound of tutor's text; the letter rests on what fits.
+	l.request = l.request.Fitted()
 	if err := l.request.Check(); err != nil {
 		// What tutor would refuse before any call is no call: nothing is spent.
 		rpc.NoteFailure(ctx, err)
