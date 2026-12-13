@@ -132,6 +132,15 @@ func TestTheLessonsOfAModuleAreListed(t *testing.T) {
 	if res := w.lessons(t, l, l.child); listed(res) != "basics PASSED 0; telling PASSED 1" || res.GetTileLesson() != module+"/lesson/basics" {
 		t.Errorf("every lesson passed = %s, tile %s; want the first", listed(res), res.GetTileLesson())
 	}
+	// A lesson passed and opened again stays passed beside its open run.
+	w.open(t, l, l.child, "basics")
+	res = w.lessons(t, l, l.child)
+	if got := listed(res); got != "basics OPEN 0; telling PASSED 1" || !res.GetLessons()[0].GetPassed() || !res.GetLessons()[1].GetPassed() {
+		t.Errorf("a repeat = %s, passed %v; want the repeated lesson passed still", got, res.GetLessons())
+	}
+	if res := w.lessons(t, l, l.adult); res.GetLessons()[0].GetPassed() {
+		t.Errorf("a lesson never passed = %v; want not passed", res.GetLessons()[0])
+	}
 }
 
 // The lesson of an open run that the current version does not list gives the
