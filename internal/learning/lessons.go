@@ -137,7 +137,7 @@ func (s *Service) lessonsOf(ctx context.Context, tx pgx.Tx, profileID string, pk
 // moduleLesson is the lesson of pkg as the page of lessons lists it, with its
 // tier and technique on pkg and its state by the open runs and the lessons passed: the
 // segments and the places ended of its open run, on the run's package, when it
-// has one.
+// has one. A lesson passed stays passed beside the open run that repeats it.
 func (s *Service) moduleLesson(ctx context.Context, tx pgx.Tx, profileID string, pkg *modulepackage.Package, lesson formatv0.Lesson, open map[string]store.Run, passed map[string]bool) (*v1.ModuleLesson, error) {
 	id := lessonID(pkg.View.Manifest.ID, lesson.ID)
 	m := &v1.ModuleLesson{Lesson: id, Title: string(lesson.Title), Segments: int32(len(lesson.Segments)), State: v1.LessonState_LESSON_STATE_NEW,
@@ -146,7 +146,7 @@ func (s *Service) moduleLesson(ctx context.Context, tx pgx.Tx, profileID string,
 		m.Technique = string(*lesson.Technique)
 	}
 	if passed[id] {
-		m.State = v1.LessonState_LESSON_STATE_PASSED
+		m.State, m.Passed = v1.LessonState_LESSON_STATE_PASSED, true
 	}
 	r, ok := open[id]
 	if !ok {
