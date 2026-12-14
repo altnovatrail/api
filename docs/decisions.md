@@ -2575,13 +2575,13 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
 
 ## The essays without the reminder of names
 
-**R92. `modules.json` pins `modules` v0.3.0 with the index `sha256:8581ade7…14f0b3`: every module of format 0.7 in the window, seven packages and the course `novatrail/olympiad-tasks` 3.0.0 with a module for each of the six grades. `api`'s code reads it — the courses, the fixed set and the module page —, and the merge makes a release of `api`, since `modules.json` is among the paths `release.yml` builds a release from.**
-- **What the release carries:** the current versions are those v0.3.0 publishes, each of format 0.7: `novatrail/check-board` 1.0.0, package `sha256:09efc28c…077513`, `novatrail/olympiad-tasks-1` 4.0.0, `sha256:37ab8f8a…1897b3`, and `novatrail/olympiad-tasks-2` to `-6` 3.0.0, the grades of the course; the course carries its description, its icon and the order of its grades. `novatrail/olympiad-math` and `novatrail/english-essays` have left the release, and the index keeps no entry of them: the job after a rollout removes their data. `novatrail/grade-3-math` keeps no current version, as on the releases before.
+**R92. `modules.json` pins `modules` v0.4.0 with the index `sha256:63baf7e4…9ed047`: every module of format 0.8 in the window, seven packages and the course `novatrail/olympiad-tasks` 4.0.0 with a module for each of the six grades. `api`'s code reads it — the courses, the fixed set and the module page —, and the merge makes a release of `api`, since `modules.json` is among the paths `release.yml` builds a release from.**
+- **What the release carries:** the current versions are those v0.4.0 publishes, each of format 0.8: `novatrail/check-board` 2.0.0, package `sha256:8a40b1ef…b9e833`, `novatrail/olympiad-tasks-1` 5.0.0, `sha256:7e0a5ad0…6a3e8c`, and `novatrail/olympiad-tasks-2` to `-6` 4.0.0, the grades of the course; the course carries its description, its icon and the order of its grades. The versions of formats 0.4 to 0.7 stay in the index, outside the window: the image does not hold them, and the job after a rollout closes the attempts and lesson runs still open on them "unchecked".
 - **What was decided:** the pinning as any release of `modules` is pinned, by the digest of its index, with its packages of the window in the image; the tests take each module's current version from the index, so none names a version; which of the course's grades a deployment offers is its list of modules, which `infra` holds.
 
-— *Why:* `api` reads format 0.7 alone, so a module reaches a learner only by a release of 0.7; v0.3.0 holds every module that remains at 0.7.
+— *Why:* `api` reads format 0.8 alone, by the `module-kit` of `go.mod`, so a module reaches a learner only by a release of 0.8; v0.4.0 holds every module at 0.8.
 
-— *Rejected:* a release with only some modules on 0.7 — the window of `api` would leave the others without a current version; waiting for the deployment's list to name the grades — the pin and the list change in their own repositories, and a grade the list does not name is not offered.
+— *Rejected:* a release with only some modules on 0.8 — the window of `api` would leave the others without a current version; waiting for the deployment's list to name the grades — the pin and the list change in their own repositories, and a grade the list does not name is not offered.
 
 — *Consequence:* `modules.json`; `internal/learning/release_test.go`; `run/DEBT.md`; `docs/architecture.md`.
 

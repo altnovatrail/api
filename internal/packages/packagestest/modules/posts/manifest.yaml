@@ -1,4 +1,4 @@
-module_format_version: "0.7"
+module_format_version: "0.8"
 id: example/posts
 version: "1.0.0"
 title: Posts
