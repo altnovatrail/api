@@ -465,6 +465,54 @@ ci-withdrawals:
     fi
     go run ./cmd/modules-check -config modules.json -index "$work/pinned/module-index.json" -latest "$work/newest/module-index.json"
 
+# spec's xrepo ship runs this by .github/pins.json on a release of modules, which signs its
+# module-index.json alone and publishes no SHA256SUMS: so the recipe fetches the index and its
+# signature by the public address with no token, release-verify accepts them, and the folder ship
+# hands over is not read. Then modules.json pins the tag and the index's digest, and ci-modules
+# checks the pin as CI will, against main's. It fails on a tag out of form, an index that does not
+# come or is not as signed, and a pin ci-modules refuses, and ship takes back what it wrote; the
+# same tag writes the same again.
+# Pin modules.json to a release of modules, by its signed index, and check it.
+pin-modules tag folder:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tag={{quote(tag)}}
+    if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "pin-modules: ${tag} is no tag vX.Y.Z of a release of modules" >&2
+        exit 1
+    fi
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    for name in module-index.json module-index.json.sigstore.json; do
+        curl --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --retry 3 \
+            --output "$work/$name" "https://github.com/altnovatrail/modules/releases/download/${tag}/${name}"
+    done
+    {{ quote(just_executable()) }} -f spec/justfile release-verify modules "$tag" "$work/module-index.json"
+    {{ quote(just_executable()) }} _pin-modules-json "$tag" "$work/module-index.json"
+    {{ quote(just_executable()) }} ci-modules
+
+# modules.json written to pin the release given by the digest of its index, a file release-verify
+# has accepted, in the form the file has.
+[private]
+_pin-modules-json tag index:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tag={{quote(tag)}}
+    index={{quote(index)}}
+    if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "_pin-modules-json: ${tag} is no tag vX.Y.Z of a release of modules" >&2
+        exit 1
+    fi
+    if [ -L "$index" ] || [ ! -f "$index" ]; then
+        echo "_pin-modules-json: ${index} is no file" >&2
+        exit 1
+    fi
+    digest="sha256:$(sha256sum < "$index" | cut -d ' ' -f 1)"
+    written="$(jq --exit-status --arg release "$tag" --arg index "$digest" \
+        'if type == "object" then .release = $release | .index = $index else error("no object") end' modules.json)"
+    printf '%s\n' "$written" > modules.json
+    echo "modules.json: modules ${tag}, index ${digest}"
+
 # The .proto files of learner-model that the export of a profile carries: those of
 # the release file of the version go.mod names, which release-verify accepts. "lay" lays them in
 # internal/export/proto/, with the descriptors built of them; "check" refuses files or descriptors

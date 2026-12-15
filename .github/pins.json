@@ -1,0 +1,7 @@
+{
+  "modules": {
+    "files": [],
+    "recipe": "pin-modules",
+    "paths": ["modules.json"]
+  }
+}
