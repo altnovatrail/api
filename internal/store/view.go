@@ -70,10 +70,10 @@ type ChildConsent struct {
 	State string
 	// Giver is who gives it: GiverOwner, GiverParent or GiverLearner.
 	Giver string
-	// RequestCode and FormState are a parent's: the code of the request and the
-	// state of the form.
-	RequestCode string
-	FormState   string
+	// Method is how a confirmed consent was given, ConsentByOwnerStatement or
+	// ConsentByLearner, or the method of one given before them; empty while it
+	// waits.
+	Method string
 	// Applied is the age of digital consent of the country on the day the age was
 	// given, by which the category was; 0 for the owner's.
 	Applied int

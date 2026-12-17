@@ -97,8 +97,7 @@ type Serve struct {
 	PackagesDir string
 	// PackagesLocal reads the folder by the pin it holds: VarPackagesLocal.
 	PackagesLocal bool
-	// Agreements is where the legal texts come from and where the scans of the
-	// forms of consent go.
+	// Agreements is where the legal texts come from.
 	Agreements Agreements
 	// Admission is what the deployment declares for admission to AI.
 	Admission Admission

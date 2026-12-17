@@ -1,8 +1,6 @@
 package main
 
 import (
-	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,7 +10,6 @@ import (
 	"github.com/altnovatrail/spec"
 
 	"github.com/altnovatrail/api/internal/config"
-	"github.com/altnovatrail/api/internal/forms"
 )
 
 // copyOfTexts is a folder of the texts of spec's tag, as a copy's operator lays
@@ -45,10 +42,8 @@ func copyOfTexts(t *testing.T) string {
 	return dir
 }
 
-// The texts are the tag's, or a copy's folder read by the rules of the part;
-// the store of the forms is a folder, a bucket by the service's own account, or
-// none.
-func TestTheTextsAndTheStoreOfTheForms(t *testing.T) {
+// The texts are the tag's, or a copy's folder read by the rules of the part.
+func TestTheTexts(t *testing.T) {
 	t.Parallel()
 
 	if texts, err := legalTexts(config.Agreements{}); err != nil || texts == nil {
@@ -64,13 +59,6 @@ func TestTheTextsAndTheStoreOfTheForms(t *testing.T) {
 	if _, err := legalTexts(config.Agreements{LegalDir: dir}); err == nil {
 		t.Error("a folder that breaks the rules: nil error")
 	}
-	if store, err := formsStore(context.Background(), config.Agreements{}); err != nil || store != nil {
-		t.Errorf("no store = %v, %v", store, err)
-	}
-	folder := t.TempDir()
-	if store, err := formsStore(context.Background(), config.Agreements{FormsDir: folder}); err != nil || store != forms.Store(forms.Dir(folder)) {
-		t.Errorf("a folder = %v, %v", store, err)
-	}
 }
 
 // A copy's folder that breaks the rules stops api check before the
@@ -79,8 +67,8 @@ func TestABrokenFolderOfTextsStopsTheCheck(t *testing.T) {
 	t.Parallel()
 
 	dir := copyOfTexts(t)
-	if code, stdout, stderr := runCommand(t.Context(), []string{"API_LEGAL_DIR=" + dir, "API_CONSENT_FORMS_DIR=" + t.TempDir()}, "check"); code != exitOK ||
-		!strings.Contains(stdout, `"legal_dir":true`) || !strings.Contains(stdout, `"consent_forms":"folder"`) {
+	if code, stdout, stderr := runCommand(t.Context(), []string{"API_LEGAL_DIR=" + dir}, "check"); code != exitOK ||
+		!strings.Contains(stdout, `"legal_dir":true`) || strings.Contains(stdout, "consent_forms") {
 		t.Errorf("check with a copy's folder = %d, %q, %q", code, stdout, stderr)
 	}
 	if err := os.Remove(filepath.Join(dir, "legal.yaml")); err != nil {
@@ -96,22 +84,5 @@ func TestABrokenFolderOfTextsStopsTheCheck(t *testing.T) {
 	code := run(t.Context(), []string{"serve"}, serveEnviron(t, "API_LEGAL_DIR="+dir), &stdout, &stderr)
 	if code != exitFailure || !strings.Contains(stdout.String(), `"moment":"startup"`) {
 		t.Errorf("serve with a broken folder = %d, %q; want a failed start", code, stdout.String())
-	}
-}
-
-// The bucket of the forms takes the client of the service's own account, which
-// a deployment alone has.
-func TestTheBucketOfTheForms(t *testing.T) {
-	t.Parallel()
-
-	store, err := bucketOf(context.Background(), config.Agreements{FormsBucket: "b", FormsPrefix: "api/forms/"},
-		func(context.Context) (forms.Bucket, error) { return forms.Bucket{}, nil })
-	if err != nil || store != forms.Store(forms.Bucket{Name: "b", Prefix: "api/forms/"}) {
-		t.Errorf("the bucket = %#v, %v", store, err)
-	}
-	failed := errors.New("no credentials")
-	if _, err := bucketOf(context.Background(), config.Agreements{FormsBucket: "b", FormsPrefix: "p/"},
-		func(context.Context) (forms.Bucket, error) { return forms.Bucket{}, failed }); !errors.Is(err, failed) {
-		t.Errorf("no client = %v, want its failure", err)
 	}
 }

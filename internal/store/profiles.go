@@ -18,10 +18,6 @@ var (
 	ErrNoProfile = errors.New("store: no such profile")
 )
 
-// The ways a consent was given. The owner's own is the statement that they are
-// 18 or older, dated with the account.
-const ConsentByOwnerStatement = "owner_statement"
-
 // profileColumns are the columns of a Profile, in scanProfile's order: its
 // goal for the tutor and the ends of its goals last, the newest first, as JSON.
 const profileColumns = `id, owner, pseudonym, avatar, age_category, country, voicing_enabled,

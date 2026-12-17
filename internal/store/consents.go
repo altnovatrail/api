@@ -24,16 +24,19 @@ type Consent struct {
 	ProfileID string
 }
 
-// WaitingConsents is how many consents for a child wait under the account with
-// no profile: those the limit of CAUSE_TOO_MANY_CONSENTS counts. It takes no
-// lock: its caller holds the account's row FOR NO KEY UPDATE, by HoldAccount,
-// as every request under a key does, so that two requests beside each other
-// count one after the other.
-func WaitingConsents(ctx context.Context, tx pgx.Tx, accountID string) (int, error) {
+// Children is how many children the account has, as the limit of
+// CAUSE_TOO_MANY_CONSENTS counts them: its children's profiles and its
+// consents for a child with no profile, waiting or confirmed; the owner's
+// profile is not one. It takes no lock: its caller holds the account's row FOR
+// NO KEY UPDATE, by HoldAccount, as every request under a key does, so that
+// two requests beside each other count one after the other.
+func Children(ctx context.Context, tx pgx.Tx, accountID string) (int, error) {
 	var n int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM consents
-		WHERE account_id = $1 AND subject = 'child' AND state = 'waiting' AND profile_id IS NULL`, accountID).Scan(&n); err != nil {
-		return 0, fmt.Errorf("store: count the consents waiting: %w", err)
+	if err := tx.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM profiles WHERE account_id = $1 AND NOT owner) +
+			(SELECT count(*) FROM consents WHERE account_id = $1 AND subject = 'child' AND profile_id IS NULL)`,
+		accountID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: count the children: %w", err)
 	}
 	return n, nil
 }

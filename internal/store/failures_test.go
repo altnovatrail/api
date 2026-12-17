@@ -200,7 +200,7 @@ func TestAFailedStatementOfAProfileIsAFailure(t *testing.T) {
 		}},
 		{"SET active_on", func(tx pgx.Tx) error { return store.TouchProfile(t.Context(), tx, id) }},
 		{"INSERT INTO consents", func(tx pgx.Tx) error {
-			_, err := store.AskChildConsent(t.Context(), tx, id, store.NewConsent{AgeCategory: "under_13", Country: "US", Applied: 13, Giver: store.GiverParent, RequestCode: "ABCDE-FGHJK"})
+			_, err := store.AskChildConsent(t.Context(), tx, id, store.NewConsent{AgeCategory: "under_13", Country: "US", Applied: 13, Giver: store.GiverParent})
 			return err
 		}},
 		{"FROM consents", func(tx pgx.Tx) error {
@@ -212,7 +212,7 @@ func TestAFailedStatementOfAProfileIsAFailure(t *testing.T) {
 			return err
 		}},
 		{"UPDATE consents", func(tx pgx.Tx) error {
-			c, err := store.AskChildConsent(t.Context(), tx, id, store.NewConsent{AgeCategory: "under_13", Country: "US", Applied: 13, Giver: store.GiverParent, RequestCode: "ABCDE-FGHJK"})
+			c, err := store.AskChildConsent(t.Context(), tx, id, store.NewConsent{AgeCategory: "under_13", Country: "US", Applied: 13, Giver: store.GiverParent})
 			if err != nil {
 				return err
 			}
@@ -225,7 +225,7 @@ func TestAFailedStatementOfAProfileIsAFailure(t *testing.T) {
 			return err
 		}},
 		{"INSERT INTO skill_states", func(tx pgx.Tx) error {
-			c, err := store.AskChildConsent(t.Context(), tx, id, store.NewConsent{AgeCategory: "under_13", Country: "US", Applied: 13, Giver: store.GiverParent, RequestCode: "ABCDE-FGHJK"})
+			c, err := store.AskChildConsent(t.Context(), tx, id, store.NewConsent{AgeCategory: "under_13", Country: "US", Applied: 13, Giver: store.GiverParent})
 			if err != nil {
 				return err
 			}

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altnovatrail/spec/types/exportv12"
+	"github.com/altnovatrail/spec/types/exportv13"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -52,8 +52,9 @@ func newRich(t *testing.T) rich {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO consents (account_id, subject, state, age_category, country, giver, applied, text_version)
-		VALUES ($1, 'child', 'waiting', 'under_13', 'US', 'parent', 13, 1)`, r.account)
+	exec(`INSERT INTO consents (account_id, subject, state, age_category, country, giver, applied, text_version, method,
+			confirmed_at)
+		VALUES ($1, 'child', 'confirmed', 'under_13', 'US', 'parent', 13, 2, 'owner_statement', now())`, r.account)
 	exec(`INSERT INTO consents (account_id, subject, state, age_category, country, giver, applied, text_version)
 		VALUES ($1, 'child', 'waiting', 'from_consent_to_18', 'US', 'learner', 13, 1)`, r.account)
 	exec(`INSERT INTO connected_modules (profile_id, module_id) VALUES ($1, 'example/m')`, r.profile)
@@ -121,7 +122,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	var e store.ExportedProfile
-	var a exportv12.Account
+	var a exportv13.Account
 	err := pgx.BeginFunc(t.Context(), r.pool, func(tx pgx.Tx) error {
 		var err error
 		if e, err = store.ExportProfile(t.Context(), tx, r.account, r.profile); err != nil {
@@ -134,8 +135,8 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := e.Profile
-	if p.Format != store.ExportFormat || p.ProfileID != exportv12.FileID(r.profile) || !p.Owner || p.Grade == nil || *p.Grade != 4 ||
-		p.Consent.Giver != exportv12.ConsentGiverOwner || len(p.Consent.Texts) != 2 {
+	if p.Format != store.ExportFormat || p.ProfileID != exportv13.FileID(r.profile) || !p.Owner || p.Grade == nil || *p.Grade != 4 ||
+		p.Consent.Giver != exportv13.ConsentGiverOwner || len(p.Consent.Texts) != 2 {
 		t.Errorf("the profile = %+v", p)
 	}
 	if len(p.ConnectedModules) != 1 || len(p.LessonRuns) != 1 || p.LessonRuns[0].EndReason == nil || len(p.StorageConsents) != 1 ||
@@ -146,7 +147,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 	if p.PortraitLetter != nil {
 		t.Errorf("the letter of a profile with none = %+v", p.PortraitLetter)
 	}
-	if len(p.Choices) != 1 || p.Choices[0].ReasonCode != exportv12.ChoiceReasonCodeRotation || p.Choices[0].Task == nil ||
+	if len(p.Choices) != 1 || p.Choices[0].ReasonCode != exportv13.ChoiceReasonCodeRotation || p.Choices[0].Task == nil ||
 		*p.Choices[0].Task != "example/m/task/t1" || len(p.Choices[0].PackageDigests) != 2 || !p.Choices[0].PackageDigests[0].EngineModule ||
 		p.Choices[0].Grade == nil || !p.Choices[0].PoolWithoutAi || p.Choices[0].Skill == nil {
 		t.Errorf("the choices = %+v", p.Choices)
@@ -166,12 +167,12 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatalf("attempts of paper = %+v", e.PaperAttempts)
 	}
 	pa := e.PaperAttempts[0]
-	if pa.Attempt.AttemptID != exportv12.ID(paper) || pa.Attempt.WrongAnswers != 1 ||
+	if pa.Attempt.AttemptID != exportv13.ID(paper) || pa.Attempt.WrongAnswers != 1 ||
 		pa.Attempt.BegunAt == "" || len(pa.Attempt.Rungs) != 1 || len(pa.Attempt.Submissions) != 1 || len(pa.Answers) != 1 ||
 		string(pa.Answers[0]) != "\x08" || len(e.Observations[paper]) != 1 {
 		t.Errorf("the attempt of paper = %+v, its observations %v", pa, e.Observations[paper])
 	}
-	if len(p.Works) != 1 || p.Works[0].AttemptID != exportv12.FileID(r.attempt) || p.Works[0].Kind != exportv12.WorkKindHandwriting ||
+	if len(p.Works) != 1 || p.Works[0].AttemptID != exportv13.FileID(r.attempt) || p.Works[0].Kind != exportv13.WorkKindHandwriting ||
 		p.Works[0].StoredAt == "" || p.Works[0].SizeBytes != 3 {
 		t.Errorf("the works = %+v", p.Works)
 	}
@@ -179,7 +180,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		p.State.LastSeq != 1 || p.State.LearnerModelVersion != "v0.1.4" {
 		t.Errorf("the records of protobuf = %d observations, %d evidence, state %q, %+v", len(e.Observations[r.attempt]), len(e.Evidence), e.State, p.State)
 	}
-	if a.AccountID != exportv12.ID(r.account) || a.Tariff != "closed_slice" || a.UtcOffsetMinutes == nil || a.DayEndsAt == nil ||
+	if a.AccountID != exportv13.ID(r.account) || a.Tariff != "closed_slice" || a.UtcOffsetMinutes == nil || a.DayEndsAt == nil ||
 		len(a.ProfileIds) != 1 || len(a.Consents) != 3 || len(a.QuotaCounters) != 1 || a.QuotaCounters[0].DayStart != "2026-11-12T05:00:00Z" ||
 		a.QuotaCounters[0].SpentMicroUsd != 21000 || a.QuotaCounters[0].ReservedMicroUsd != 9343 || len(p.QuotaCounters) != 1 ||
 		p.QuotaCounters[0].SpentMicroUsd != 21000 {
@@ -188,9 +189,10 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 	var parent, learner bool
 	for _, c := range a.Consents {
 		switch {
-		case c.Giver == exportv12.ConsentGiverParent && c.RequestCode != nil && c.Form != nil && len(c.Texts) == 1 && c.Texts[0].ID == "parent-consent":
+		case c.Giver == exportv13.ConsentGiverParent && c.Method != nil && *c.Method == "owner_statement" && c.ConfirmedAt != nil &&
+			len(c.Texts) == 1 && c.Texts[0].ID == "parent-consent" && c.Texts[0].Version == 2:
 			parent = true
-		case c.Giver == exportv12.ConsentGiverLearner && c.RequestCode == nil && len(c.Texts) == 1 && c.Texts[0].ID == "teen-consent":
+		case c.Giver == exportv13.ConsentGiverLearner && c.Method == nil && len(c.Texts) == 1 && c.Texts[0].ID == "teen-consent":
 			learner = true
 		}
 	}
@@ -233,35 +235,21 @@ func TestAFailedStatementOfTheExportIsAFailure(t *testing.T) {
 	}
 }
 
-// The consents of the contract of consent in the store: a code of a request
-// unique among those that wait, a form sent, the learner's own consent, the age
-// given again, the storage of works and a problem report.
+// The consents of the contract of consent in the store: a parent's given at once
+// by the owner's mark, the learner's own consent, the age given again, the
+// storage of works and a problem report.
 func TestTheAgreementsInTheStore(t *testing.T) {
 	t.Parallel()
 
 	r := newRich(t)
 	ctx := t.Context()
-	var waiting store.ChildConsent
+	var marked store.ChildConsent
 	var learner store.Consent
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		v := int32(1)
+		v := int32(2)
 		var err error
-		if waiting, err = store.AskChildConsent(ctx, tx, r.account, store.NewConsent{AgeCategory: "under_13", Country: "US",
-			Applied: 13, Giver: store.GiverParent, RequestCode: "ZZZZZ-ZZZZZ", TextVersion: &v}); err != nil {
-			return err
-		}
-		if _, err := store.AskChildConsent(ctx, tx, r.account, store.NewConsent{AgeCategory: "under_13", Country: "US",
-			Applied: 13, Giver: store.GiverParent, RequestCode: "ZZZZZ-ZZZZZ"}); !errors.Is(err, store.ErrCodeTaken) {
-			t.Errorf("a code taken = %v, want ErrCodeTaken", err)
-		}
-		c, err := store.ConsentFor(ctx, tx, r.account, waiting.ID)
-		if err != nil {
-			return err
-		}
-		if err := store.PendForm(ctx, tx, c.ID+"-scan", "image/png", time.Now()); err != nil {
-			return err
-		}
-		if err := store.SendForm(ctx, tx, c, c.ID+"-scan"); err != nil {
+		if marked, err = store.AskChildConsent(ctx, tx, r.account, store.NewConsent{AgeCategory: "under_13", Country: "US",
+			Applied: 13, Giver: store.GiverParent, TextVersion: &v}); err != nil {
 			return err
 		}
 		teen, err := store.AskChildConsent(ctx, tx, r.account, store.NewConsent{AgeCategory: "from_consent_to_18", Country: "US",
@@ -282,14 +270,11 @@ func TestTheAgreementsInTheStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if forms, err := store.SentForms(ctx, r.pool); err != nil || len(forms) != 1 || forms[0].RequestCode != "ZZZZZ-ZZZZZ" {
-		t.Errorf("SentForms = %+v, %v", forms, err)
+	if marked.State != store.ConsentConfirmed || marked.Method != store.ConsentByOwnerStatement || marked.Giver != store.GiverParent {
+		t.Errorf("a parent's consent = %+v, want confirmed by the owner's statement", marked)
 	}
-	if err := store.JudgeForm(ctx, r.pool, "ZZZZZ-ZZZZZ", true); err != nil {
-		t.Errorf("JudgeForm = %v", err)
-	}
-	if err := store.JudgeForm(ctx, r.pool, "ZZZZZ-ZZZZZ", false); !errors.Is(err, store.ErrNoForm) {
-		t.Errorf("JudgeForm of no form = %v, want ErrNoForm", err)
+	if learner.State != store.ConsentWaiting || learner.Method != "" {
+		t.Errorf("the learner's consent = %+v, want waiting with no method", learner.ChildConsent)
 	}
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if given, err := store.GiveOwnConsent(ctx, tx, learner.ProfileID, nil); err != nil || !given {
@@ -303,19 +288,25 @@ func TestTheAgreementsInTheStore(t *testing.T) {
 			return err
 		}
 		if err := store.RestateAge(ctx, tx, c, store.Restated{AgeCategory: "under_13", Country: "US", Applied: 13,
-			Giver: store.GiverParent, RequestCode: "YYYYY-YYYYY"}); err != nil {
-			return err
-		}
-		if _, err := store.AskChildConsent(ctx, tx, r.account, store.NewConsent{AgeCategory: "under_13", Country: "US", Applied: 13,
-			Giver: store.GiverParent, RequestCode: "XXXXX-XXXXX"}); err != nil {
+			Giver: store.GiverParent}); err != nil {
 			return err
 		}
 		if c, err = store.ConsentOfProfile(ctx, tx, r.account, learner.ProfileID); err != nil {
 			return err
 		}
+		if c.State != store.ConsentWaiting || c.Giver != store.GiverParent || c.Method != "" {
+			t.Errorf("the age given again with no mark = %+v, want a parent's consent that waits", c.ChildConsent)
+		}
+		v := int32(2)
 		if err := store.RestateAge(ctx, tx, c, store.Restated{AgeCategory: "under_13", Country: "US", Applied: 13,
-			Giver: store.GiverParent, RequestCode: "XXXXX-XXXXX"}); !errors.Is(err, store.ErrCodeTaken) {
-			t.Errorf("a code taken by the age given again = %v, want ErrCodeTaken", err)
+			Giver: store.GiverParent, Stated: true, TextVersion: &v}); err != nil {
+			return err
+		}
+		if c, err = store.ConsentOfProfile(ctx, tx, r.account, learner.ProfileID); err != nil {
+			return err
+		}
+		if c.State != store.ConsentConfirmed || c.Giver != store.GiverParent || c.Method != store.ConsentByOwnerStatement {
+			t.Errorf("the age given again with the mark = %+v, want a parent's consent given at once", c.ChildConsent)
 		}
 		if cancelled, err := store.CancelChildConsent(ctx, tx, r.account, c.ID); err != nil || cancelled {
 			t.Errorf("CancelChildConsent of a profile's = %v, %v; want nothing taken back", cancelled, err)
@@ -355,16 +346,6 @@ func TestTheAgreementsInTheStore(t *testing.T) {
 	if n, err := store.DropReports(ctx, r.pool, time.Now().Add(time.Hour)); err != nil || n != 2 {
 		t.Errorf("DropReports = %d, %v; want the two reviewed", n, err)
 	}
-	if _, err := r.pool.Exec(ctx, `UPDATE consent_forms SET consent_id = NULL, keep_until = now()::date`); err != nil {
-		t.Fatal(err)
-	}
-	objects, err := store.FormsPastTerm(ctx, r.pool, time.Now(), "", 10)
-	if err != nil || len(objects) != 1 {
-		t.Fatalf("FormsPastTerm = %v, %v", objects, err)
-	}
-	if err := store.DropForm(ctx, r.pool, objects[0]); err != nil || count(t, r.pool, "consent_forms") != 0 {
-		t.Errorf("DropForm = %v", err)
-	}
 }
 
 // Each statement of the agreements and of the operator that fails is the
@@ -398,15 +379,6 @@ func TestAFailedStatementOfTheAgreementsIsAFailure(t *testing.T) {
 		{"DELETE FROM consents", func(tx pgx.Tx) error {
 			_, err := store.CancelChildConsent(ctx, tx, r.account, c.ID)
 			return err
-		}},
-		{"INSERT INTO consent_forms", func(tx pgx.Tx) error { return store.PendForm(ctx, tx, "o", "image/png", time.Now()) }},
-		{"SET consent_id = NULL", func(tx pgx.Tx) error { return store.SendForm(ctx, tx, c, "o") }},
-		{"SET consent_id = $2", func(tx pgx.Tx) error { return store.SendForm(ctx, tx, c, "o") }},
-		{"SET form_state = 'sent'", func(tx pgx.Tx) error {
-			if err := store.PendForm(ctx, tx, "o", "image/png", time.Now()); err != nil {
-				return err
-			}
-			return store.SendForm(ctx, tx, c, "o")
 		}},
 		{"SET state = 'confirmed'", func(tx pgx.Tx) error {
 			_, err := store.GiveOwnConsent(ctx, tx, r.profile, nil)
@@ -454,11 +426,6 @@ func TestAFailedStatementOfTheAgreementsIsAFailure(t *testing.T) {
 			_, err := store.AttemptOfProfile(ctx, tx, r.profile, r.attempt)
 			return err
 		}},
-		{"FROM consents c", func(tx pgx.Tx) error {
-			_, err := store.SentForms(ctx, tx)
-			return err
-		}},
-		{"UPDATE consents", func(tx pgx.Tx) error { return store.JudgeForm(ctx, tx, "ABCDE-FGHJK", true) }},
 		{"FROM problem_reports", func(tx pgx.Tx) error {
 			_, err := store.ReportsToReview(ctx, tx, time.Hour)
 			return err
@@ -468,11 +435,6 @@ func TestAFailedStatementOfTheAgreementsIsAFailure(t *testing.T) {
 			_, err := store.DropReports(ctx, tx, time.Now())
 			return err
 		}},
-		{"FROM consent_forms", func(tx pgx.Tx) error {
-			_, err := store.FormsPastTerm(ctx, tx, time.Now(), "", 1)
-			return err
-		}},
-		{"DELETE FROM consent_forms", func(tx pgx.Tx) error { return store.DropForm(ctx, tx, "o") }},
 		{"FROM profiles WHERE id", func(tx pgx.Tx) error {
 			_, err := store.ProfileWithConsent(ctx, tx, r.account, r.profile)
 			return err

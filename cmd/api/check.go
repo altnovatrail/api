@@ -13,8 +13,8 @@ import (
 
 // check checks what the deployment declares for admission to AI and serves
 // nothing: the file of facts by the admission table of this release, and the
-// least stage; a copy's folder of legal texts by the rules of the part, and
-// the store of the forms; and the deployment's list of modules against the
+// least stage; a copy's folder of legal texts by the rules of the part; and
+// the deployment's list of modules against the
 // pinned index the image laid. The rollout of infra runs it as a Cloud Run job
 // of the same image before the migrations, so that a dictionary of facts that
 // this release does not know, or a module its index does not hold, stops the
@@ -39,7 +39,7 @@ func check(_ context.Context, args, environ []string, stdout, stderr io.Writer) 
 		return err
 	}
 	// A copy's folder of legal texts is checked by the rules of the part, as serve
-	// reads it at its start, and the store of the forms named as serve takes it.
+	// reads it at its start.
 	agreements, err := config.AgreementsFrom(environ)
 	if err != nil {
 		return err
@@ -86,6 +86,5 @@ func logAdmission(log *slog.Logger, r admission.Report, a config.Agreements) {
 		logging.FieldReadingMode, r.Reading,
 		logging.FieldDebugModels, r.DebugEvery,
 		logging.FieldLegalDir, a.LegalDir != "",
-		logging.FieldConsentForms, a.Forms(),
 	)
 }

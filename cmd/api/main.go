@@ -1,13 +1,13 @@
 // Command api is NovaTrail's platform service, one binary with a command for
 // each thing it is run for: serve, migrate, invite, tariff, reopen, countries,
-// sweep, packages, check, after, consents, reports, debug-access and version.
+// sweep, packages, check, after, reports, debug-access and version.
 // The image it runs in has no shell, so whatever an operator or its build runs
 // — the migrations as a job, an invite code from a terminal of their own, a
 // tariff changed by it and platform AI opened again, the list of countries,
 // the daily job, the packages of modules laid into the image, the check of the
-// configuration before the migrations, the job after a rollout, the check of
-// the parents' forms and the reading of the problem reports, the right of the
-// debug mode given and taken — is a command of this binary too.
+// configuration before the migrations, the job after a rollout, the reading
+// of the problem reports, the right of the debug mode given and taken — is a
+// command of this binary too.
 package main
 
 import (
@@ -47,7 +47,6 @@ Commands:
   packages      lay the packages of the pinned release of modules into a folder
   check         check what the deployment declares for admission to AI
   after         close what the image no longer gives, once, after a rollout
-  consents      list, confirm or reject the signed forms of parents' consents
   reports       list or review the problem reports on the tutor's replies
   tariff        give the account of an invite code another tariff
   reopen        open platform AI again after the limit of its provider closed it
@@ -88,7 +87,6 @@ var commands = map[string]func(ctx context.Context, args, environ []string, stdo
 	"sweep":        sweepPass,
 	"packages":     layPackages,
 	"after":        afterPass,
-	"consents":     judgeConsents,
 	"reports":      reviewReports,
 	"tariff":       setTariff,
 	"reopen":       reopenPlatformAI,

@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -387,27 +388,31 @@ check_account && printf '%s' "${token:-}"`
 
 // The run for app has one synthetic child under 13: a child of the pseudonym the account holds who
 // learns is taken as it is, and with none — or only one who has turned 13 or waits for a consent —
-// the consents with no profile are taken back and a child of 9 is made by a parent's consent sent
-// with its form and confirmed by the operator's command, then a profile. Its ID is printed either
-// way. A consent the command does not confirm stops the run.
+// the consents with no profile are taken back and a child of 9 is made by a parent's consent the
+// owner's mark gives at once, then a profile. Its ID is printed either way. A consent not confirmed
+// at once stops the run, and under a version of parent-consent that asks for a form no child is
+// made.
 func TestTheSyntheticChildOfDevAppIsMadeOnce(t *testing.T) {
 	t.Parallel()
 
 	// The steps the server and the binary would take, as lines of the file calls: GetAccount answers
 	// $ACCOUNT, and each body sent is kept in a file of its method.
-	fakes := `work=$DIR; binary=$DIR/api; who=dev-app
+	fakes := `work=$DIR; who=dev-app
 call() {
     echo "$1" >> "$DIR/calls"; status=200
     cat > "$DIR/$1.json"
     case $1 in
     GetAccount) printf '%s' "$ACCOUNT" ;;
-    RequestChildConsent) printf '{"consent":{"consent_id":"consent-new","request_code":"ABCDE-FGHJK"}}' ;;
+    RequestChildConsent) printf '{"consent":{"consent_id":"consent-new","state":"%s","method":"CONSENT_METHOD_OWNER_STATEMENT"}}' "$STATE" ;;
     CreateChildProfile) printf '{"profile":{"profile_id":"child-new"}}' ;;
     *) printf '{}' ;;
     esac > "$work/answer.json"
 }
 app_child && printf '|%s' "$child"`
-	texts := `{"texts":[{"id":"privacy-policy","version":"3"},{"id":"parent-consent","version":"2"}]}`
+	texts := func(parent string) string {
+		return `{"texts":[{"id":"privacy-policy","version":3},{"id":"parent-consent","version":` + parent + `}]}`
+	}
+	const confirmed = "STATE=CONSENT_STATE_CONFIRMED"
 	// account is GetAccount's answer: the owner, the profiles given and the consents with no profile.
 	account := func(consents string, profiles ...string) string {
 		return `{"account":{"account_id":"a","child_consents":[` + consents + `],"profiles":[` +
@@ -418,19 +423,15 @@ app_child && printf '|%s' "$child"`
 		return `{"profile_id":"` + id + `","pseudonym":"` + name + `","age_category":"` + category + `","consent":{"need":"` + need + `"}}`
 	}
 	const learns, waits = "CONSENT_NEED_NONE", "CONSENT_NEED_PARENT"
-	world := func(t *testing.T, binary string) string {
+	world := func(t *testing.T, parent string) string {
 		t.Helper()
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "api"), []byte(binary), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "texts.json"), []byte(texts), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "texts.json"), []byte(texts(parent)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return dir
 	}
-	confirming := "#!/bin/sh\necho \"$@\" >> \"$DIR/calls\"\necho \"$3 confirmed\"\n"
-	made := []string{"GetAccount", "RequestChildConsent", "SendConsentForm", "consents confirm ABCDE-FGHJK", "CreateChildProfile"}
+	made := []string{"GetAccount", "RequestChildConsent", "CreateChildProfile"}
 	for _, tc := range []struct {
 		name, account, child string
 		calls                []string
@@ -447,8 +448,8 @@ app_child && printf '|%s' "$child"`
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			dir := world(t, confirming)
-			stdout, stderr, err := bash(t, []string{"DIR=" + dir, "ACCOUNT=" + tc.account}, fakes)
+			dir := world(t, "2")
+			stdout, stderr, err := bash(t, []string{"DIR=" + dir, "ACCOUNT=" + tc.account, confirmed}, fakes)
 			if err != nil {
 				t.Fatalf("app_child: %v, %s", err, stderr)
 			}
@@ -463,13 +464,17 @@ app_child && printf '|%s' "$child"`
 				return
 			}
 			var request struct {
-				Age     int               `json:"age_years"`
-				Country string            `json:"country"`
-				Text    map[string]string `json:"parent_consent_text"`
+				Age     int    `json:"age_years"`
+				Country string `json:"country"`
+				Stated  bool   `json:"parent_stated"`
+				Text    struct {
+					ID      string `json:"id"`
+					Version int    `json:"version"`
+				} `json:"parent_consent_text"`
 			}
 			if body, err := os.ReadFile(filepath.Join(dir, "RequestChildConsent.json")); err != nil || json.Unmarshal(body, &request) != nil ||
-				request.Age != 9 || request.Country != "US" || request.Text["id"] != "parent-consent" || request.Text["version"] != "2" {
-				t.Errorf("RequestChildConsent got %+v (%v), want a child of 9 in US and the parent's consent text", request, err)
+				request.Age != 9 || request.Country != "US" || !request.Stated || request.Text.ID != "parent-consent" || request.Text.Version != 2 {
+				t.Errorf("RequestChildConsent got %+v (%v), want a child of 9 in US, the owner's mark and the parent's consent text", request, err)
 			}
 			var profile struct {
 				Consent  string            `json:"consent_id"`
@@ -482,13 +487,24 @@ app_child && printf '|%s' "$child"`
 		})
 	}
 
-	dir := world(t, "#!/bin/sh\necho \"no consent of $3 waits with its form sent\"\nexit 1\n")
-	_, stderr, err := bash(t, []string{"DIR=" + dir, "ACCOUNT=" + account("")}, fakes)
-	if err == nil || !strings.Contains(stderr, "consents confirm failed") || !strings.Contains(stderr, "no consent of ABCDE-FGHJK") {
+	dir := world(t, "2")
+	_, stderr, err := bash(t, []string{"DIR=" + dir, "ACCOUNT=" + account(""), "STATE=CONSENT_STATE_WAITING"}, fakes)
+	if err == nil || !strings.Contains(stderr, "want it confirmed by the owner's statement") {
 		t.Errorf("app_child with the consent not confirmed = %q, %v; want a failure naming why", stderr, err)
 	}
 	if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); strings.Contains(string(calls), "CreateChildProfile") {
 		t.Errorf("app_child made a profile with the consent not confirmed: %q", calls)
+	}
+
+	// Under version 1 of parent-consent, which asks for a form, api takes no mark: no child is made,
+	// and the run goes on with none.
+	dir = world(t, "1")
+	stdout, stderr, err := bash(t, []string{"DIR=" + dir, "ACCOUNT=" + account(""), confirmed}, fakes)
+	if err != nil || !strings.HasSuffix(stdout, "|") || !strings.Contains(stdout, "no synthetic child: parent-consent in force is a version before 2") {
+		t.Errorf("app_child under a version of a form = %q, %q, %v; want no child, said so", stdout, stderr, err)
+	}
+	if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); strings.TrimSpace(string(calls)) != "GetAccount" {
+		t.Errorf("the steps under a version of a form = %q, want GetAccount alone", calls)
 	}
 }
 
@@ -586,5 +602,28 @@ func TestALocalRunTakesProductionsListOfModules(t *testing.T) {
 	broken := write("broken.json", "not JSON")
 	if _, stderr, err := bash(t, nil, `unset API_CATALOG_MODULES && listed "`+broken+`"`); err == nil || !strings.Contains(stderr, "is not one of modules") {
 		t.Errorf("listed of an index that is not JSON = %q, %v; want it stopped", stderr, err)
+	}
+}
+
+// The script's boundary of the owner's mark is api's own: markedFrom of
+// internal/account/consents.go.
+func TestTheBoundaryOfTheMarkIsAPIs(t *testing.T) {
+	t.Parallel()
+
+	read := func(path string, re *regexp.Regexp) string {
+		t.Helper()
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := re.FindSubmatch(body)
+		if m == nil {
+			t.Fatalf("%s names no boundary of the mark", path)
+		}
+		return string(m[1])
+	}
+	api := read("../internal/account/consents.go", regexp.MustCompile(`(?m)^const markedFrom = (\d+)$`))
+	if script := read("dev.sh", regexp.MustCompile(`(?m)^marked_from=(\d+)$`)); script != api {
+		t.Errorf("dev.sh's marked_from = %s, want api's markedFrom %s", script, api)
 	}
 }

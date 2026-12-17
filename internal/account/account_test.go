@@ -29,7 +29,6 @@ import (
 	"github.com/altnovatrail/api/internal/authn/authntest"
 	"github.com/altnovatrail/api/internal/authz"
 	"github.com/altnovatrail/api/internal/export"
-	"github.com/altnovatrail/api/internal/forms"
 	"github.com/altnovatrail/api/internal/invite"
 	"github.com/altnovatrail/api/internal/legal"
 	"github.com/altnovatrail/api/internal/logging"
@@ -53,8 +52,10 @@ type world struct {
 	client apiv1connect.AccountServiceClient
 	clock  *clock
 	log    *syncBuffer
-	// forms is the folder the scans of the forms of the world lie in.
-	forms string
+	// texts is the legal texts the requests of the world's consents name: the
+	// tag's, with a version of parent-consent written for the owner's mark in
+	// force, unless the test gives texts of its own.
+	texts *legal.Texts
 	// ownerFails makes the writing of a tuple fail, and deleteFails its deletion.
 	ownerFails, deleteFails atomic.Bool
 	// denyView makes the handlers' can_view false, and viewFails fail: the checks
@@ -156,8 +157,8 @@ func newWorld(t *testing.T, wrap ...func(*pgxpool.Pool) rpc.DB) *world {
 	return newWorldWith(t, []account.Option{account.WithExport(exporter(t))}, wrap...)
 }
 
-// newWorldWith is the world with options of its own, beside its clock and the
-// folder of its forms when options is not nil.
+// newWorldWith is the world with options of its own, beside its clock and its
+// texts.
 func newWorldWith(t *testing.T, options []account.Option, wrap ...func(*pgxpool.Pool) rpc.DB) *world {
 	t.Helper()
 
@@ -167,15 +168,13 @@ func newWorldWith(t *testing.T, options []account.Option, wrap ...func(*pgxpool.
 	}
 	t.Cleanup(rights.Close)
 	w := &world{pool: storetest.DB(t), signin: &authntest.Fake{}, clock: &clock{now: time.Now()}, log: &syncBuffer{},
-		forms: t.TempDir()}
+		texts: markedTexts(t)}
 	var db rpc.DB = w.pool
 	if len(wrap) > 0 {
 		db = wrap[0](w.pool)
 	}
 	log := logging.New(w.log, slog.LevelInfo)
-	if options != nil {
-		options = append([]account.Option{account.WithForms(forms.Dir(w.forms))}, options...)
-	}
+	options = append([]account.Option{account.WithTexts(w.texts)}, options...)
 	options = append(options, account.WithClock(w.clock.Now))
 	srv := rpc.NewServer(rpc.Deps{Signin: w.signin, DB: w.pool, Rights: rights, Log: log, RequestTimeout: 10 * time.Second},
 		rpc.Handlers{Account: account.New(db, w.owners(rights), w.signin,
@@ -371,8 +370,9 @@ func TestTheAccountGivesItsProfilesAndConsentsInTheContractsWords(t *testing.T) 
 		VALUES ($1, false, 'Fox', 'fox', 'under_13', 'US', true, 'slow', 'by_steps', 'en-US', 3, true) RETURNING id`, id).Scan(&child); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.pool.QueryRow(t.Context(), `INSERT INTO consents (account_id, subject, state, age_category, country)
-		VALUES ($1, 'child', 'waiting', 'from_13_to_consent', 'US') RETURNING id`, id).Scan(&consent); err != nil {
+	if err := w.pool.QueryRow(t.Context(), `INSERT INTO consents (account_id, subject, state, age_category, country, giver,
+			method, confirmed_at)
+		VALUES ($1, 'child', 'confirmed', 'from_13_to_consent', 'US', 'parent', 'owner_statement', now()) RETURNING id`, id).Scan(&consent); err != nil {
 		t.Fatal(err)
 	}
 	// The child is in a lesson run, on the attempt of its second segment.
@@ -416,9 +416,8 @@ func TestTheAccountGivesItsProfilesAndConsentsInTheContractsWords(t *testing.T) 
 			OpenLessonRuns: []*v1.LessonRunRef{{LessonRunId: run, Lesson: "example/m/lesson/l1", PackageDigest: digest}},
 		}},
 		ChildConsents: []*v1.ChildConsent{{
-			ConsentId: consent, AgeCategory: "from_13_to_consent", Country: "US", State: v1.ConsentState_CONSENT_STATE_WAITING,
-			Giver: v1.ConsentGiver_CONSENT_GIVER_PARENT, RequestCode: got.GetAccount().GetChildConsents()[0].GetRequestCode(),
-			Form: v1.FormState_FORM_STATE_NOT_SENT,
+			ConsentId: consent, AgeCategory: "from_13_to_consent", Country: "US", State: v1.ConsentState_CONSENT_STATE_CONFIRMED,
+			Giver: v1.ConsentGiver_CONSENT_GIVER_PARENT, Method: v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT,
 		}},
 	}
 	if !proto.Equal(got.GetAccount(), want) {

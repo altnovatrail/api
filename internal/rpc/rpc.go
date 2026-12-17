@@ -100,12 +100,10 @@ func Mount(mux *http.ServeMux, server *connect.Server) {
 }
 
 // MaxMessage is the largest message of a request the server reads, in bytes:
-// 11 MiB. The largest message of the contract is the scan of a parent's form
-// of consent, up to 10 MiB by the contract, with the rest of its request; a
-// stored work is at most 4 MiB, and the crop of a handwriting sheet, at most
-// 1568 px a side in grey of 8 bits, is under 2.5 MB even if PNG compressed
-// nothing. The JSON of debugging writes the scan in base64, a third larger,
-// and is no way to send one.
+// 11 MiB, as the contract names it. The largest messages of the contract are
+// those of a task from paper, whose images are at most 4 MiB each; a stored
+// work is at most 4 MiB, and the crop of a handwriting sheet, at most 1568 px a
+// side in grey of 8 bits, is under 2.5 MB even if PNG compressed nothing.
 const MaxMessage = 11 << 20
 
 // paperMethods are the methods whose calls of a task from paper ask up to three

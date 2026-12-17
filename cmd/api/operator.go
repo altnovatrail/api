@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,15 +16,6 @@ import (
 	"github.com/altnovatrail/api/internal/store"
 )
 
-// consentsUsage is what api consents says of itself.
-const consentsUsage = `Usage: api consents list | confirm <code> | reject <code>
-
-The parents' consents whose signed form waits to be checked: list them, by the
-code of each request and the object its scan lies at in the store of the forms;
-confirm one whose scan matches its code; or reject one, whose adult then sends a
-new scan.
-`
-
 // reportsUsage is what api reports says of itself.
 const reportsUsage = `Usage: api reports list | review <id>
 
@@ -33,58 +23,6 @@ The problem reports of adults on the replies of the tutor, which the operator
 reviews within 3 days: list those not reviewed, with what each says, or mark one
 reviewed, which keeps it a year more.
 `
-
-// requestCodeForm is a code of a request: two groups of five characters of
-// Crockford's base32.
-var requestCodeForm = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$`)
-
-// judgeConsents is the operator's check of the parents' signed forms: it lists
-// the forms sent, confirms a consent whose scan the operator matched to its
-// code, or rejects one. What it prints goes to the operator's terminal, and the
-// log names no code.
-func judgeConsents(ctx context.Context, args, environ []string, stdout, stderr io.Writer) error {
-	action, code, err := operatorArgs("consents", consentsUsage, args, stderr, func(rest []string) (string, string, error) {
-		switch {
-		case len(rest) == 1 && rest[0] == "list":
-			return "list", "", nil
-		case len(rest) != 2 || (rest[0] != "confirm" && rest[0] != "reject"):
-			return "", "", errors.New("give list, confirm <code> or reject <code>")
-		case !requestCodeForm.MatchString(rest[1]):
-			return "", "", fmt.Errorf("%q is no code of a request, as ABCDE-FGHJK", rest[1])
-		}
-		return rest[0], rest[1], nil
-	})
-	if err != nil {
-		return err
-	}
-	pool, log, err := operatorPool(ctx, environ, stderr, logging.MomentConsents)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-	if action == "list" {
-		forms, err := store.SentForms(ctx, pool)
-		if err != nil {
-			return logged(log, logging.MomentConsents, err, logging.FieldDatabase, logging.DatabaseAPI)
-		}
-		for _, f := range forms {
-			fmt.Fprintf(stdout, "%s\t%s\t%s\t%s\n", f.RequestCode, f.Object, f.MediaType, f.SentAt.UTC().Format(time.RFC3339))
-		}
-		return nil
-	}
-	switch err := store.JudgeForm(ctx, pool, code, action == "confirm"); {
-	case errors.Is(err, store.ErrNoForm):
-		fmt.Fprintf(stdout, "no consent of %s waits with its form sent\n", code)
-		return errLogged
-	case err != nil:
-		return logged(log, logging.MomentConsents, err, logging.FieldDatabase, logging.DatabaseAPI)
-	case action == "confirm":
-		fmt.Fprintf(stdout, "%s confirmed\n", code)
-	default:
-		fmt.Fprintf(stdout, "%s rejected: its adult sends a new scan\n", code)
-	}
-	return nil
-}
 
 // reviewReports is the operator's reading of the problem reports: it lists
 // those not reviewed, with what each says, or marks one reviewed.

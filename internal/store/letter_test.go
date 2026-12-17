@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altnovatrail/spec/types/exportv12"
+	"github.com/altnovatrail/spec/types/exportv13"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
@@ -173,7 +173,7 @@ func TestTheExportCarriesTheLetter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var p exportv12.Profile
+	var p exportv13.Profile
 	if err := pgx.BeginFunc(t.Context(), r.pool, func(tx pgx.Tx) error {
 		e, err := store.ExportProfile(t.Context(), tx, r.account, r.profile)
 		p = e.Profile
@@ -182,18 +182,18 @@ func TestTheExportCarriesTheLetter(t *testing.T) {
 		t.Fatal(err)
 	}
 	skill, area, hard := "example/m/skill/adding", "numbers", "example/m/skill/adding"
-	want := &exportv12.PortraitLetter{Paragraphs: []exportv12.LetterParagraph{
-		{Pieces: []exportv12.LetterPiece{{Text: "Most in "}, {Text: "Adding", Skill: &skill}}},
-		{Pieces: []exportv12.LetterPiece{{Text: "Hard in "}, {Text: "numbers", Area: &area}}},
-		{Pieces: []exportv12.LetterPiece{{Text: "Advice."}}},
-	}, Books: []exportv12.LetterBook{{ModuleID: "example/m", Title: "One", Author: "A. Example", Why: "Why."}},
+	want := &exportv13.PortraitLetter{Paragraphs: []exportv13.LetterParagraph{
+		{Pieces: []exportv13.LetterPiece{{Text: "Most in "}, {Text: "Adding", Skill: &skill}}},
+		{Pieces: []exportv13.LetterPiece{{Text: "Hard in "}, {Text: "numbers", Area: &area}}},
+		{Pieces: []exportv13.LetterPiece{{Text: "Advice."}}},
+	}, Books: []exportv13.LetterBook{{ModuleID: "example/m", Title: "One", Author: "A. Example", Why: "Why."}},
 		HardSkill: &hard, WrittenAt: "2026-06-10T12:00:00Z", TaskCount: 12, Language: "ru-RU"}
 	if !reflect.DeepEqual(p.PortraitLetter, want) {
 		t.Errorf("the letter exported = %+v, want %+v", p.PortraitLetter, want)
 	}
 	var letterReports int
 	for _, report := range p.ProblemReports {
-		if report.Reply == exportv12.ProblemReportReplyPortraitLetter && report.AttemptID == nil && report.Rung == nil {
+		if report.Reply == exportv13.ProblemReportReplyPortraitLetter && report.AttemptID == nil && report.Rung == nil {
 			letterReports++
 		}
 	}

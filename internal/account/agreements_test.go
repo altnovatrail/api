@@ -15,16 +15,23 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/altnovatrail/spec"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/altnovatrail/api/internal/account"
-	"github.com/altnovatrail/api/internal/forms"
 	"github.com/altnovatrail/api/internal/legal"
 	"github.com/altnovatrail/api/internal/store"
 )
 
-// texts is the current version of each of ids today, as a request names them:
-// the tests that call it do not move the clock of their world.
-func texts(ids ...string) []*v1.LegalTextRef { return legal.Spec().On(time.Now()).Refs(ids...) }
+// texts is the current version of each of ids today in the worlds' texts, as a
+// request names them: the tests that call it do not move the clock of their
+// world.
+func texts(ids ...string) []*v1.LegalTextRef {
+	set, err := marked()
+	if err != nil {
+		panic(err)
+	}
+	return set.On(time.Now()).Refs(ids...)
+}
 
 func text(id string) *v1.LegalTextRef { return texts(id)[0] }
 
@@ -78,7 +85,8 @@ func TestTheTextsOfARequestAreThoseOfItsDay(t *testing.T) {
 // A repeat under its key past the day a text comes into force is its first
 // answer, since the texts are checked after the key, while a request of its own
 // is held to the new current version: here parent-consent applies from
-// 2026-11-27 alone, so the day before a parent's consent names none.
+// 2026-11-27 alone, so the day before a consent names none, as the learner's
+// own, which takes no mark, may.
 func TestARepeatPastTheDayOfATextIsItsFirstAnswer(t *testing.T) {
 	t.Parallel()
 
@@ -114,7 +122,7 @@ func TestARepeatPastTheDayOfATextIsItsFirstAnswer(t *testing.T) {
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
 	ask := func(key string) (*v1.RequestChildConsentResponse, error) {
-		return w.client.RequestChildConsent(ctx, &v1.RequestChildConsentRequest{IdempotencyKey: key, AgeYears: ptr(int32(9)), Country: "US"})
+		return w.client.RequestChildConsent(ctx, &v1.RequestChildConsentRequest{IdempotencyKey: key, AgeYears: ptr(int32(15)), Country: "US"})
 	}
 	first, err := ask("k-before")
 	if err != nil {
@@ -152,7 +160,8 @@ func (w *world) childProfile(t *testing.T, ctx context.Context, consentID string
 
 // A learner from the age of digital consent of their country consents
 // themselves: the profile is made at once and waits for the consent, which the
-// learner gives to the current teen-consent, once; a learner below it does not.
+// learner gives to the current teen-consent, once; the owner, whose consent is
+// their own statement, does not.
 func TestALearnerFromTheAgeConsentsThemselves(t *testing.T) {
 	t.Parallel()
 
@@ -178,10 +187,6 @@ func TestALearnerFromTheAgeConsentsThemselves(t *testing.T) {
 		t.Errorf("the consent is %s of version %d, %v; want the learner's own to teen-consent", method, version, err)
 	}
 
-	child := w.askChild(t, ctx, "k-child", 9, "US")
-	_, err = w.client.CreateChildProfile(ctx, &v1.CreateChildProfileRequest{ConsentId: child.GetConsentId(),
-		Settings: &v1.ProfileSettings{Pseudonym: ptr("Owl")}})
-	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
 	owner := w.ownerProfile(t, ctx)
 	_, err = w.client.GiveOwnConsent(ctx, &v1.GiveOwnConsentRequest{ProfileId: owner.GetProfileId(), Text: text(legal.TeenConsent)})
 	refusedAs(t, err, connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
@@ -189,83 +194,29 @@ func TestALearnerFromTheAgeConsentsThemselves(t *testing.T) {
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
 }
 
-// A parent's consent goes by the scan of its signed form, kept in the store of
-// the forms and not in the database; the operator confirms it by its code, and
-// a new scan takes the place of one not accepted.
-func TestAParentsConsentGoesByItsForm(t *testing.T) {
+// No parent's consent waits for a form: SendConsentForm, which the contract
+// keeps, is unimplemented, whatever it sends.
+func TestNoFormIsSent(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
 	c := w.askChild(t, ctx, "k", 9, "US")
-	send := func(key string, form []byte, media string) (*v1.ChildConsent, error) {
-		res, err := w.client.SendConsentForm(ctx, &v1.SendConsentFormRequest{ConsentId: c.GetConsentId(),
-			IdempotencyKey: key, Form: form, MediaType: media})
-		return res.GetConsent(), err
-	}
-	for _, tc := range []struct {
-		form  []byte
-		media string
-	}{{nil, "image/png"}, {make([]byte, 10<<20+1), "image/png"}, {[]byte("scan"), "image/gif"}} {
-		_, err := send("k-bad", tc.form, tc.media)
-		refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
-	}
-	_, err := w.client.SendConsentForm(ctx, &v1.SendConsentFormRequest{ConsentId: "not an ID", IdempotencyKey: "k", Form: []byte("x"), MediaType: "image/png"})
-	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
-	got, err := send("k-1", []byte("first scan"), "image/png")
-	if err != nil || got.GetForm() != v1.FormState_FORM_STATE_SENT {
-		t.Fatalf("SendConsentForm = %v, %v; want the form sent", got, err)
-	}
-	if again, err := send("k-1", []byte("first scan"), "image/png"); err != nil || again.GetForm() != v1.FormState_FORM_STATE_SENT {
-		t.Errorf("the repeat = %v, %v; want the same consent", again, err)
-	}
-	if err := store.JudgeForm(t.Context(), w.pool, c.GetRequestCode(), false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := send("k-2", []byte("second scan"), "application/pdf"); err != nil {
-		t.Fatal(err)
-	}
-	var object string
-	if err := w.pool.QueryRow(t.Context(), `SELECT object FROM consent_forms WHERE consent_id = $1`, c.GetConsentId()).Scan(&object); err != nil {
-		t.Fatal(err)
-	}
-	if data, err := os.ReadFile(filepath.Join(w.forms, object)); err != nil || string(data) != "second scan" {
-		t.Errorf("the scan of the consent = %q, %v; want the second, in the place of the first", data, err)
-	}
-	// The scan before, and that of the repeat, which its record answered, go today.
-	if n := w.count(t, "consent_forms WHERE consent_id IS NULL AND keep_until = (now() AT TIME ZONE 'UTC')::date"); n != 2 {
-		t.Errorf("scans to erase today = %d, want the first and the repeat's", n)
-	}
-	if err := store.JudgeForm(t.Context(), w.pool, c.GetRequestCode(), true); err != nil {
-		t.Fatal(err)
-	}
-	_, err = send("k-3", []byte("third scan"), "image/jpeg")
-	refusedAs(t, err, connect.CodeAlreadyExists, v1.Cause_CAUSE_ALREADY_EXISTS)
-	p := w.childProfile(t, ctx, c.GetConsentId())
-	if p.GetConsent().GetGiver() != v1.ConsentGiver_CONSENT_GIVER_PARENT || p.GetConsent().GetNeed() != v1.ConsentNeed_CONSENT_NEED_NONE {
-		t.Errorf("the profile has %v, want a parent's consent, confirmed", p.GetConsent())
-	}
-	// A learner's own consent has no form to send.
-	teen := w.askChild(t, ctx, "k-teen", 15, "US")
-	_, err = w.client.SendConsentForm(ctx, &v1.SendConsentFormRequest{ConsentId: teen.GetConsentId(), IdempotencyKey: "k-4",
+	_, err := w.client.SendConsentForm(ctx, &v1.SendConsentFormRequest{ConsentId: c.GetConsentId(), IdempotencyKey: "k-form",
 		Form: []byte("scan"), MediaType: "image/png"})
-	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
+	if connect.CodeOf(err) != connect.CodeUnimplemented {
+		t.Errorf("SendConsentForm = %v, want unimplemented", err)
+	}
 }
 
-// With no store of the forms, the scan is refused as unavailable.
-func TestNoStoreOfTheFormsIsUnavailable(t *testing.T) {
+// With no exporter, the export is unimplemented.
+func TestNoExportIsUnimplemented(t *testing.T) {
 	t.Parallel()
 
 	w := newWorldWith(t, nil)
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
-	c := w.askChild(t, ctx, "k", 9, "US")
-	_, err := w.client.SendConsentForm(ctx, &v1.SendConsentFormRequest{ConsentId: c.GetConsentId(), IdempotencyKey: "k",
-		Form: []byte("scan"), MediaType: "image/png"})
-	if connect.CodeOf(err) != connect.CodeUnavailable {
-		t.Errorf("SendConsentForm = %v, want unavailable", err)
-	}
 	if _, err := w.client.ExportAccount(ctx, &v1.ExportAccountRequest{}); connect.CodeOf(err) != connect.CodeUnimplemented {
 		t.Errorf("ExportAccount with no export = %v, want unimplemented", err)
 	}
@@ -274,22 +225,17 @@ func TestNoStoreOfTheFormsIsUnavailable(t *testing.T) {
 	}
 }
 
-// A consent with no profile is taken back: one that waits leaves nothing, and
-// its scan goes the same day; one confirmed leaves its minimal record, and its
-// scan is kept 5 years. A repeat is "not found".
+// A consent with no profile is taken back: one that waits, the learner's own,
+// leaves nothing; one confirmed, a parent's, leaves its minimal record, with its
+// method. A repeat is "not found".
 func TestAConsentIsTakenBack(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
-	waiting := w.askChild(t, ctx, "k-1", 9, "US")
-	if _, err := w.client.SendConsentForm(ctx, &v1.SendConsentFormRequest{ConsentId: waiting.GetConsentId(),
-		IdempotencyKey: "k-form", Form: []byte("scan"), MediaType: "image/png"}); err != nil {
-		t.Fatal(err)
-	}
+	waiting := w.askChild(t, ctx, "k-1", 15, "US")
 	confirmed := w.askChild(t, ctx, "k-2", 9, "US")
-	w.confirm(t, confirmed.GetConsentId())
 	for _, id := range []string{waiting.GetConsentId(), confirmed.GetConsentId()} {
 		if _, err := w.client.CancelChildConsent(ctx, &v1.CancelChildConsentRequest{ConsentId: id}); err != nil {
 			t.Fatal(err)
@@ -302,11 +248,8 @@ func TestAConsentIsTakenBack(t *testing.T) {
 	if n := w.count(t, "consents WHERE subject = 'child'"); n != 0 {
 		t.Errorf("consents = %d, want none", n)
 	}
-	if n := w.count(t, "child_consent_records"); n != 1 {
-		t.Errorf("minimal records = %d, want the confirmed one's", n)
-	}
-	if n := w.count(t, "consent_forms WHERE consent_id IS NULL AND keep_until = (now() AT TIME ZONE 'UTC')::date"); n != 1 {
-		t.Errorf("forms to erase today = %d, want the waiting one's", n)
+	if n := w.count(t, "child_consent_records WHERE method = 'owner_statement'"); n != 1 {
+		t.Errorf("minimal records = %d, want the confirmed one's, by the owner's statement", n)
 	}
 }
 
@@ -340,8 +283,8 @@ func TestALearnerWithdrawsTheirOwnConsent(t *testing.T) {
 }
 
 // The age given again works out the category anew: below the country's age a
-// parent's consent is asked by a new code, from it the learner's own; the
-// owner's profile gives its country alone.
+// parent's consent, which waits without the owner's mark and is given at once
+// by it, from it the learner's own; the owner's profile gives its country alone.
 func TestTheAgeIsGivenAgain(t *testing.T) {
 	t.Parallel()
 
@@ -349,19 +292,40 @@ func TestTheAgeIsGivenAgain(t *testing.T) {
 	w.allow(t, "US", "CA")
 	ctx := w.owner(t, "uid-owner")
 	teen := w.childProfile(t, ctx, w.askChild(t, ctx, "k-teen", 15, "US").GetConsentId())
-	restate := func(key, profileID string, age *int32, country string) (*v1.Profile, error) {
+	parentText := w.texts.On(w.clock.Now()).Refs(legal.ParentConsent)[0]
+	marked := func(key, profileID string, age *int32, country string, stated bool) (*v1.Profile, error) {
 		res, err := w.client.RestateAge(ctx, &v1.RestateAgeRequest{ProfileId: profileID, IdempotencyKey: key, AgeYears: age,
-			Country: country, ParentConsentText: text(legal.ParentConsent)})
+			Country: country, ParentConsentText: parentText, ParentStated: stated})
 		return res.GetProfile(), err
+	}
+	restate := func(key, profileID string, age *int32, country string) (*v1.Profile, error) {
+		return marked(key, profileID, age, country, false)
 	}
 	p, err := restate("k-1", teen.GetProfileId(), ptr(int32(12)), "US")
 	if err != nil || p.GetAgeCategory() != "under_13" || p.GetConsent().GetNeed() != v1.ConsentNeed_CONSENT_NEED_PARENT ||
-		len(p.GetConsent().GetWaiting().GetRequestCode()) != 11 {
-		t.Fatalf("RestateAge to 12 = %v, %v; want a parent's consent asked by a code", p, err)
+		p.GetConsent().GetWaiting() != nil || p.GetConsent().GetMethod() != v1.ConsentMethod_CONSENT_METHOD_UNSPECIFIED {
+		t.Fatalf("RestateAge to 12 = %v, %v; want a parent's consent waiting for the mark", p, err)
 	}
-	if again, err := restate("k-1", teen.GetProfileId(), ptr(int32(12)), "US"); err != nil ||
-		again.GetConsent().GetWaiting().GetRequestCode() != p.GetConsent().GetWaiting().GetRequestCode() {
+	if again, err := restate("k-1", teen.GetProfileId(), ptr(int32(12)), "US"); err != nil || !proto.Equal(again, p) {
 		t.Errorf("the repeat = %v, %v; want the same profile", again, err)
+	}
+	if again, err := restate("k-1b", teen.GetProfileId(), ptr(int32(12)), "US"); err != nil ||
+		again.GetConsent().GetNeed() != v1.ConsentNeed_CONSENT_NEED_PARENT {
+		t.Errorf("RestateAge to 12 again with no mark = %v, %v; want the parent's consent still waiting", again, err)
+	}
+	p, err = marked("k-1c", teen.GetProfileId(), ptr(int32(12)), "US", true)
+	if err != nil || p.GetConsent().GetNeed() != v1.ConsentNeed_CONSENT_NEED_NONE ||
+		p.GetConsent().GetMethod() != v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT {
+		t.Fatalf("RestateAge to 12 with the mark = %v, %v; want the parent's consent given by the owner's statement", p, err)
+	}
+	var version int32
+	if err := w.pool.QueryRow(t.Context(), `SELECT text_version FROM consents WHERE profile_id = $1 AND state = 'confirmed'`,
+		teen.GetProfileId()).Scan(&version); err != nil || version != parentText.GetVersion() {
+		t.Errorf("the consent by the mark names version %d, %v; want %d", version, err, parentText.GetVersion())
+	}
+	if again, err := marked("k-1d", teen.GetProfileId(), ptr(int32(11)), "US", true); err != nil ||
+		again.GetConsent().GetNeed() != v1.ConsentNeed_CONSENT_NEED_NONE || w.count(t, "child_consent_records") != 0 {
+		t.Errorf("RestateAge within the parent's category = %v, %v; want the consent kept, and no record of one replaced", again, err)
 	}
 	p, err = restate("k-2", teen.GetProfileId(), ptr(int32(16)), "US")
 	if err != nil || p.GetAgeCategory() != "from_consent_to_18" || p.GetConsent().GetNeed() != v1.ConsentNeed_CONSENT_NEED_OWN {
@@ -605,7 +569,7 @@ func TestTheExportIsGiven(t *testing.T) {
 		return got
 	}
 	profile, err := w.client.ExportProfile(ctx, &v1.ExportProfileRequest{ProfileId: owner.GetProfileId()})
-	if err != nil || profile.GetExportFormatVersion() != "12" {
+	if err != nil || profile.GetExportFormatVersion() != "13" {
 		t.Fatalf("ExportProfile = %v, %v", profile, err)
 	}
 	if got := names(profile.GetPart()); !got["profiles/"+owner.GetProfileId()+".json"] || got["account.json"] ||
@@ -627,25 +591,16 @@ func TestTheExportIsGiven(t *testing.T) {
 }
 
 // What the requests of the consent refuse beyond their own: a request for a
-// child's consent that names no parent-consent, a store of the forms that fails,
-// a profile not the caller's or of no ID.
+// child's consent that names no parent-consent, a profile not the caller's or
+// of no ID.
 func TestTheRefusalsOfTheConsents(t *testing.T) {
 	t.Parallel()
 
-	blocked := filepath.Join(t.TempDir(), "a-file")
-	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	w := newWorldWith(t, []account.Option{account.WithForms(forms.Dir(blocked))})
+	w := newWorld(t)
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
 	_, err := w.client.RequestChildConsent(ctx, &v1.RequestChildConsentRequest{IdempotencyKey: "k", AgeYears: ptr(int32(9)), Country: "US"})
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_TEXT_NOT_CURRENT)
-	c := w.askChild(t, ctx, "k-1", 9, "US")
-	if _, err := w.client.SendConsentForm(ctx, &v1.SendConsentFormRequest{ConsentId: c.GetConsentId(), IdempotencyKey: "k-2",
-		Form: []byte("scan"), MediaType: "image/png"}); connect.CodeOf(err) != connect.CodeUnavailable {
-		t.Errorf("a store that fails = %v, want the failure", err)
-	}
 	other := w.ownerProfile(t, w.owner(t, "uid-other"))
 	_, err = w.client.SetWorkStorage(ctx, &v1.SetWorkStorageRequest{ProfileId: other.GetProfileId(), Action: v1.Action_ACTION_ADULT, Enabled: true})
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
