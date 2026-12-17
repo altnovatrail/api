@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/altnovatrail/api/internal/consentage"
 )
 
 // Who gives a consent: the owner of the account, of their own profile; a
@@ -107,11 +109,27 @@ func CancelChildConsent(ctx context.Context, tx pgx.Tx, accountID, consentID str
 	return tag.RowsAffected() == 1, nil
 }
 
-// GiveOwnConsent confirms the learner's own consent of the profile, which waits,
-// to the version of teen-consent, and says whether it waited.
-func GiveOwnConsent(ctx context.Context, tx pgx.Tx, profileID string, textVersion *int32) (bool, error) {
+// AwaitsOwn says whether the consent is a parent's that stands for a learner
+// who reached the age of digital consent of their country: their profile waits
+// for their own consent, which takes its place, or for its withdrawal, which
+// deletes the profile. No other consent of a parent is of that category.
+func (c ChildConsent) AwaitsOwn() bool {
+	return c.Giver == GiverParent && c.State == ConsentConfirmed && c.AgeCategory == consentage.FromConsentTo18
+}
+
+// GiveOwnConsent gives the learner's own consent of the profile c is the
+// consent of, held, to the version of teen-consent, and says whether the
+// profile waited for it: the learner's consent that waits is confirmed; a
+// parent's that awaits the learner's own gives way to it, a consent of its own
+// confirmed at once, as RestateAge replaces one.
+func GiveOwnConsent(ctx context.Context, tx pgx.Tx, c Consent, textVersion *int32) (bool, error) {
+	if c.AwaitsOwn() {
+		err := replaceConsent(ctx, tx, c, Restated{AgeCategory: c.AgeCategory, Country: c.Country, Applied: c.Applied,
+			Giver: GiverLearner, TextVersion: textVersion}, ConsentConfirmed, ConsentByLearner)
+		return err == nil, err
+	}
 	tag, err := tx.Exec(ctx, `UPDATE consents SET state = 'confirmed', confirmed_at = now(), method = $2, text_version = $3
-		WHERE profile_id = $1 AND giver = 'learner' AND state = 'waiting'`, profileID, ConsentByLearner, textVersion)
+		WHERE id = $1 AND giver = 'learner' AND state = 'waiting'`, c.ID, ConsentByLearner, textVersion)
 	if err != nil {
 		return false, fmt.Errorf("store: give the consent: %w", err)
 	}
@@ -149,6 +167,16 @@ func RestateAge(ctx context.Context, tx pgx.Tx, c Consent, r Restated) error {
 		}
 		return nil
 	}
+	state, method := ConsentWaiting, ""
+	if r.Giver == GiverParent && r.Stated {
+		state, method = ConsentConfirmed, ConsentByOwnerStatement
+	}
+	return replaceConsent(ctx, tx, c, r, state, method)
+}
+
+// replaceConsent puts in the place of the profile's consent c a new one of r's
+// giver, category, country and text, in the state and by the method given.
+func replaceConsent(ctx context.Context, tx pgx.Tx, c Consent, r Restated, state, method string) error {
 	// The consent before goes as a deletion takes it: its minimal record, when it
 	// was confirmed. The new one is a consent of its own, with an ID of its own,
 	// that its minimal record is kept by.
@@ -157,10 +185,6 @@ func RestateAge(ctx context.Context, tx pgx.Tx, c Consent, r Restated) error {
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM consents WHERE id = $1`, c.ID); err != nil {
 		return fmt.Errorf("store: take the consent before away: %w", err)
-	}
-	state, method := ConsentWaiting, ""
-	if r.Giver == GiverParent && r.Stated {
-		state, method = ConsentConfirmed, ConsentByOwnerStatement
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO consents (account_id, profile_id, subject, state, confirmed_at, method,
 			age_category, country, giver, applied, text_version)

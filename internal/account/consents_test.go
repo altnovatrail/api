@@ -200,7 +200,9 @@ func holdsAge(value any, age int) bool {
 
 // A version of parent-consent before the first written for the owner's mark
 // asks for a signed form: a parent's consent under it is refused as not current
-// for the mark, and the learner's own, which takes no mark, goes.
+// for the mark, and the learner's own, which takes no mark, goes, and so does
+// the age given again with the mark where a parent's consent stands, which
+// takes none.
 func TestAMarkUnderAVersionOfAFormIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -216,6 +218,18 @@ func TestAMarkUnderAVersionOfAFormIsRefused(t *testing.T) {
 	}
 	if n := w.count(t, "consents WHERE giver = 'parent'"); n != 0 {
 		t.Errorf("parents' consents = %d, want none", n)
+	}
+	child := w.childProfile(t, ctx, w.askChild(t, ctx, "k-made", 15, "US").GetConsentId())
+	if _, err := w.pool.Exec(t.Context(), `UPDATE consents SET giver = 'parent', state = 'confirmed', confirmed_at = now(),
+		method = 'owner_statement', age_category = 'under_13' WHERE profile_id = $1`, child.GetProfileId()); err != nil {
+		t.Fatal(err)
+	}
+	for _, age := range []int32{10, 16} {
+		res, err := w.client.RestateAge(ctx, &v1.RestateAgeRequest{ProfileId: child.GetProfileId(), IdempotencyKey: fmt.Sprint("k-", age),
+			AgeYears: ptr(age), Country: "US", ParentConsentText: form.On(w.clock.Now()).Refs(legal.ParentConsent)[0], ParentStated: true})
+		if err != nil || res.GetProfile().GetConsent().GetGiver() != v1.ConsentGiver_CONSENT_GIVER_PARENT {
+			t.Errorf("RestateAge to %d with the mark under version 1 = %v, %v; want the parent's consent standing", age, res, err)
+		}
 	}
 }
 

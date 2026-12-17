@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/altnovatrail/api/internal/consentage"
 )
 
 // foreignKeyViolation is the SQLSTATE of a row that refers to one that is gone.
@@ -27,8 +29,10 @@ type ConnectedModule struct {
 
 // Learner is what a learning request reads of its profile, in one query: the
 // age category, by which a module's audience suits it, and whether its consent
-// is confirmed: a profile has one consent at most, which a learner who consents
-// themselves, or whose age was given again, waits for.
+// is confirmed and awaits no other: a profile has one consent at most, which a
+// learner who consents themselves, or whose age was given again, waits for, and
+// a parent's awaits the learner's own once they reached the age of digital
+// consent of their country.
 type Learner struct {
 	AgeCategory string
 	Consented   bool
@@ -42,10 +46,10 @@ type Learner struct {
 // account has no such profile.
 func LearnerOf(ctx context.Context, db Querier, accountID, profileID string) (Learner, error) {
 	var l Learner
-	err := db.QueryRow(ctx, `SELECT p.age_category, p.country, coalesce(c.state = 'confirmed', false),
-		coalesce(c.applied, 0)
+	err := db.QueryRow(ctx, `SELECT p.age_category, p.country,
+			coalesce(c.state = 'confirmed' AND NOT (c.giver = $3 AND c.age_category = $4), false), coalesce(c.applied, 0)
 		FROM profiles p LEFT JOIN consents c ON c.profile_id = p.id
-		WHERE p.id = $1 AND p.account_id = $2`, profileID, accountID).Scan(&l.AgeCategory, &l.Country, &l.Consented, &l.Applied)
+		WHERE p.id = $1 AND p.account_id = $2`, profileID, accountID, GiverParent, consentage.FromConsentTo18).Scan(&l.AgeCategory, &l.Country, &l.Consented, &l.Applied)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Learner{}, ErrNoProfile

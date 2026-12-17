@@ -164,23 +164,26 @@ func (s *Service) CancelChildConsent(ctx context.Context, req *v1.CancelChildCon
 }
 
 // GiveOwnConsent gives the learner's own consent at their profile, to the
-// current version of teen-consent: a profile below the age of digital consent,
-// whose consent an adult gives, is CAUSE_ADULT_NEEDED. A consent given already
-// is the answer, as a repeat's.
+// current version of teen-consent, and at a profile whose parent's consent
+// awaits it, in that consent's place: a profile below the age of digital
+// consent, whose consent an adult gives, is CAUSE_ADULT_NEEDED. A consent given
+// already is the answer, as a repeat's.
 func (s *Service) GiveOwnConsent(ctx context.Context, req *v1.GiveOwnConsentRequest) (*v1.GiveOwnConsentResponse, error) {
 	caller, _ := rpc.CallerFrom(ctx)
 	var p store.Profile
 	err := store.WriteUnderAccount(ctx, s.db, caller.AccountID, func(tx pgx.Tx) error {
 		c, err := s.consentOf(ctx, tx, caller.AccountID, req.GetProfileId())
-		switch {
-		case err != nil:
+		if err != nil {
 			return err
-		case c.Giver != store.GiverLearner:
+		}
+		asked := c.Giver == store.GiverLearner && c.State == store.ConsentWaiting || c.AwaitsOwn()
+		switch {
+		case c.Giver != store.GiverLearner && !c.AwaitsOwn():
 			return adultNeeded(ctx)
-		case c.State == store.ConsentWaiting && !s.texts.On(s.now()).NamesOne(req.GetText(), legal.TeenConsent):
+		case asked && !s.texts.On(s.now()).NamesOne(req.GetText(), legal.TeenConsent):
 			return textNotCurrent(ctx)
-		case c.State == store.ConsentWaiting:
-			if _, err := store.GiveOwnConsent(ctx, tx, c.ProfileID, textVersion(req.GetText())); err != nil {
+		case asked:
+			if _, err := store.GiveOwnConsent(ctx, tx, c, textVersion(req.GetText())); err != nil {
 				return err
 			}
 		}
@@ -202,7 +205,7 @@ func (s *Service) WithdrawOwnConsent(ctx context.Context, req *v1.WithdrawOwnCon
 	caller, _ := rpc.CallerFrom(ctx)
 	err := store.WriteUnderAccount(ctx, s.db, caller.AccountID, func(tx pgx.Tx) error {
 		c, err := s.consentOf(ctx, tx, caller.AccountID, req.GetProfileId())
-		if err == nil && c.Giver != store.GiverLearner {
+		if err == nil && c.Giver != store.GiverLearner && !c.AwaitsOwn() {
 			return adultNeeded(ctx)
 		}
 		return err
@@ -221,7 +224,8 @@ func (s *Service) WithdrawOwnConsent(ctx context.Context, req *v1.WithdrawOwnCon
 // table, keeping the age nowhere. A category whose consent another gives leaves
 // the profile waiting for it: the learner's own, or a parent's, which the
 // owner's mark in the request gives at once; the consent before is kept as its
-// minimal record. The owner's profile gives
+// minimal record. A parent's consent given stays in force for a learner who
+// reached the age, and the profile awaits their own. The owner's profile gives
 // its country alone. A repeat under its key is the same profile; the
 // fingerprint is slow, as the request carries the age.
 func (s *Service) RestateAge(ctx context.Context, req *v1.RestateAgeRequest) (*v1.RestateAgeResponse, error) {
@@ -257,16 +261,22 @@ func (s *Service) RestateAge(ctx context.Context, req *v1.RestateAgeRequest) (*v
 					giver = store.GiverParent
 				}
 				stated := giver == store.GiverParent && req.GetParentStated()
-				if stated {
+				switch {
+				case giver == store.GiverLearner && c.Giver == store.GiverParent && c.State == store.ConsentConfirmed:
+					// A parent's consent given stands until the learner who reached
+					// the age gives their own in its place.
+				case giver != c.Giver, stated && c.State == store.ConsentWaiting:
+					// A parent's consent that waits takes the mark when it comes, and
+					// waits on without it.
+					r.Giver = giver
+				}
+				// The mark is taken, and its text checked, only for the parent's
+				// consent it gives: one that stands needs none.
+				if stated && r.Giver == store.GiverParent {
 					if err := s.marked(ctx, true, req.GetParentConsentText()); err != nil {
 						return nil, err
 					}
 					r.Stated, r.TextVersion = true, textVersion(req.GetParentConsentText())
-				}
-				// A parent's consent that waits takes the mark when it comes, and
-				// waits on without it.
-				if giver != c.Giver || stated && c.State == store.ConsentWaiting {
-					r.Giver = giver
 				}
 			}
 			if err := store.RestateAge(ctx, tx, c, r); err != nil {
@@ -374,13 +384,14 @@ func (s *Service) consentOf(ctx context.Context, tx pgx.Tx, accountID, profileID
 }
 
 // need is what the profile of the consent c needs before its learning at now: a
-// parent's consent by the owner's mark, the learner's own consent, the age
+// parent's consent by the owner's mark, the learner's own consent — theirs that
+// waits, or in the place of a parent's once they reached the age —, the age
 // given again, or nothing.
 func (s *Service) need(c store.Consent, now time.Time) v1.ConsentNeed {
 	switch {
 	case c.State == store.ConsentWaiting && c.Giver == store.GiverParent:
 		return v1.ConsentNeed_CONSENT_NEED_PARENT
-	case c.State == store.ConsentWaiting:
+	case c.State == store.ConsentWaiting, c.AwaitsOwn():
 		return v1.ConsentNeed_CONSENT_NEED_OWN
 	case s.ages.AskAgain(c.AgeCategory, c.Applied, c.Country, now):
 		return v1.ConsentNeed_CONSENT_NEED_AGE

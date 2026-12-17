@@ -353,6 +353,83 @@ func TestTheAgeIsGivenAgain(t *testing.T) {
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_TEXT_NOT_CURRENT)
 }
 
+// A child who reached the age of digital consent of their country keeps the
+// parent's consent in force, and their profile waits for their own: the
+// learner confirms it by their own consent, which takes its place, or
+// withdraws it, which deletes the profile.
+func TestAParentsConsentStandsUntilTheLearnerWhoReachedTheAgeGivesTheirOwn(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.allow(t, "US")
+	ctx := w.owner(t, "uid-owner")
+	parentText := w.texts.On(w.clock.Now()).Refs(legal.ParentConsent)[0]
+	restate := func(key, profileID string, age int32) (*v1.Profile, error) {
+		res, err := w.client.RestateAge(ctx, &v1.RestateAgeRequest{ProfileId: profileID, IdempotencyKey: key, AgeYears: ptr(age),
+			Country: "US", ParentConsentText: parentText, ParentStated: true})
+		return res.GetProfile(), err
+	}
+	awaits := func(p *v1.Profile) bool {
+		return p.GetConsent().GetGiver() == v1.ConsentGiver_CONSENT_GIVER_PARENT &&
+			p.GetConsent().GetNeed() == v1.ConsentNeed_CONSENT_NEED_OWN &&
+			p.GetConsent().GetMethod() == v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT
+	}
+	child := w.childProfile(t, ctx, w.askChild(t, ctx, "k-child", 12, "US").GetConsentId())
+	p, err := restate("k-1", child.GetProfileId(), 16)
+	if err != nil || p.GetAgeCategory() != "from_consent_to_18" || !awaits(p) {
+		t.Fatalf("RestateAge to 16 = %v, %v; want the parent's consent standing and the learner's own awaited", p, err)
+	}
+	if n := w.count(t, "child_consent_records"); n != 0 {
+		t.Errorf("minimal records = %d, want none: the parent's consent stands", n)
+	}
+	if p, err := restate("k-2", child.GetProfileId(), 17); err != nil || !awaits(p) {
+		t.Errorf("RestateAge to 17 = %v, %v; want the learner's own still awaited", p, err)
+	}
+	_, err = w.client.SetWorkStorage(ctx, &v1.SetWorkStorageRequest{ProfileId: child.GetProfileId(), Action: v1.Action_ACTION_ADULT,
+		Enabled: true, Text: text(legal.StorageConsent)})
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
+	_, err = w.client.GiveOwnConsent(ctx, &v1.GiveOwnConsentRequest{ProfileId: child.GetProfileId()})
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_TEXT_NOT_CURRENT)
+	given, err := w.client.GiveOwnConsent(ctx, &v1.GiveOwnConsentRequest{ProfileId: child.GetProfileId(), Text: text(legal.TeenConsent)})
+	if c := given.GetProfile().GetConsent(); err != nil || c.GetGiver() != v1.ConsentGiver_CONSENT_GIVER_LEARNER ||
+		c.GetNeed() != v1.ConsentNeed_CONSENT_NEED_NONE || c.GetMethod() != v1.ConsentMethod_CONSENT_METHOD_UNSPECIFIED {
+		t.Fatalf("GiveOwnConsent = %v, %v; want the learner's own consent, given", given, err)
+	}
+	if n := w.count(t, "child_consent_records WHERE method = 'owner_statement'"); n != 1 {
+		t.Errorf("minimal records of the parent's consent = %d, want 1", n)
+	}
+	if n := w.count(t, "consents WHERE subject = 'child'"); n != 1 {
+		t.Errorf("children's consents = %d, want the learner's alone", n)
+	}
+	if again, err := w.client.GiveOwnConsent(ctx, &v1.GiveOwnConsentRequest{ProfileId: child.GetProfileId(),
+		Text: text(legal.TeenConsent)}); err != nil || !proto.Equal(again.GetProfile(), given.GetProfile()) {
+		t.Errorf("the repeat = %v, %v; want the same profile", again, err)
+	}
+
+	// Back below the age, the parent's consent awaits nothing; past it again,
+	// the learner withdraws it instead, and the profile goes.
+	other := w.childProfile(t, ctx, w.askChild(t, ctx, "k-other", 12, "US").GetConsentId())
+	if _, err := restate("k-3", other.GetProfileId(), 16); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := restate("k-4", other.GetProfileId(), 12); err != nil || p.GetConsent().GetNeed() != v1.ConsentNeed_CONSENT_NEED_NONE ||
+		p.GetConsent().GetGiver() != v1.ConsentGiver_CONSENT_GIVER_PARENT {
+		t.Errorf("RestateAge back to 12 = %v, %v; want the parent's consent awaiting nothing", p, err)
+	}
+	if _, err := restate("k-5", other.GetProfileId(), 16); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.client.WithdrawOwnConsent(ctx, &v1.WithdrawOwnConsentRequest{ProfileId: other.GetProfileId()}); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.count(t, "profiles WHERE NOT owner"); n != 1 {
+		t.Errorf("children's profiles = %d, want the one withdrawn gone", n)
+	}
+	if n := w.count(t, "child_consent_records WHERE method = 'owner_statement'"); n != 2 {
+		t.Errorf("minimal records of parents' consents = %d, want 2", n)
+	}
+}
+
 // The age of a learner who consents themselves is asked again once their
 // country raised its age above the one the category was given by.
 func TestARaisedAgeAsksTheAgeAgain(t *testing.T) {

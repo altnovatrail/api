@@ -14,9 +14,9 @@ import (
 // keyedOnce runs act under the request's idempotency key, by rpc.Once: its
 // record holds the answer, which names nothing the request carried. The
 // fingerprint is argon2id, since every request under a key here carries a PIN
-// or an age. The time act is
-// given is the service's clock, to the microsecond, as the database keeps it:
-// an answer recorded and a refusal read later name one instant.
+// or an age. The time act is given is the service's clock, to the
+// microsecond, as the database keeps it: an answer recorded and a refusal read
+// later name one instant.
 func keyedOnce[Res proto.Message](ctx context.Context, s *Service, method string, req rpc.Keyed,
 	act func(tx pgx.Tx, accountID string, now time.Time) (Res, error)) (Res, error) {
 	answer, err := rpc.Once(ctx, s.db, rpc.Key{Method: method, Slow: true}, req,

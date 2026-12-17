@@ -277,7 +277,7 @@ func TestTheAgreementsInTheStore(t *testing.T) {
 		t.Errorf("the learner's consent = %+v, want waiting with no method", learner.ChildConsent)
 	}
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if given, err := store.GiveOwnConsent(ctx, tx, learner.ProfileID, nil); err != nil || !given {
+		if given, err := store.GiveOwnConsent(ctx, tx, learner, nil); err != nil || !given {
 			t.Errorf("GiveOwnConsent = %v, %v", given, err)
 		}
 		c, err := store.ConsentOfProfile(ctx, tx, r.account, learner.ProfileID)
@@ -307,6 +307,42 @@ func TestTheAgreementsInTheStore(t *testing.T) {
 		}
 		if c.State != store.ConsentConfirmed || c.Giver != store.GiverParent || c.Method != store.ConsentByOwnerStatement {
 			t.Errorf("the age given again with the mark = %+v, want a parent's consent given at once", c.ChildConsent)
+		}
+		if c.AwaitsOwn() {
+			t.Errorf("a parent's consent below the age = %+v, want it awaiting nothing", c.ChildConsent)
+		}
+		// The learner reached the age: the parent's consent stands, and awaits
+		// theirs.
+		if err := store.RestateAge(ctx, tx, c, store.Restated{AgeCategory: "from_consent_to_18", Country: "US", Applied: 13}); err != nil {
+			return err
+		}
+		if c, err = store.ConsentOfProfile(ctx, tx, r.account, learner.ProfileID); err != nil {
+			return err
+		}
+		if !c.AwaitsOwn() || c.Method != store.ConsentByOwnerStatement {
+			t.Errorf("a parent's consent at the age = %+v, want it standing and awaiting the learner's own", c.ChildConsent)
+		}
+		if l, err := store.LearnerOf(ctx, tx, r.account, learner.ProfileID); err != nil || l.Consented {
+			t.Errorf("LearnerOf a profile awaiting the learner's own consent = %+v, %v; want it not consented", l, err)
+		}
+		parents := c.ID
+		if given, err := store.GiveOwnConsent(ctx, tx, c, &v); err != nil || !given {
+			t.Errorf("GiveOwnConsent in the place of a parent's = %v, %v", given, err)
+		}
+		if c, err = store.ConsentOfProfile(ctx, tx, r.account, learner.ProfileID); err != nil {
+			return err
+		}
+		if c.ID == parents || c.Giver != store.GiverLearner || c.State != store.ConsentConfirmed ||
+			c.Method != store.ConsentByLearner || c.AgeCategory != "from_consent_to_18" || c.Applied != 13 || c.AwaitsOwn() {
+			t.Errorf("the learner's own consent = %+v, want a new one, confirmed", c.ChildConsent)
+		}
+		var kept int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM child_consent_records WHERE id = $1 AND method = $2`,
+			parents, store.ConsentByOwnerStatement).Scan(&kept); err != nil || kept != 1 {
+			t.Errorf("minimal records of the parent's consent = %d, %v; want 1", kept, err)
+		}
+		if l, err := store.LearnerOf(ctx, tx, r.account, learner.ProfileID); err != nil || !l.Consented {
+			t.Errorf("LearnerOf a profile of the learner's own consent = %+v, %v; want it consented", l, err)
 		}
 		if cancelled, err := store.CancelChildConsent(ctx, tx, r.account, c.ID); err != nil || cancelled {
 			t.Errorf("CancelChildConsent of a profile's = %v, %v; want nothing taken back", cancelled, err)
@@ -381,7 +417,7 @@ func TestAFailedStatementOfTheAgreementsIsAFailure(t *testing.T) {
 			return err
 		}},
 		{"SET state = 'confirmed'", func(tx pgx.Tx) error {
-			_, err := store.GiveOwnConsent(ctx, tx, r.profile, nil)
+			_, err := store.GiveOwnConsent(ctx, tx, c, nil)
 			return err
 		}},
 		{"UPDATE profiles SET age_category", func(tx pgx.Tx) error {
