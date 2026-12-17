@@ -146,6 +146,14 @@ func TestTheJobHoldsADeactivationByItsTerm(t *testing.T) {
 		if held != due || marked != due {
 			t.Errorf("deactivated at %v: profile held %v, account marked %v; want %v", at, held, marked, due)
 		}
+		profiles, err := store.DeactivatedProfilesDue(t.Context(), pool, now, "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chosen := len(profiles) == 1 && profiles[0] == store.ProfileRef{AccountID: accountID, ID: childID}
+		if chosen != due || (!due && len(profiles) != 0) {
+			t.Errorf("deactivated at %v: the profiles due = %v; want the child's %v", at, profiles, due)
+		}
 	}
 }
 

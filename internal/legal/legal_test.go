@@ -183,7 +183,8 @@ func TestThePolicyOfTheTagByTheDay(t *testing.T) {
 		{"2026-11-26T23:59:59.5Z", 2, 3, "2026-11-27", 500 * time.Millisecond, "public, max-age=0", true, false},
 		{"2026-11-27T00:00:00Z", 3, 5, "2026-11-28", time.Hour, "public, max-age=3600", false, true},
 		{"2026-11-27T23:30:00Z", 3, 5, "2026-11-28", 30 * time.Minute, "public, max-age=1800", false, true},
-		{"2026-11-28T00:00:00Z", 5, 0, "", time.Hour, "public, max-age=3600", false, false},
+		{"2026-11-28T00:00:00Z", 5, 6, "2026-12-17", time.Hour, "public, max-age=3600", false, false},
+		{"2026-12-17T00:00:00Z", 6, 0, "", time.Hour, "public, max-age=3600", false, false},
 		{"2026-11-27T01:00:00+02:00", 2, 3, "2026-11-27", time.Hour, "public, max-age=3600", true, false},
 	} {
 		now := at(t, tc.moment)
@@ -191,10 +192,7 @@ func TestThePolicyOfTheTagByTheDay(t *testing.T) {
 		if v, ok := day.Current(legal.PrivacyPolicy); !ok || v != tc.current {
 			t.Errorf("%s: the current policy = %d, %v; want %d", tc.moment, v, ok, tc.current)
 		}
-		var next []string
-		for _, text := range day.ListNext("") {
-			next = append(next, fmt.Sprintf("%s %d %s", text.GetId(), text.GetVersion(), text.GetInForceSince()))
-		}
+		next := nextOf(day, legal.PrivacyPolicy)
 		want := []string{}
 		if tc.next != 0 {
 			want = []string{fmt.Sprintf("%s %d %s", legal.PrivacyPolicy, tc.next, tc.nextSince)}
@@ -387,12 +385,8 @@ func TestATextThatAppliesLater(t *testing.T) {
 	if _, ok := day.Current(legal.TermsOfUse); ok {
 		t.Error("the terms are current before their day")
 	}
-	var next []string
-	for _, text := range day.ListNext("") {
-		next = append(next, text.GetId())
-	}
-	if !slices.Equal(next, []string{legal.TermsOfUse}) || day.KeptFor() != time.Hour {
-		t.Errorf("the next texts = %v, kept for %v; want the terms alone, an hour", next, day.KeptFor())
+	if next := nextOf(day, legal.TermsOfUse); !slices.Equal(next, []string{"terms-of-use 1 2026-12-01"}) || day.KeptFor() != time.Hour {
+		t.Errorf("the next terms = %v, kept for %v; want version 1, an hour", next, day.KeptFor())
 	}
 	for _, text := range day.List("") {
 		if text.GetId() == legal.TermsOfUse {
@@ -406,9 +400,21 @@ func TestATextThatAppliesLater(t *testing.T) {
 			legal.PrivacyPolicy, legal.TermsOfUse) {
 		t.Error("a request names the terms before their day")
 	}
-	if on := texts.On(at(t, "2026-12-01T00:00:00Z")); len(on.ListNext("")) != 0 {
-		t.Errorf("on their day the terms are still next: %v", on.ListNext(""))
+	if next := nextOf(texts.On(at(t, "2026-12-01T00:00:00Z")), legal.TermsOfUse); slices.Contains(next, "terms-of-use 1 2026-12-01") {
+		t.Errorf("on their day the terms are still next: %v", next)
 	}
+}
+
+// nextOf is the next versions of one text on a day, as "id version day": the
+// tests hold one text to its days, whatever versions of the others spec adds.
+func nextOf(day legal.Day, id string) []string {
+	next := []string{}
+	for _, text := range day.ListNext("") {
+		if text.GetId() == id {
+			next = append(next, fmt.Sprintf("%s %d %s", text.GetId(), text.GetVersion(), text.GetInForceSince()))
+		}
+	}
+	return next
 }
 
 // What legal.markdown takes and refuses.
