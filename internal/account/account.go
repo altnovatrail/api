@@ -18,7 +18,6 @@ import (
 	"github.com/altnovatrail/api/internal/consentage"
 	"github.com/altnovatrail/api/internal/deletion"
 	"github.com/altnovatrail/api/internal/export"
-	"github.com/altnovatrail/api/internal/forms"
 	"github.com/altnovatrail/api/internal/invite"
 	"github.com/altnovatrail/api/internal/legal"
 	"github.com/altnovatrail/api/internal/rpc"
@@ -33,7 +32,6 @@ type Service struct {
 	deleter *deletion.Deleter
 	texts   *legal.Texts
 	ages    *consentage.Table
-	forms   forms.Store
 	export  *export.Exporter
 	ownKeys OwnKeys
 	goals   Goals
@@ -63,10 +61,6 @@ func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = 
 // WithTexts is the legal texts the requests of a consent name, those of the
 // tag by default (legal.Spec): a self-hosted copy's folder.
 func WithTexts(texts *legal.Texts) Option { return func(s *Service) { s.texts = texts } }
-
-// WithForms is the store of the scans of the forms of a parent's consent; with
-// none, SendConsentForm is refused unavailable.
-func WithForms(store forms.Store) Option { return func(s *Service) { s.forms = store } }
 
 // WithExport is the exporter of the profiles and the account; with none, the
 // export is refused unimplemented.
@@ -201,6 +195,8 @@ func refused(ctx context.Context, err error) error {
 	case errors.Is(err, store.ErrAccountDeleting), errors.Is(err, store.ErrNoAccount):
 		// Marked or deleted after the checks let the request through.
 		return rpc.AccountGone(ctx)
+	case errors.Is(err, store.ErrDeactivated):
+		return rpc.Deactivated(ctx)
 	}
 	return rpc.Failed(ctx, err)
 }
@@ -215,7 +211,7 @@ func codeNotAccepted(ctx context.Context) error {
 
 // account is the view in the contract's words.
 func (s *Service) account(view store.View) *v1.Account {
-	out := &v1.Account{AccountId: view.ID, PinSet: view.PinSet}
+	out := &v1.Account{AccountId: view.ID, PinSet: view.PinSet, Deactivation: deactivationOf(view.Deactivation)}
 	for _, p := range view.Profiles {
 		out.Profiles = append(out.Profiles, s.profile(p))
 	}
@@ -249,6 +245,7 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 		InterfaceLanguage: p.InterfaceLanguage,
 		WorkStorage:       p.WorkStorage,
 		HintMode:          hintModes[p.HintMode],
+		Deactivation:      deactivationOf(p.Deactivation),
 	}
 	if g := p.Goal; g != nil && s.now().Before(g.Until) {
 		out.Goal = &v1.Goal{Items: []*v1.GoalItem{{Item: &v1.GoalItem_Area{Area: g.Area}}}, SetAt: timestamppb.New(g.SetAt),
@@ -273,10 +270,8 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 	}
 	now := s.now()
 	if p.Consent.Giver != "" {
-		out.Consent = &v1.ProfileConsent{Giver: givers[p.Consent.Giver], Need: s.need(p.Consent, now)}
-		if out.Consent.Need == v1.ConsentNeed_CONSENT_NEED_PARENT {
-			out.Consent.Waiting = childConsent(p.Consent.ChildConsent)
-		}
+		out.Consent = &v1.ProfileConsent{Giver: givers[p.Consent.Giver], Need: s.need(p.Consent, now),
+			Method: methodOf(p.Consent.ChildConsent)}
 	}
 	// The category of a child is refined a year after its age was given; the
 	// owner's is their statement.

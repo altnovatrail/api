@@ -33,6 +33,13 @@ func AccountGone(ctx context.Context) error {
 	return Refuse(ctx, connect.CodeUnauthenticated, v1.Cause_CAUSE_ACCOUNT_GONE)
 }
 
+// Deactivated is a request on an account, or a profile, the owner deactivated,
+// that is none of those left open to it: the checks give it, and so does a
+// handler that finds the deactivation in its own transaction.
+func Deactivated(ctx context.Context) error {
+	return Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_DEACTIVATED)
+}
+
 // The other refusals of the checks.
 func noAccess(ctx context.Context) error {
 	return Refuse(ctx, connect.CodePermissionDenied, v1.Cause_CAUSE_NO_ACCESS)

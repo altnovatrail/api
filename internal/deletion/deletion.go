@@ -73,6 +73,17 @@ func (d *Deleter) IdleProfile(ctx context.Context, accountID, profileID string, 
 	})
 }
 
+// DeactivatedProfile deletes, as Profile does and with no fresh sign-in, the
+// account's child's profile whose deactivation's term ended by now, and says
+// whether it did: the daily job's deletion 12 months after the owner
+// deactivated it. The term is read again under the row's lock, so that a
+// profile the owner returned while the job chose it is kept.
+func (d *Deleter) DeactivatedProfile(ctx context.Context, accountID, profileID string, now time.Time) (bool, error) {
+	return d.profile(ctx, accountID, profileID, func(tx pgx.Tx) (bool, error) {
+		return store.ProfileDeactivatedDue(ctx, tx, accountID, profileID, now)
+	})
+}
+
 // profile deletes the profile that hold holds, and then its tuple; a profile not
 // held deletes nothing.
 func (d *Deleter) profile(ctx context.Context, accountID, profileID string, hold func(pgx.Tx) (bool, error)) (bool, error) {
@@ -113,6 +124,17 @@ func (d *Deleter) Account(ctx context.Context, accountID, uid string) error {
 func (d *Deleter) IdleAccount(ctx context.Context, accountID, uid string, before time.Time) (bool, error) {
 	return d.account(ctx, accountID, uid, func(tx pgx.Tx) (bool, error) {
 		return store.MarkIdle(ctx, tx, accountID, before)
+	})
+}
+
+// DeactivatedAccount deletes, as Account does and with no fresh sign-in, the
+// account whose deactivation's term ended by now, and says whether it did: the
+// daily job's deletion 12 months after the owner deactivated it. The term is
+// read again under the row's lock, so that an account the owner returned while
+// the job chose it is kept.
+func (d *Deleter) DeactivatedAccount(ctx context.Context, accountID, uid string, now time.Time) (bool, error) {
+	return d.account(ctx, accountID, uid, func(tx pgx.Tx) (bool, error) {
+		return store.MarkDeactivatedDue(ctx, tx, accountID, now)
 	})
 }
 

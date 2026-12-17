@@ -251,8 +251,8 @@ func TestTheViewIsTheAccountItsProfilesAndItsWaitingConsents(t *testing.T) {
 		VALUES ($1, 'child', 'waiting', 'from_13_to_consent', 'US', now() - interval '1 hour') RETURNING id`, id).Scan(&waiting); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO consents (account_id, subject, state, age_category, country, confirmed_at)
-		VALUES ($1, 'child', 'confirmed', 'under_13', 'MX', now()) RETURNING id`, id).Scan(&confirmed); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO consents (account_id, subject, state, age_category, country, confirmed_at, method)
+		VALUES ($1, 'child', 'confirmed', 'under_13', 'MX', now(), 'owner_statement') RETURNING id`, id).Scan(&confirmed); err != nil {
 		t.Fatal(err)
 	}
 
@@ -274,9 +274,9 @@ func TestTheViewIsTheAccountItsProfilesAndItsWaitingConsents(t *testing.T) {
 	}
 	first, second := view.ChildConsents[0], view.ChildConsents[1]
 	if first != (store.ChildConsent{ID: waiting, AgeCategory: "from_13_to_consent", Country: "US", State: "waiting",
-		Giver: "parent", RequestCode: first.RequestCode, FormState: "not_sent", Applied: 13}) ||
+		Giver: "parent", Applied: 13}) ||
 		second != (store.ChildConsent{ID: confirmed, AgeCategory: "under_13", Country: "MX", State: "confirmed",
-			Giver: "parent", RequestCode: second.RequestCode, FormState: "not_sent", Applied: 13}) {
+			Giver: "parent", Method: store.ConsentByOwnerStatement, Applied: 13}) {
 		t.Errorf("consents = %+v; want the waiting one, then the confirmed one", view.ChildConsents)
 	}
 

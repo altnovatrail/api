@@ -80,10 +80,12 @@ func MarkIdle(ctx context.Context, tx pgx.Tx, accountID string, before time.Time
 
 // IdleProfiles is up to limit profiles of accounts not marked, active last before
 // before, whose ID comes after after, by ID: those the daily job deletes after 12
-// months without activity (П-9).
+// months without activity (П-9). A deactivated profile, or one of a deactivated
+// account, is none of them: it is kept to the end of its deactivation's term.
 func IdleProfiles(ctx context.Context, db Lister, before time.Time, after string, limit int) ([]ProfileRef, error) {
 	rows, err := db.Query(ctx, `SELECT p.account_id, p.id FROM profiles p JOIN accounts a ON a.id = p.account_id
-		WHERE a.deleting_at IS NULL AND p.active_on < $1 AND p.id > $2 ORDER BY p.id LIMIT $3`,
+		WHERE a.deleting_at IS NULL AND p.active_on < $1 AND p.deactivated_at IS NULL AND a.deactivated_at IS NULL
+			AND p.id > $2 ORDER BY p.id LIMIT $3`,
 		dateOf(before), from(after), limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: choose the profiles: %w", err)
@@ -100,12 +102,15 @@ func IdleProfiles(ctx context.Context, db Lister, before time.Time, after string
 }
 
 // ProfileIdle holds the account's profile FOR UPDATE in tx if it was still active
-// last before before, and says whether it was: a request that touched it today
-// while the job chose it keeps it (П-9).
+// last before before, and neither it nor its account is deactivated, and says
+// whether it was: a request that touched it today while the job chose it keeps
+// it (П-9), and so does a deactivation, which the account's FOR KEY SHARE that
+// tx holds waits for.
 func ProfileIdle(ctx context.Context, tx pgx.Tx, accountID, profileID string, before time.Time) (bool, error) {
 	var id string
-	err := tx.QueryRow(ctx, `SELECT id FROM profiles WHERE id = $1 AND account_id = $2 AND active_on < $3 FOR UPDATE`,
-		profileID, accountID, dateOf(before)).Scan(&id)
+	err := tx.QueryRow(ctx, `SELECT p.id FROM profiles p JOIN accounts a ON a.id = p.account_id
+		WHERE p.id = $1 AND p.account_id = $2 AND p.active_on < $3 AND p.deactivated_at IS NULL AND a.deactivated_at IS NULL
+		FOR UPDATE OF p`, profileID, accountID, dateOf(before)).Scan(&id)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return false, nil

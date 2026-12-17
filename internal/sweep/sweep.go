@@ -1,6 +1,7 @@
 // Package sweep is the daily job of the terms of keeping: it finishes the
 // deletions the requests left unfinished and deletes what is kept past its term
-// — accounts and profiles idle for 12 months, users of the sign-in service with
+// — accounts and profiles idle for 12 months, or deactivated by the owner 12
+// months before and not returned, users of the sign-in service with
 // no account for 30 days, dangling tuples, the minimal records of consents for
 // children 5 years after the deletion, the counters of the quota a day after
 // their day, and the records of keys and OpenFGA's changelog after a day — and
@@ -24,7 +25,6 @@ import (
 	"github.com/altnovatrail/api/internal/authn"
 	"github.com/altnovatrail/api/internal/authz"
 	"github.com/altnovatrail/api/internal/deletion"
-	"github.com/altnovatrail/api/internal/forms"
 	"github.com/altnovatrail/api/internal/logging"
 	"github.com/altnovatrail/api/internal/model"
 	"github.com/altnovatrail/api/internal/packages"
@@ -99,8 +99,6 @@ type Sweeper struct {
 	signin  Signin
 	deleter *deletion.Deleter
 	settle  time.Duration
-	// forms is the store of the scans of the forms of consent, or none.
-	forms forms.Store
 }
 
 // New is the daily job on db, rights and signin, with the packages of the
@@ -149,22 +147,23 @@ type stepFunc func(ctx context.Context, now time.Time, step *Step)
 // left stops before its first item.
 func (s *Sweeper) Run(ctx context.Context, now time.Time) Report {
 	return s.pass(ctx, now, logging.Steps, map[string]stepFunc{
-		logging.StepMarks:             s.marks,
-		logging.StepIdleAccounts:      s.idleAccounts,
-		logging.StepIdleProfiles:      s.idleProfiles,
-		logging.StepGoneAttempts:      s.goneAttempts,
-		logging.StepGoneRuns:          s.goneRuns,
-		logging.StepAbandonedAttempts: s.abandonedAttempts,
-		logging.StepEvidence:          s.evidence,
-		logging.StepAbandonedRuns:     s.abandonedRuns,
-		logging.StepUsers:             s.users,
-		logging.StepTuples:            s.tuples,
-		logging.StepConsentRecords:    s.consentRecords,
-		logging.StepConsentForms:      s.consentForms,
-		logging.StepProblemReports:    s.problemReports,
-		logging.StepQuota:             s.quota,
-		logging.StepKeys:              s.keys,
-		logging.StepChangelog:         s.changelog,
+		logging.StepMarks:               s.marks,
+		logging.StepIdleAccounts:        s.idleAccounts,
+		logging.StepIdleProfiles:        s.idleProfiles,
+		logging.StepDeactivatedAccounts: s.deactivatedAccounts,
+		logging.StepDeactivatedProfiles: s.deactivatedProfiles,
+		logging.StepGoneAttempts:        s.goneAttempts,
+		logging.StepGoneRuns:            s.goneRuns,
+		logging.StepAbandonedAttempts:   s.abandonedAttempts,
+		logging.StepEvidence:            s.evidence,
+		logging.StepAbandonedRuns:       s.abandonedRuns,
+		logging.StepUsers:               s.users,
+		logging.StepTuples:              s.tuples,
+		logging.StepConsentRecords:      s.consentRecords,
+		logging.StepProblemReports:      s.problemReports,
+		logging.StepQuota:               s.quota,
+		logging.StepKeys:                s.keys,
+		logging.StepChangelog:           s.changelog,
 	})
 }
 
@@ -269,6 +268,41 @@ func (s *Sweeper) idleProfiles(ctx context.Context, now time.Time, step *Step) {
 		func(ref store.ProfileRef) string { return ref.ID },
 		func(ref store.ProfileRef) (bool, error) {
 			deleted, err := s.deleter.IdleProfile(ctx, ref.AccountID, ref.ID, before)
+			if errors.Is(err, store.ErrAccountDeleting) || errors.Is(err, store.ErrNoAccount) {
+				return false, nil
+			}
+			return deleted, err
+		})
+}
+
+// deactivatedAccounts deletes the accounts the owner deactivated 12 months ago
+// and did not return, as their owner would, with no fresh sign-in, whatever
+// requests came since: those left open to it move no term. One returned since it
+// was chosen is kept, and counts as nothing done.
+func (s *Sweeper) deactivatedAccounts(ctx context.Context, now time.Time, step *Step) {
+	step.Finished = pages(ctx, &s.job, step,
+		func(after string) ([]store.AccountRef, error) {
+			return store.DeactivatedAccountsDue(ctx, s.db, now, after, batch)
+		},
+		func(ref store.AccountRef) string { return ref.ID },
+		func(ref store.AccountRef) (bool, error) {
+			return s.deleter.DeactivatedAccount(ctx, ref.ID, ref.UID, now)
+		})
+}
+
+// deactivatedProfiles deletes the children's profiles the owner deactivated 12
+// months ago and did not return, by their own date, whether their account was
+// deactivated since or not. One returned since it was chosen is kept, and counts
+// as nothing done; so does one whose account was marked or deleted since: it
+// goes with the account.
+func (s *Sweeper) deactivatedProfiles(ctx context.Context, now time.Time, step *Step) {
+	step.Finished = pages(ctx, &s.job, step,
+		func(after string) ([]store.ProfileRef, error) {
+			return store.DeactivatedProfilesDue(ctx, s.db, now, after, batch)
+		},
+		func(ref store.ProfileRef) string { return ref.ID },
+		func(ref store.ProfileRef) (bool, error) {
+			deleted, err := s.deleter.DeactivatedProfile(ctx, ref.AccountID, ref.ID, now)
 			if errors.Is(err, store.ErrAccountDeleting) || errors.Is(err, store.ErrNoAccount) {
 				return false, nil
 			}
@@ -478,44 +512,8 @@ func (s *Sweeper) changelog(ctx context.Context, now time.Time, step *Step) {
 	step.Finished = true
 }
 
-// WithForms is the job with the store of the scans of the forms of consent,
-// whose scans past their term it erases.
-func (s *Sweeper) WithForms(store forms.Store) *Sweeper {
-	s.forms = store
-	return s
-}
-
 // reportsTerm is how long a problem report is kept after it was reviewed.
 const reportsTerm = 365 * 24 * time.Hour
-
-// consentForms erases the scans whose consent is gone and whose term ended: at
-// once for one that waited, 5 years after for one confirmed, a page at a time;
-// the store first, then the row, so that a failure leaves the row to the next
-// pass. With no store configured, a scan past its term is a failure: the job is
-// configured with another store than the service that sent it.
-func (s *Sweeper) consentForms(ctx context.Context, now time.Time, step *Step) {
-	if s.forms == nil {
-		past, err := store.FormsPastTerm(ctx, s.db, now, "", 1)
-		switch {
-		case err != nil:
-			s.failed(ctx, step, err)
-		case len(past) > 0:
-			s.failed(ctx, step, errNoForms)
-		default:
-			step.Finished = true
-		}
-		return
-	}
-	step.Finished = pages(ctx, &s.job, step,
-		func(after string) ([]string, error) { return store.FormsPastTerm(ctx, s.db, now, after, batch) },
-		func(object string) string { return object },
-		func(object string) (bool, error) {
-			if err := s.forms.Delete(ctx, object); err != nil {
-				return false, err
-			}
-			return true, store.DropForm(ctx, s.db, object)
-		})
-}
 
 // problemReports deletes the problem reports reviewed more than a year ago.
 func (s *Sweeper) problemReports(ctx context.Context, now time.Time, step *Step) {
@@ -527,7 +525,3 @@ func (s *Sweeper) problemReports(ctx context.Context, now time.Time, step *Step)
 	}
 	step.Finished = true
 }
-
-// errNoForms is a scan past its term with no store of the forms to erase it
-// from.
-var errNoForms = errors.New("sweep: a scan of a form is past its term, and no store of the forms is configured")

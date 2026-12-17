@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,14 +19,11 @@ var (
 	ErrNoProfile = errors.New("store: no such profile")
 )
 
-// The ways a consent was given. The owner's own is the statement that they are
-// 18 or older, dated with the account.
-const ConsentByOwnerStatement = "owner_statement"
-
 // profileColumns are the columns of a Profile, in scanProfile's order: its
 // goal for the tutor and the ends of its goals last, the newest first, as JSON.
 const profileColumns = `id, owner, pseudonym, avatar, age_category, country, voicing_enabled,
 	voicing_speed, interface_language, grade, hint_mode, work_storage, age_stated_on,
+	deactivated_at, profiles.deactivated_at + ` + deactivationTerm + `,
 	(SELECT jsonb_build_object('area', g.area, 'set_at', g.set_at, 'until', g.until) FROM goals g
 		WHERE g.profile_id = profiles.id),
 	(SELECT jsonb_agg(jsonb_build_object('area', e.area, 'reason', e.reason, 'ended_at', e.ended_at)
@@ -33,8 +31,11 @@ const profileColumns = `id, owner, pseudonym, avatar, age_category, country, voi
 
 func scanProfile(row pgx.Row) (Profile, error) {
 	var p Profile
+	var deactivatedAt, deletionDue *time.Time
 	err := row.Scan(&p.ID, &p.Owner, &p.Pseudonym, &p.Avatar, &p.AgeCategory, &p.Country, &p.VoicingEnabled,
-		&p.VoicingSpeed, &p.InterfaceLanguage, &p.Grade, &p.HintMode, &p.WorkStorage, &p.AgeStatedOn, &p.Goal, &p.GoalEnds)
+		&p.VoicingSpeed, &p.InterfaceLanguage, &p.Grade, &p.HintMode, &p.WorkStorage, &p.AgeStatedOn,
+		&deactivatedAt, &deletionDue, &p.Goal, &p.GoalEnds)
+	p.Deactivation = deactivation(deactivatedAt, deletionDue)
 	return p, err
 }
 

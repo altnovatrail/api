@@ -55,8 +55,9 @@ func CallerFrom(ctx context.Context) (Caller, bool) {
 }
 
 // checks runs the checks in this order, before the handler: the class of the
-// token, the mark "deleting", the account, the right on the profile — on its
-// message, before anything is read by its ID — and the fresh sign-in, last.
+// token, the mark "deleting", the account and its deactivation, the right on the
+// profile — on its message, before anything is read by its ID — and the
+// profile's deactivation, and the fresh sign-in, last.
 type checks struct {
 	signin authn.Port
 	db     DB
@@ -107,6 +108,9 @@ func (c *checks) intercept(next connect.ServerFunc) connect.ServerFunc {
 				}
 			}
 			caller.AccountID, caller.DebugModels = account.ID, account.DebugModels
+			if account.Deactivated && r.whileDeactivated != goes {
+				return Deactivated(ctx)
+			}
 		}
 		ctx = context.WithValue(ctx, callerKey{}, caller)
 		if r.right == "" {
@@ -241,11 +245,11 @@ func (s *checked) Receive(msg any) error {
 	}
 	// Read after the right, never before: a tuple whose profile is gone — a
 	// dangling one — gives a right to nothing.
-	there, activeOn, err := store.ProfileOf(s.ctx, s.checks.db, s.caller.AccountID, profileID)
+	mark, err := store.ProfileOf(s.ctx, s.checks.db, s.caller.AccountID, profileID)
 	if err != nil {
 		return Failed(s.ctx, err)
 	}
-	if !there {
+	if !mark.There {
 		// Only by the deletion's own rule: with its fresh sign-in.
 		if s.rule.dropsDangling && authn.Fresh(s.caller.AuthTime, s.checks.now()) {
 			if err := s.checks.rights.DeleteOwner(s.ctx, s.caller.AccountID, profileID); err != nil {
@@ -257,12 +261,15 @@ func (s *checked) Receive(msg any) error {
 	if denied {
 		return connect.NewError(connect.CodePermissionDenied, "")
 	}
+	if mark.Deactivated && s.rule.whileDeactivated == shut {
+		return Deactivated(s.ctx)
+	}
 	if s.rule.fresh && !authn.Fresh(s.caller.AuthTime, s.checks.now()) {
 		return freshSignInNeeded(s.ctx)
 	}
 	// A request on the profile that passed every check is its activity, written
 	// once a day (П-9).
-	if !store.TodayByUTC(activeOn, s.checks.now()) {
+	if !store.TodayByUTC(mark.ActiveOn, s.checks.now()) {
 		if err := store.TouchProfile(s.ctx, s.checks.db, profileID); err != nil {
 			return Failed(s.ctx, err)
 		}

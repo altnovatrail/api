@@ -93,10 +93,6 @@ func serve(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 	if err != nil {
 		return startupFailed(ctx, log, err)
 	}
-	store, err := formsStore(ctx, opens.Agreements)
-	if err != nil {
-		return startupFailed(ctx, log, err)
-	}
 	// Attempts keep the version of module-kit, which the build records, and ask
 	// the gate before a task that AI checks. In the dev mode the stub of tutor
 	// reads and words in place of tutor, which admits and prices still. The
@@ -105,7 +101,7 @@ func serve(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 	// the checks of a key have no limit.
 	options := []learning.Option{learning.WithRequestTimeout(cfg.RequestTimeout), learning.WithPaperRequestTimeout(cfg.PaperRequestTimeout),
 		learning.WithGrownUpRequestTimeout(cfg.GrownUpRequestTimeout), learning.WithTexts(texts)}
-	accounts := []account.Option{account.WithTexts(texts), account.WithForms(store), account.WithExport(exporter),
+	accounts := []account.Option{account.WithTexts(texts), account.WithExport(exporter),
 		account.WithOwnKeys(gate)}
 	if declared.Stub {
 		options = append(options, learning.WithTutor(tutorstub.New(gate)))
@@ -190,7 +186,6 @@ func serve(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 		logging.FieldRung, declared.Rung,
 		logging.FieldRungSet, declared.RungSet,
 		logging.FieldLegalDir, opens.Agreements.LegalDir != "",
-		logging.FieldConsentForms, opens.Agreements.Forms(),
 		logging.FieldPlatformKeys, declared.PlatformKeys,
 		logging.FieldTutorStub, declared.Stub,
 		logging.FieldReadingMode, declared.Reading,

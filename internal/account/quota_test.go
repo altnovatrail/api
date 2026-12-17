@@ -34,7 +34,6 @@ func (w *world) family(t *testing.T) family {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.confirm(t, consent.GetConsentId())
 	child, err := w.client.CreateChildProfile(f.ctx, &v1.CreateChildProfileRequest{ConsentId: consent.GetConsentId(),
 		Settings: &v1.ProfileSettings{Pseudonym: ptr("Fox")}})
 	if err != nil {

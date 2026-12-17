@@ -6,7 +6,7 @@
 # modules, the opening of platform AI, the server, an ID token, the legal texts, the account, the
 # owner's profile, its progress and "something else", the own key's providers and its check, a
 # reading of handwriting with its reserve and settlement of the quota, a stored work by the storage
-# switched on and off, a parent's consent by its form, on the stub of tutor an own key refused by
+# switched on and off, a parent's consent by the owner's mark, on the stub of tutor an own key refused by
 # its ending, the words after a correct answer and a child's sheet, then the job after a
 # rollout — and checks the answers and the logs. The server's key of platform AI is one Anthropic
 # refuses, so that no call of the check reaches a model. `just dev-app` keeps the server up on the stub for the local build of app, with a synthetic
@@ -68,6 +68,9 @@ child_facts='anthropic:
 '
 # The pseudonym of the synthetic child of the check, by which a profile an earlier run left is found.
 child_name="Dev child"
+# The first version of parent-consent under which api takes the owner's mark: markedFrom of
+# internal/account/consents.go, which the test of this script holds it to.
+marked_from=2
 # The module the check connects for its owner and its synthetic child: the first of the course
 # Olympiad Maths, for an adult and a child under 13, with tasks AI reads on the sheet.
 course=novatrail/olympiad-tasks-1
@@ -470,31 +473,38 @@ check_account() {
     owner_account dev_check "$file"
 }
 
-# consented asks a parent's consent for a synthetic child of 9 and sends the scan of its form, a
-# synthetic one, to the folder of the forms, leaving the consent's ID in $consent
-# and the code of its request in $request; with "confirm" the operator's command confirms the form
-# too, as the operator who matched the scan to its code would.
-consented() {
+# marked says whether the version of parent-consent in force, by GetLegalTexts' answer in
+# $work/texts.json, is one api takes the owner's mark under: the first is marked_from. Under an
+# earlier one, a version that asked for a signed form, api refuses a parent's consent as a text not
+# current, and no synthetic child can be made.
+marked() {
+    MIN=$marked_from jq -e '([.texts[]? | select(.id == "parent-consent") | .version | tonumber][0] // 0) >= (env.MIN | tonumber)' \
+        "$work/texts.json" > /dev/null
+}
+
+# asked asks a parent's consent for a synthetic child of 9 by the owner's mark under the version of
+# parent-consent in force.
+asked() {
     call RequestChildConsent < <(KEY=$(cat /proc/sys/kernel/random/uuid) COUNTRY=$country jq -c '{idempotency_key: env.KEY, age_years: 9,
-        country: env.COUNTRY, parent_consent_text: (.texts[] | select(.id == "parent-consent") | {id, version})}' "$work/texts.json")
+        country: env.COUNTRY, parent_stated: true,
+        parent_consent_text: (.texts[] | select(.id == "parent-consent") | {id, version})}' "$work/texts.json")
+}
+
+# consented asks a parent's consent for a synthetic child of 9, given at once by the owner's mark,
+# and leaves its ID in $consent.
+consented() {
+    asked
     expect RequestChildConsent
+    jq -e '.consent.state == "CONSENT_STATE_CONFIRMED" and .consent.method == "CONSENT_METHOD_OWNER_STATEMENT"' \
+        "$work/answer.json" > /dev/null ||
+        die "RequestChildConsent by the owner's mark gave $(jq -c .consent "$work/answer.json"), want it confirmed by the owner's statement"
     consent=$(jq -r .consent.consent_id "$work/answer.json")
-    request=$(jq -r .consent.request_code "$work/answer.json")
-    call SendConsentForm < <(CONSENT=$consent KEY=$(cat /proc/sys/kernel/random/uuid) jq -cn '{consent_id: env.CONSENT,
-        idempotency_key: env.KEY, form: ("synthetic scan" | @base64), media_type: "image/png"}')
-    expect SendConsentForm
-    [[ ${1:-} == confirm ]] || return 0
-    "$binary" consents confirm "$request" > "$work/confirm.out" 2> "$work/confirm.log" ||
-        die "consents confirm failed: $(cat "$work/confirm.out" "$work/confirm.log")"
-    grep -qF -- "$request confirmed" "$work/confirm.out" || die "consents confirm did not confirm the form: $(cat "$work/confirm.out")"
-    # The operator's command logs only what failed: a log it leaves is checked as the others are.
-    [[ ! -s $work/confirm.log ]] || clean "$work/confirm.log"
 }
 
 # child_profile makes the profile of a synthetic child of 9, of the pseudonym child_name, by a
-# parent's consent the operator's command confirms, and leaves its ID in $child.
+# parent's consent the owner's mark gives, and leaves its ID in $child.
 child_profile() {
-    consented confirm
+    consented
     call CreateChildProfile < <(CONSENT=$consent NAME=$child_name jq -cn '{consent_id: env.CONSENT, settings: {pseudonym: env.NAME}}')
     expect CreateChildProfile
     child=$(jq -r .profile.profile_id "$work/answer.json")
@@ -502,7 +512,7 @@ child_profile() {
 
 # taken_back takes back every consent with no profile that the account of GetAccount's answer in the
 # file $1 holds, waiting or confirmed: one an earlier run left between its request and its profile,
-# so that such consents do not pile up to the most an account may have waiting.
+# so that such consents do not count toward the most children an account may have.
 taken_back() {
     local left
     for left in $(jq -r '.account.child_consents[]?.consent_id' "$1"); do
@@ -516,14 +526,19 @@ taken_back() {
 # child_name who learns, with no consent waiting, whose sheets the stub reads: the first one GetAccount gives, or, when there is none, one child_profile makes, after
 # the consents with no profile are taken back, so that a repeat makes none. A child of the pseudonym
 # who has since turned 13, or waits for a consent again, is not taken. It prints the child's profile
-# ID either way and leaves it in $child.
+# ID either way and leaves it in $child; under a version of parent-consent in force before
+# marked_from it makes none, says so, and leaves $child empty.
 app_child() {
     call GetAccount <<< '{}'
     expect GetAccount
     child=$(NAME=$child_name jq -r '[.account.profiles[]? | select((.owner | not) and .pseudonym == env.NAME and
         .age_category == "under_13" and .consent.need == "CONSENT_NEED_NONE")][0].profile_id // empty' "$work/answer.json")
+    if [[ -z $child ]] && ! marked; then
+        echo "$who: no synthetic child: parent-consent in force is a version before $marked_from, which asks for a form, and api takes no owner's mark under it"
+        return 0
+    fi
     if [[ -z $child ]]; then
-        echo "$who: no synthetic child yet: a parent's consent by its form, confirmed by consents confirm, and CreateChildProfile"
+        echo "$who: no synthetic child yet: a parent's consent by the owner's mark, and CreateChildProfile"
         cp "$work/answer.json" "$work/account.json"
         taken_back "$work/account.json"
         child_profile
@@ -553,9 +568,8 @@ check() {
 
     # The server has the key Anthropic refuses, not the dev file's: an empty _FILE is one not set.
     echo "$who: serve"
-    mkdir -p "$work/forms"
     API_ANTHROPIC_KEY_FILE='' API_ANTHROPIC_KEY=$refused_key \
-        API_PACKAGES_DIR="$work/packages" API_CONSENT_FORMS_DIR="$work/forms" PORT=0 "$binary" serve > "$work/serve.log" 2>&1 &
+        API_PACKAGES_DIR="$work/packages" PORT=0 "$binary" serve > "$work/serve.log" 2>&1 &
     serve_pid=$!
     local port
     port=$(started "$work/serve.log")
@@ -687,18 +701,21 @@ check() {
     jq -e '(.works // []) == []' "$work/answer.json" > /dev/null || die "ListWorks with the storage off gave $(jq -c .works "$work/answer.json"), want none"
     echo "$who: a work is kept, listed, read back, named in the export and erased, and goes with the storage"
 
-    # A parent's consent for a synthetic child of 9: its request by a code, the scan of its form in
-    # the folder of the forms, the form among those the operator checks, then the consent taken back,
-    # so that nothing of it is left.
-    local consent request
-    consented
-    local scans=("$work/forms/$consent"-*)
-    [[ -f ${scans[0]} ]] || die "SendConsentForm laid no scan in the folder of the forms"
-    "$binary" consents list > "$work/consents.out" 2> "$work/consents.log" || die "consents list failed: $(cat "$work/consents.log")"
-    grep -q "^$request" "$work/consents.out" || die "consents list does not name the form sent"
-    call CancelChildConsent < <(CONSENT=$consent jq -cn '{consent_id: env.CONSENT}')
-    expect CancelChildConsent
-    echo "$who: a parent's consent goes by its form, and is taken back"
+    # A parent's consent for a synthetic child of 9, given at once by the owner's mark, then taken
+    # back, so that nothing of it is left; under a version of parent-consent in force before
+    # marked_from, which asks for a form, the mark is refused as a text not current.
+    local consent
+    if marked; then
+        consented
+        call CancelChildConsent < <(CONSENT=$consent jq -cn '{consent_id: env.CONSENT}')
+        expect CancelChildConsent
+        echo "$who: a parent's consent goes by the owner's mark, and is taken back"
+    else
+        asked
+        [[ $status == 400 && $(jq -r .code "$work/answer.json") == failed_precondition ]] ||
+            die "RequestChildConsent by the owner's mark under a version of a form answered $status, want failed_precondition"
+        echo "$who: parent-consent in force is a version before $marked_from: the owner's mark under it is refused, and no child's sheet is read"
+    fi
 
     stop_serve
     echo "$who: the logs"
@@ -717,7 +734,7 @@ check() {
     printf '%s' "$child_facts" > "$work/facts.yaml"
     (
         stubbed
-        API_ADMISSION_FACTS_FILE="$work/facts.yaml" API_PACKAGES_DIR="$work/packages" API_CONSENT_FORMS_DIR="$work/forms" PORT=0 \
+        API_ADMISSION_FACTS_FILE="$work/facts.yaml" API_PACKAGES_DIR="$work/packages" PORT=0 \
             exec "$binary" serve
     ) > "$work/stub.log" 2>&1 &
     serve_pid=$!
@@ -753,52 +770,55 @@ check() {
     echo "$who: the stub words the praise after a correct answer"
 
     # A child's sheet on the stub: a child's reading is admitted only by the facts of a child, which
-    # this server's are, so a synthetic child of 9 gets a parent's consent by its form, which the
-    # operator's command confirms, and a profile, by a fresh sign-in; a profile of its pseudonym an
-    # earlier run left is deleted first, and a consent with no profile one left is taken back — the
-    # consent step above takes its own back, so any here is an earlier run's. The child connects
-    # the course's first module, and the wide crop of the sheet of a task AI reads reads its right
-    # value, which solves the task and gives its evidence. Then the
-    # child's profile is deleted, which withdraws the consent and leaves its minimal record alone.
+    # this server's are, so a synthetic child of 9 gets a parent's consent by the owner's mark and a
+    # profile, by a fresh sign-in; a profile of its pseudonym an earlier run left is deleted first,
+    # and a consent with no profile one left is taken back — the consent step above takes its own
+    # back, so any here is an earlier run's. The child connects the course's first module, and the
+    # wide crop of the sheet of a task AI reads reads its right value, which solves the task and
+    # gives its evidence. Then the child's profile is deleted, which withdraws the consent and
+    # leaves its minimal record alone. Under a version of parent-consent in force before
+    # marked_from no child can be made, and the step is left out, as the consent's step above says.
     local signed=$token
-    token=$(id_token "${API_DEV_UID:-$uid_default}")
-    call GetAccount <<< '{}'
-    expect GetAccount
-    cp "$work/answer.json" "$work/account.json"
-    local left child
-    for left in $(NAME=$child_name jq -r '.account.profiles[]? | select(.owner | not) | select(.pseudonym == env.NAME) | .profile_id' \
-        "$work/account.json"); do
-        call DeleteProfile < <(PROFILE=$left jq -cn '{profile_id: env.PROFILE}')
+    if marked; then
+        token=$(id_token "${API_DEV_UID:-$uid_default}")
+        call GetAccount <<< '{}'
+        expect GetAccount
+        cp "$work/answer.json" "$work/account.json"
+        local left child
+        for left in $(NAME=$child_name jq -r '.account.profiles[]? | select(.owner | not) | select(.pseudonym == env.NAME) | .profile_id' \
+            "$work/account.json"); do
+            call DeleteProfile < <(PROFILE=$left jq -cn '{profile_id: env.PROFILE}')
+            expect DeleteProfile
+            echo "$who: a child's profile an earlier run left is deleted"
+        done
+        taken_back "$work/account.json"
+        child_profile
+        call ModuleService/ConnectModule < <(PROFILE=$child MODULE=$course jq -cn '{profile_id: env.PROFILE, module_id: env.MODULE}')
+        expect ConnectModule
+        handwriting "$child"
+        attempt=$(jq -r .attempt_id "$work/attempt.json")
+        call AttemptService/SubmitWork < <(PROFILE=$child ATTEMPT=$attempt KEY=$(cat /proc/sys/kernel/random/uuid) PIXEL=$wide \
+            jq -cn '{profile_id: env.PROFILE, attempt_id: env.ATTEMPT, idempotency_key: env.KEY, work: {sheet: {crop: env.PIXEL}},
+                clock_offset_minutes: 0}')
+        expect SubmitWork
+        # A sheet keeps tutor's expected price of its reading of the account's family day as spent, and
+        # the child's deletion gives none of it back: the account's quota is named apart, not taken for a
+        # fault of the stub.
+        ! jq -e '.outcome.cause == "CAUSE_QUOTA"' "$work/answer.json" > /dev/null ||
+            die "the quota of platform AI of the account's family day has no room left for a child's sheet: run the check again after $(jq -r .outcome.next_family_day "$work/answer.json")"
+        jq -e '.solved != null' "$work/answer.json" > /dev/null ||
+            die "SubmitWork of the child's wide crop on the stub gave $(jq -c '{wrong_answers, outcome}' "$work/answer.json"), want the task solved"
+        exported "$work/child"
+        ATTEMPT=$attempt jq -e 'any(.evidence[]?; .attempt_id == env.ATTEMPT)' "$work/child/profiles/$child.json" > /dev/null ||
+            die "the export holds no evidence of the child's sheet"
+        call DeleteProfile < <(PROFILE=$child jq -cn '{profile_id: env.PROFILE}')
         expect DeleteProfile
-        echo "$who: a child's profile an earlier run left is deleted"
-    done
-    taken_back "$work/account.json"
-    child_profile
-    call ModuleService/ConnectModule < <(PROFILE=$child MODULE=$course jq -cn '{profile_id: env.PROFILE, module_id: env.MODULE}')
-    expect ConnectModule
-    handwriting "$child"
-    attempt=$(jq -r .attempt_id "$work/attempt.json")
-    call AttemptService/SubmitWork < <(PROFILE=$child ATTEMPT=$attempt KEY=$(cat /proc/sys/kernel/random/uuid) PIXEL=$wide \
-        jq -cn '{profile_id: env.PROFILE, attempt_id: env.ATTEMPT, idempotency_key: env.KEY, work: {sheet: {crop: env.PIXEL}},
-            clock_offset_minutes: 0}')
-    expect SubmitWork
-    # A sheet keeps tutor's expected price of its reading of the account's family day as spent, and
-    # the child's deletion gives none of it back: the account's quota is named apart, not taken for a
-    # fault of the stub.
-    ! jq -e '.outcome.cause == "CAUSE_QUOTA"' "$work/answer.json" > /dev/null ||
-        die "the quota of platform AI of the account's family day has no room left for a child's sheet: run the check again after $(jq -r .outcome.next_family_day "$work/answer.json")"
-    jq -e '.solved != null' "$work/answer.json" > /dev/null ||
-        die "SubmitWork of the child's wide crop on the stub gave $(jq -c '{wrong_answers, outcome}' "$work/answer.json"), want the task solved"
-    exported "$work/child"
-    ATTEMPT=$attempt jq -e 'any(.evidence[]?; .attempt_id == env.ATTEMPT)' "$work/child/profiles/$child.json" > /dev/null ||
-        die "the export holds no evidence of the child's sheet"
-    call DeleteProfile < <(PROFILE=$child jq -cn '{profile_id: env.PROFILE}')
-    expect DeleteProfile
-    call GetAccount <<< '{}'
-    expect GetAccount
-    CHILD=$child jq -e 'all(.account.profiles[]?; .profile_id != env.CHILD)' "$work/answer.json" > /dev/null ||
-        die "GetAccount still holds the child's profile after DeleteProfile"
-    echo "$who: a child's sheet of $course is read and solved on the stub, with its evidence, and the child is deleted"
+        call GetAccount <<< '{}'
+        expect GetAccount
+        CHILD=$child jq -e 'all(.account.profiles[]?; .profile_id != env.CHILD)' "$work/answer.json" > /dev/null ||
+            die "GetAccount still holds the child's profile after DeleteProfile"
+        echo "$who: a child's sheet of $course is read and solved on the stub, with its evidence, and the child is deleted"
+    fi
 
     # What the account's counters hold, over their family days, by the export: of two runs one after
     # the other, the difference is what the second spent.
@@ -808,9 +828,8 @@ check() {
     stop_serve
     clean "$work/stub.log"
     ! grep -qF -- "$praise" "$work/stub.log" || die "stub.log holds the words after a correct answer"
-    ! grep -qF -- "$request" "$work/stub.log" || die "stub.log holds the code of the consent's request"
     ! grep -qF -- "$signed" "$work/stub.log" || die "stub.log holds the token of the first sign-in"
-    echo "$who: the stub's log holds neither the praise nor the code of the request"
+    echo "$who: the stub's log holds neither the praise nor the first token"
 
     # The job after a rollout, on the database itself: it deletes the rows of the modules the
     # index no longer names, and asks what is open on the versions the image no longer gives, of
@@ -837,10 +856,6 @@ app_done() {
     fi
     if [[ -f $work/serve.log ]]; then
         if (clean "$work/serve.log" "$app_uid"); then echo "dev-app: the log is clean"; else failed=1; fi
-        if [[ -n ${request:-} ]] && grep -qF -- "$request" "$work/serve.log"; then
-            echo "dev: serve.log holds the code of the consent's request" >&2
-            failed=1
-        fi
     fi
     rm -rf "$work"
     ((failed == 0)) || exit 1
@@ -896,10 +911,9 @@ app() {
     # The server's log goes to the terminal as well, as `just dev serve` shows it. On the stub its facts
     # are the check's own for its server on the stub, which admit a child's reading too, so that app
     # walks the sheets of the synthetic child: nothing reaches a provider on the stub. On
-    # the models they are the dev file's (app_mode). The scans of
-    # parents' forms go to a folder of this run, as the check's do, and none stays behind it.
+    # the models they are the dev file's (app_mode).
     echo "dev-app: serve, $app_on"
-    API_PACKAGES_DIR="$work/packages" API_CONSENT_FORMS_DIR="$work/forms" PORT=8080 \
+    API_PACKAGES_DIR="$work/packages" PORT=8080 \
         "$binary" serve > "$work/serve.log" 2>&1 &
     serve_pid=$!
     tail -f --pid="$serve_pid" "$work/serve.log" &

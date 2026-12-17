@@ -27,12 +27,13 @@ func (w *world) askConsent(t *testing.T, ctx context.Context, key string, age in
 	t.Helper()
 	res, err := w.client.RequestChildConsent(ctx, &v1.RequestChildConsentRequest{
 		IdempotencyKey: key, AgeYears: ptr(age), Country: country,
-		ParentConsentText: legal.Spec().On(w.clock.Now()).Refs(legal.ParentConsent)[0],
+		ParentConsentText: w.texts.On(w.clock.Now()).Refs(legal.ParentConsent)[0], ParentStated: true,
 	})
 	return res.GetConsent(), err
 }
 
-// confirm confirms a consent, as the operator does.
+// confirm confirms a consent in the database, as a learner's own consent given
+// does.
 func (w *world) confirm(t *testing.T, consentID string) {
 	t.Helper()
 	if _, err := w.pool.Exec(t.Context(), `UPDATE consents SET state = 'confirmed', confirmed_at = now(), method = 'synthetic'
@@ -41,7 +42,10 @@ func (w *world) confirm(t *testing.T, consentID string) {
 	}
 }
 
-func TestAConsentForAChildWaitsWithItsCategoryAndCountryAlone(t *testing.T) {
+// A consent for a child keeps its category and country alone: a parent's is
+// given at once by the owner's mark, with its method and the version of
+// parent-consent; the learner's own waits for them.
+func TestAConsentForAChildHasItsCategoryAndCountryAlone(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
@@ -52,26 +56,29 @@ func TestAConsentForAChildWaitsWithItsCategoryAndCountryAlone(t *testing.T) {
 		category string
 		giver    v1.ConsentGiver
 	}{{0, "under_13", v1.ConsentGiver_CONSENT_GIVER_PARENT}, {12, "under_13", v1.ConsentGiver_CONSENT_GIVER_PARENT},
-		{13, "from_consent_to_18", v1.ConsentGiver_CONSENT_GIVER_LEARNER}, {17, "from_consent_to_18", v1.ConsentGiver_CONSENT_GIVER_LEARNER}} {
+		{17, "from_consent_to_18", v1.ConsentGiver_CONSENT_GIVER_LEARNER}} {
 		got, err := w.askConsent(t, ctx, "key-"+tc.category+string(rune('a'+tc.age)), tc.age, "US")
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := &v1.ChildConsent{ConsentId: got.GetConsentId(), AgeCategory: tc.category, Country: "US",
-			State: v1.ConsentState_CONSENT_STATE_WAITING, Giver: tc.giver, RequestCode: got.GetRequestCode()}
+			State: v1.ConsentState_CONSENT_STATE_WAITING, Giver: tc.giver}
 		if tc.giver == v1.ConsentGiver_CONSENT_GIVER_PARENT {
-			want.Form = v1.FormState_FORM_STATE_NOT_SENT
-			if len(got.GetRequestCode()) != 11 || got.GetRequestCode()[5] != '-' {
-				t.Errorf("a parent's consent has the code %q, want ABCDE-FGHJK", got.GetRequestCode())
-			}
+			want.State, want.Method = v1.ConsentState_CONSENT_STATE_CONFIRMED, v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT
 		}
 		if !proto.Equal(got, want) {
 			t.Errorf("a consent at %d = %v, want %v", tc.age, got, want)
 		}
 	}
+	var parents int
+	if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM consents WHERE giver = 'parent' AND method = 'owner_statement'
+		AND text_version = $1 AND confirmed_at IS NOT NULL AND request_code IS NULL AND form_state IS NULL`,
+		w.texts.On(w.clock.Now()).Refs(legal.ParentConsent)[0].GetVersion()).Scan(&parents); err != nil || parents != 2 {
+		t.Errorf("parents' consents by the mark = %d, %v; want 2, each with its version and no code or form", parents, err)
+	}
 	account, err := w.client.GetAccount(ctx, &v1.GetAccountRequest{})
-	if err != nil || len(account.GetAccount().GetChildConsents()) != 4 || len(account.GetAccount().GetProfiles()) != 0 {
-		t.Errorf("GetAccount = %v, %v; want the four consents and no profile", account, err)
+	if err != nil || len(account.GetAccount().GetChildConsents()) != 3 || len(account.GetAccount().GetProfiles()) != 0 {
+		t.Errorf("GetAccount = %v, %v; want the three consents and no profile", account, err)
 	}
 }
 
@@ -99,7 +106,7 @@ func TestARepeatOfAConsentIsTheSameConsent(t *testing.T) {
 	}
 }
 
-func TestAConsentOfNoFormOrCountryIsRefused(t *testing.T) {
+func TestAConsentOfNoFormOrCountryOrMarkIsRefused(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
@@ -119,6 +126,10 @@ func TestAConsentOfNoFormOrCountryIsRefused(t *testing.T) {
 		_, err = w.askConsent(t, ctx, "k-"+country, 9, country)
 		refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_COUNTRY_NOT_ACCEPTED)
 	}
+	// A parent's consent with no mark is malformed.
+	_, err = w.client.RequestChildConsent(ctx, &v1.RequestChildConsentRequest{IdempotencyKey: "k-unmarked", AgeYears: ptr(int32(9)),
+		Country: "US", ParentConsentText: w.texts.On(w.clock.Now()).Refs(legal.ParentConsent)[0]})
+	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 	if n := w.count(t, "consents"); n != 0 {
 		t.Errorf("consents = %d, want none", n)
 	}
@@ -187,12 +198,56 @@ func holdsAge(value any, age int) bool {
 	return false
 }
 
+// A version of parent-consent before the first written for the owner's mark
+// asks for a signed form: a parent's consent under it is refused as not current
+// for the mark, and the learner's own, which takes no mark, goes, and so does
+// the age given again with the mark where a parent's consent stands, which
+// takes none.
+func TestAMarkUnderAVersionOfAFormIsRefused(t *testing.T) {
+	t.Parallel()
+
+	form := textsUpTo(t, 1)
+	w := newWorldWith(t, []account.Option{account.WithTexts(form)})
+	w.texts = form
+	w.allow(t, "US")
+	ctx := w.owner(t, "uid-owner")
+	_, err := w.askConsent(t, ctx, "k-child", 9, "US")
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_TEXT_NOT_CURRENT)
+	if teen, err := w.askConsent(t, ctx, "k-teen", 15, "US"); err != nil || teen.GetGiver() != v1.ConsentGiver_CONSENT_GIVER_LEARNER {
+		t.Errorf("the learner's own consent under version 1 = %v, %v; want it waiting", teen, err)
+	}
+	if n := w.count(t, "consents WHERE giver = 'parent'"); n != 0 {
+		t.Errorf("parents' consents = %d, want none", n)
+	}
+	child := w.childProfile(t, ctx, w.askChild(t, ctx, "k-made", 15, "US").GetConsentId())
+	if _, err := w.pool.Exec(t.Context(), `UPDATE consents SET giver = 'parent', state = 'confirmed', confirmed_at = now(),
+		method = 'owner_statement', age_category = 'under_13' WHERE profile_id = $1`, child.GetProfileId()); err != nil {
+		t.Fatal(err)
+	}
+	for _, age := range []int32{10, 16} {
+		res, err := w.client.RestateAge(ctx, &v1.RestateAgeRequest{ProfileId: child.GetProfileId(), IdempotencyKey: fmt.Sprint("k-", age),
+			AgeYears: ptr(age), Country: "US", ParentConsentText: form.On(w.clock.Now()).Refs(legal.ParentConsent)[0], ParentStated: true})
+		if err != nil || res.GetProfile().GetConsent().GetGiver() != v1.ConsentGiver_CONSENT_GIVER_PARENT {
+			t.Errorf("RestateAge to %d with the mark under version 1 = %v, %v; want the parent's consent standing", age, res, err)
+		}
+	}
+}
+
 func TestAChildsProfileIsMadeByItsConfirmedConsent(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
+	// A parent's consent that waits — one RestateAge asked without the mark —
+	// makes no profile.
+	var waiting string
+	if err := w.pool.QueryRow(t.Context(), `INSERT INTO consents (account_id, subject, state, age_category, country, giver)
+		SELECT id, 'child', 'waiting', 'under_13', 'US', 'parent' FROM accounts WHERE auth_uid = 'uid-owner' RETURNING id`).Scan(&waiting); err != nil {
+		t.Fatal(err)
+	}
+	_, err := w.client.CreateChildProfile(ctx, &v1.CreateChildProfileRequest{ConsentId: waiting, Settings: &v1.ProfileSettings{Pseudonym: ptr("Fox")}})
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
 	consent, err := w.askConsent(t, ctx, "key", 8, "US")
 	if err != nil {
 		t.Fatal(err)
@@ -201,10 +256,6 @@ func TestAChildsProfileIsMadeByItsConfirmedConsent(t *testing.T) {
 		res, err := w.client.CreateChildProfile(ctx, &v1.CreateChildProfileRequest{ConsentId: consent.GetConsentId(), Settings: settings})
 		return res.GetProfile(), err
 	}
-	_, err = create(&v1.ProfileSettings{Pseudonym: ptr("Fox")})
-	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
-
-	w.confirm(t, consent.GetConsentId())
 	_, err = create(&v1.ProfileSettings{})
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 	got, err := create(&v1.ProfileSettings{Pseudonym: ptr("Fox")})
@@ -216,7 +267,8 @@ func TestAChildsProfileIsMadeByItsConfirmedConsent(t *testing.T) {
 		ProfileId: got.GetProfileId(), Pseudonym: "Fox", AgeCategory: "under_13", Country: "US",
 		PresentationStyle: &v1.PresentationStyle{Voicing: &v1.Voicing{Enabled: &on, Speed: v1.VoicingSpeed_VOICING_SPEED_NORMAL}},
 		HintMode:          v1.HintMode_HINT_MODE_SHOW_WHERE,
-		Consent:           &v1.ProfileConsent{Giver: v1.ConsentGiver_CONSENT_GIVER_PARENT, Need: v1.ConsentNeed_CONSENT_NEED_NONE},
+		Consent: &v1.ProfileConsent{Giver: v1.ConsentGiver_CONSENT_GIVER_PARENT, Need: v1.ConsentNeed_CONSENT_NEED_NONE,
+			Method: v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT},
 	}
 	if !proto.Equal(got, want) {
 		t.Errorf("CreateChildProfile = %v\nwant %v", got, want)
@@ -232,8 +284,8 @@ func TestAChildsProfileIsMadeByItsConfirmedConsent(t *testing.T) {
 	_, err = create(&v1.ProfileSettings{Pseudonym: ptr("Fox")})
 	refusedAs(t, err, connect.CodeAlreadyExists, v1.Cause_CAUSE_ALREADY_EXISTS)
 	account, err := w.client.GetAccount(ctx, &v1.GetAccountRequest{})
-	if err != nil || len(account.GetAccount().GetProfiles()) != 1 || len(account.GetAccount().GetChildConsents()) != 0 {
-		t.Errorf("GetAccount = %v, %v; want the profile and no consent waiting", account, err)
+	if err != nil || len(account.GetAccount().GetProfiles()) != 1 || len(account.GetAccount().GetChildConsents()) != 1 {
+		t.Errorf("GetAccount = %v, %v; want the profile and the parent's consent that waits", account, err)
 	}
 	// "Ask before showing", which no screen has, is no setting of a child's:
 	// ignored, and given off.
@@ -254,7 +306,6 @@ func TestAConsentOfAnotherOrOfNoneIsNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.confirm(t, theirs.GetConsentId())
 	ctx := w.owner(t, "uid-owner")
 	for _, id := range []string{theirs.GetConsentId(), "00000000-0000-0000-0000-000000000000", strings.ToUpper(theirs.GetConsentId()), "not-a-uuid"} {
 		_, err := w.client.CreateChildProfile(ctx, &v1.CreateChildProfileRequest{ConsentId: id, Settings: &v1.ProfileSettings{Pseudonym: ptr("Fox")}})
@@ -272,7 +323,6 @@ func TestAChildsTupleNotWrittenLeavesNoProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.confirm(t, consent.GetConsentId())
 	w.ownerFails.Store(true)
 	_, err = w.client.CreateChildProfile(ctx, &v1.CreateChildProfileRequest{ConsentId: consent.GetConsentId(),
 		Settings: &v1.ProfileSettings{Pseudonym: ptr("Fox")}})
@@ -283,32 +333,27 @@ func TestAChildsTupleNotWrittenLeavesNoProfile(t *testing.T) {
 	}
 }
 
-// consentsLimit is the consents for a child that may wait under an account.
-const consentsLimit = account.WaitingConsentsMax
+// childrenLimit is how many children an account may have, by the contract.
+const childrenLimit = 3
 
-// Consents wait up to the limit: one more is CAUSE_TOO_MANY_CONSENTS, and a
-// repeat at the limit is still the same consent. A confirmed consent and
-// another account's do not count.
-func TestConsentsWaitUpToTheLimit(t *testing.T) {
+// An account has three children at most: its children's profiles and its
+// consents with no profile, waiting or confirmed, together, and the owner's
+// profile not among them. One more is CAUSE_TOO_MANY_CONSENTS, a repeat at the
+// limit is still the same consent, and a consent taken back frees its place.
+// Another account's children do not count.
+func TestChildrenUpToTheLimit(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
-	var last *v1.ChildConsent
-	for i := range consentsLimit + 1 {
-		consent, err := w.askConsent(t, ctx, fmt.Sprintf("key-%d", i), 8, "US")
-		if err != nil {
-			t.Fatalf("consent %d: %v", i, err)
-		}
-		if i == 0 {
-			w.confirm(t, consent.GetConsentId())
-		}
-		last = consent
-	}
+	w.ownerProfile(t, ctx)
+	w.childProfile(t, ctx, w.askChild(t, ctx, "key-0", 8, "US").GetConsentId())
+	w.askChild(t, ctx, "key-1", 8, "US")
+	last := w.askChild(t, ctx, "key-2", 15, "US")
 	_, err := w.askConsent(t, ctx, "key-over", 8, "US")
 	refusedAs(t, err, connect.CodeResourceExhausted, v1.Cause_CAUSE_TOO_MANY_CONSENTS)
-	again, err := w.askConsent(t, ctx, fmt.Sprintf("key-%d", consentsLimit), 8, "US")
+	again, err := w.askConsent(t, ctx, "key-2", 15, "US")
 	if err != nil || !proto.Equal(again, last) {
 		t.Errorf("the repeat at the limit = %v, %v; want the same consent, %v", again, err, last)
 	}
@@ -316,9 +361,14 @@ func TestConsentsWaitUpToTheLimit(t *testing.T) {
 	if _, err := w.askConsent(t, other, "key-0", 8, "US"); err != nil {
 		t.Errorf("another account's consent: %v", err)
 	}
-	if n := w.count(t, "consents WHERE state = 'waiting'"); n != consentsLimit+1 {
-		t.Errorf("consents waiting = %d, want %d", n, consentsLimit+1)
+	if _, err := w.client.CancelChildConsent(ctx, &v1.CancelChildConsentRequest{ConsentId: last.GetConsentId()}); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := w.askConsent(t, ctx, "key-freed", 8, "US"); err != nil {
+		t.Errorf("a consent in the place freed: %v", err)
+	}
+	_, err = w.askConsent(t, ctx, "key-over-again", 8, "US")
+	refusedAs(t, err, connect.CodeResourceExhausted, v1.Cause_CAUSE_TOO_MANY_CONSENTS)
 }
 
 // Requests beside each other at the limit go one after the other on the
@@ -329,7 +379,7 @@ func TestConsentsAskedTogetherKeepToTheLimit(t *testing.T) {
 	w := newWorld(t)
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
-	for i := range consentsLimit - 1 {
+	for i := range childrenLimit - 1 {
 		if _, err := w.askConsent(t, ctx, fmt.Sprintf("key-%d", i), 8, "US"); err != nil {
 			t.Fatal(err)
 		}
@@ -353,12 +403,12 @@ func TestConsentsAskedTogetherKeepToTheLimit(t *testing.T) {
 		}
 		refusedAs(t, err, connect.CodeResourceExhausted, v1.Cause_CAUSE_TOO_MANY_CONSENTS)
 	}
-	if n := w.count(t, "consents"); taken != 1 || n != consentsLimit {
-		t.Errorf("%d took a place and %d consents wait, want 1 and %d", taken, n, consentsLimit)
+	if n := w.count(t, "consents"); taken != 1 || n != childrenLimit {
+		t.Errorf("%d took a place and %d consents are there, want 1 and %d", taken, n, childrenLimit)
 	}
 }
 
-// countFails is the database with the count of the consents that wait failing in
+// countFails is the database with the count of the children failing in
 // every transaction, and every other statement as it is.
 type countFails struct{ *pgxpool.Pool }
 
@@ -385,7 +435,7 @@ func (t countFailsTx) QueryRow(ctx context.Context, sql string, args ...any) pgx
 	return t.Tx.QueryRow(ctx, sql, args...)
 }
 
-// A count of the consents that fails is a failure, and leaves no consent.
+// A count of the children that fails is a failure, and leaves no consent.
 func TestAConsentWhoseCountFailsIsAFailure(t *testing.T) {
 	t.Parallel()
 

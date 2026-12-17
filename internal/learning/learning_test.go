@@ -338,15 +338,17 @@ func (w *world) learner(t *testing.T) learner {
 }
 
 // child is a child's profile of the account, of category, with its consent
-// confirmed or with none, written straight to the database.
+// confirmed or with none, written straight to the database: the learner's own
+// from the age of digital consent, a parent's below it.
 func (w *world) child(t *testing.T, l learner, category string, confirmed bool) string {
 	t.Helper()
 	id := w.id(t, `INSERT INTO profiles
 		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
 		VALUES ($1, false, 'Fox', $2, 'US', true, 'by_steps', true) RETURNING id`, l.accountID, category)
 	if confirmed {
-		w.exec(t, `INSERT INTO consents (account_id, profile_id, subject, state, age_category, country, confirmed_at)
-			VALUES ($1, $2, 'child', 'confirmed', $3, 'US', now())`, l.accountID, id, category)
+		w.exec(t, `INSERT INTO consents (account_id, profile_id, subject, state, age_category, country, confirmed_at, giver)
+			VALUES ($1, $2, 'child', 'confirmed', $3, 'US', now(),
+				CASE WHEN $3 = 'from_consent_to_18' THEN 'learner' ELSE 'parent' END)`, l.accountID, id, category)
 	}
 	if err := w.rights.WriteOwner(t.Context(), l.accountID, id); err != nil {
 		t.Fatal(err)

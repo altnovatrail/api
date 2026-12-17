@@ -365,6 +365,60 @@ func TestAMarkedAccountIsGoneOnEveryRequest(t *testing.T) {
 	}
 }
 
+// A deactivated account, and a deactivated child's profile, are refused
+// "deactivated" but for what the contract leaves open, which reaches its
+// handler.
+func TestADeactivatedAccountOrProfileGoesOnlyWhereOpen(t *testing.T) {
+	w := newWorld(t, time.Second)
+	p := w.person(t, "uid-paused")
+	var child string
+	if err := w.pool.QueryRow(t.Context(), `INSERT INTO profiles
+		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing, deactivated_at)
+		VALUES ($1, false, 'Fox', 'under_13', 'US', false, 'self', false, now()) RETURNING id`, p.accountID).Scan(&child); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.rights.WriteOwner(t.Context(), p.accountID, child); err != nil {
+		t.Fatal(err)
+	}
+	ctx := func() context.Context { return as(t, p.token) }
+
+	// The child's profile alone: refused on it, open on the owner's.
+	_, err := w.client.UpdateProfile(ctx(), &v1.UpdateProfileRequest{ProfileId: child})
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_DEACTIVATED)
+	if _, err := w.client.UpdateProfile(ctx(), &v1.UpdateProfileRequest{ProfileId: p.profileID}); err != nil {
+		t.Errorf("UpdateProfile of the owner's = %v, want it to go", err)
+	}
+	if _, err := w.client.DeleteProfile(ctx(), &v1.DeleteProfileRequest{ProfileId: child}); err != nil {
+		t.Errorf("DeleteProfile of the deactivated = %v, want it open", err)
+	}
+
+	// The whole account.
+	if _, err := w.pool.Exec(t.Context(), `UPDATE accounts SET deactivated_at = now() WHERE id = $1`, p.accountID); err != nil {
+		t.Fatal(err)
+	}
+	_, n := w.accounts.last()
+	for _, call := range []func() error{
+		func() error { _, err := w.client.GetAccount(ctx(), &v1.GetAccountRequest{}); return err },
+		func() error { _, err := w.client.DeleteAccount(ctx(), &v1.DeleteAccountRequest{}); return err },
+	} {
+		if err := call(); err != nil {
+			t.Errorf("a request left open = %v, want it to reach its handler", err)
+		}
+	}
+	for _, call := range []func() error{
+		func() error { _, err := w.client.CreateAccount(ctx(), &v1.CreateAccountRequest{}); return err },
+		func() error {
+			_, err := w.client.UpdateProfile(ctx(), &v1.UpdateProfileRequest{ProfileId: p.profileID})
+			return err
+		},
+	} {
+		refusedAs(t, call(), connect.CodeFailedPrecondition, v1.Cause_CAUSE_DEACTIVATED)
+	}
+	if _, m := w.accounts.last(); m != n+2 {
+		t.Errorf("%d requests reached the handlers, want the 2 left open", m-n)
+	}
+}
+
 // A UID with no account may only create one: anything else is "no access".
 func TestAUIDWithNoAccountMayOnlyCreateOne(t *testing.T) {
 	w := newWorld(t, time.Second)

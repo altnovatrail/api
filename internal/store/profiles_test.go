@@ -163,9 +163,9 @@ func TestTheDateOfAProfilesActivityIsWrittenOnceADay(t *testing.T) {
 	if err := store.TouchProfile(ctx, pool, profileID); err != nil {
 		t.Fatal(err)
 	}
-	there, activeOn, err := store.ProfileOf(ctx, pool, id, profileID)
-	if err != nil || !there || activeOn.Year() == 2026 && activeOn.YearDay() == 1 {
-		t.Fatalf("ProfileOf = %v, %v, %v; want today", there, activeOn, err)
+	mark, err := store.ProfileOf(ctx, pool, id, profileID)
+	if err != nil || !mark.There || mark.ActiveOn.Year() == 2026 && mark.ActiveOn.YearDay() == 1 {
+		t.Fatalf("ProfileOf = %+v, %v; want today", mark, err)
 	}
 	var before, after string
 	if err := pool.QueryRow(ctx, `SELECT xmin::text FROM profiles WHERE id = $1`, profileID).Scan(&before); err != nil {
@@ -191,14 +191,11 @@ func TestAChildsProfileIsMadeOfItsConsent(t *testing.T) {
 	var waiting store.ChildConsent
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		var err error
-		waiting, err = store.AskChildConsent(ctx, tx, id, store.NewConsent{AgeCategory: "under_13", Country: "US", Applied: 13, Giver: store.GiverParent, RequestCode: "ABCDE-FGHJK"})
+		waiting, err = store.AskChildConsent(ctx, tx, id, store.NewConsent{AgeCategory: "under_13", Country: "US", Applied: 13, Giver: store.GiverParent})
 		return err
 	})
-	if err != nil || waiting.ID == "" || waiting.State != store.ConsentWaiting {
-		t.Fatalf("CreateChildConsent = %+v, %v; want one that waits", waiting, err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE consents SET state = 'confirmed', confirmed_at = now(), method = 'synthetic'`); err != nil {
-		t.Fatal(err)
+	if err != nil || waiting.ID == "" || waiting.State != store.ConsentConfirmed {
+		t.Fatalf("AskChildConsent = %+v, %v; want a parent's confirmed at once", waiting, err)
 	}
 	var created store.Profile
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {

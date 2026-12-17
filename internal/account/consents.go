@@ -2,8 +2,6 @@ package account
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"time"
 
@@ -25,49 +23,25 @@ const (
 	oldestAge   = 17
 )
 
-// waitingConsentsMax is how many consents for a child may wait under an account
-// with no profile: a family needs a few, not hundreds, and each request with a
-// new key makes a row and a key's record. The slow fingerprint of a request is
-// worked out before the count, so the limit bounds the rows, not that work. The
-// number is api's.
-const waitingConsentsMax = 10
+// childrenMax is how many children an account may have, by the contract: its
+// children's profiles and its consents for a child with no profile together.
+const childrenMax = 3
 
-// The scan of a form: up to 10 MiB, a photo or a PDF.
-const maxForm = 10 << 20
+// markedFrom is the first version of parent-consent written for the owner's
+// mark, the first with no form: a version before it asks for a signed form,
+// and a consent recorded under it by the mark would stand on terms never met.
+// A self-hosted copy numbers its texts by the same rule.
+const markedFrom = 2
 
-var formTypes = map[string]bool{"image/jpeg": true, "image/png": true, "application/pdf": true}
-
-// codeTries is how many codes of a request are drawn before the request fails:
-// 32^10 codes leave a second draw all but never needed.
-const codeTries = 4
-
-// crockford is the alphabet of Crockford's base32, which leaves out I, L, O
-// and U.
-const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-
-// requestCode is a code of a parent's request: ten characters of Crockford's
-// base32 in two groups of five, ABCDE-FGHJK.
-func requestCode() string {
-	var b [10]byte
-	_, _ = rand.Read(b[:])
-	code := make([]byte, 0, 11)
-	for i, c := range b {
-		if i == 5 {
-			code = append(code, '-')
-		}
-		code = append(code, crockford[c%32])
-	}
-	return string(code)
-}
-
-// RequestChildConsent records a consent for a child that waits, with the
-// category worked out of the age and the country by the table of the age of
-// digital consent; the age in years lives in this request's memory alone. Below
-// the age of the country the consent is a parent's, by a code of its request;
-// from it, the learner's own. The request names the current version of
-// parent-consent whoever gives it, on the day of its time in UTC. A repeat
-// under its key is the same consent, at the limit and past the day of a new
-// version too, since the limit and the texts are checked after the key.
+// RequestChildConsent records a consent for a child, with the category worked
+// out of the age and the country by the table of the age of digital consent;
+// the age in years lives in this request's memory alone. Below the age of the
+// country the consent is a parent's, given at once by the owner's mark under a
+// version of parent-consent written for it; from it, the learner's own, which
+// waits. The request names the current version of parent-consent whoever gives
+// it, on the day of its time in UTC. A repeat under its key is the same
+// consent, at the limit and past the day of a new version too, since the limit
+// and the texts are checked after the key.
 func (s *Service) RequestChildConsent(ctx context.Context, req *v1.RequestChildConsentRequest) (*v1.RequestChildConsentResponse, error) {
 	if req.AgeYears == nil || req.GetAgeYears() < youngestAge || req.GetAgeYears() > oldestAge {
 		return nil, rpc.Malformed("age_years")
@@ -75,7 +49,7 @@ func (s *Service) RequestChildConsent(ctx context.Context, req *v1.RequestChildC
 	if !s.ages.Country(req.GetCountry()) {
 		return nil, rpc.Malformed("country")
 	}
-	return keyedOnce(ctx, s, apiv1connect.AccountServiceRequestChildConsentProcedure, req, true,
+	return keyedOnce(ctx, s, apiv1connect.AccountServiceRequestChildConsentProcedure, req,
 		func(tx pgx.Tx, accountID string, now time.Time) (*v1.RequestChildConsentResponse, error) {
 			if !s.texts.On(now).NamesOne(req.GetParentConsentText(), legal.ParentConsent) {
 				return nil, textNotCurrent(ctx)
@@ -83,19 +57,22 @@ func (s *Service) RequestChildConsent(ctx context.Context, req *v1.RequestChildC
 			if err := accepted(ctx, tx, req.GetCountry()); err != nil {
 				return nil, err
 			}
-			waiting, err := store.WaitingConsents(ctx, tx, accountID)
-			if err != nil {
-				return nil, err
-			}
-			if waiting >= waitingConsentsMax {
-				return nil, rpc.Refuse(ctx, connect.CodeResourceExhausted, v1.Cause_CAUSE_TOO_MANY_CONSENTS)
-			}
 			category, applied := s.ages.Category(int(req.GetAgeYears()), req.GetCountry(), now)
 			c := store.NewConsent{AgeCategory: category, Country: req.GetCountry(), Applied: applied, Giver: store.GiverLearner}
 			if consentage.ParentConsents(category) {
+				if err := s.marked(ctx, req.GetParentStated(), req.GetParentConsentText()); err != nil {
+					return nil, err
+				}
 				c.Giver, c.TextVersion = store.GiverParent, textVersion(req.GetParentConsentText())
 			}
-			made, err := s.askConsent(ctx, tx, accountID, c)
+			children, err := store.Children(ctx, tx, accountID)
+			if err != nil {
+				return nil, err
+			}
+			if children >= childrenMax {
+				return nil, rpc.Refuse(ctx, connect.CodeResourceExhausted, v1.Cause_CAUSE_TOO_MANY_CONSENTS)
+			}
+			made, err := store.AskChildConsent(ctx, tx, accountID, c)
 			if err != nil {
 				return nil, err
 			}
@@ -103,19 +80,17 @@ func (s *Service) RequestChildConsent(ctx context.Context, req *v1.RequestChildC
 		})
 }
 
-// askConsent records the consent c, with a code of its own when it is a
-// parent's: a code another waiting consent has is drawn again.
-func (s *Service) askConsent(ctx context.Context, tx pgx.Tx, accountID string, c store.NewConsent) (store.ChildConsent, error) {
-	for range codeTries {
-		if c.Giver == store.GiverParent {
-			c.RequestCode = requestCode()
-		}
-		made, err := store.AskChildConsent(ctx, tx, accountID, c)
-		if !errors.Is(err, store.ErrCodeTaken) {
-			return made, err
-		}
+// marked checks a parent's consent given by the owner's mark: the mark is there,
+// or the request is malformed; and the version of parent-consent it is given
+// under, the current one, is written for it, or the text is not current for it.
+func (s *Service) marked(ctx context.Context, stated bool, text *v1.LegalTextRef) error {
+	switch {
+	case !stated:
+		return rpc.Malformed("parent_stated")
+	case text.GetVersion() < markedFrom:
+		return textNotCurrent(ctx)
 	}
-	return store.ChildConsent{}, errors.New("account: no code of a request was free")
+	return nil
 }
 
 func textVersion(ref *v1.LegalTextRef) *int32 {
@@ -166,87 +141,10 @@ func (s *Service) CreateChildProfile(ctx context.Context, req *v1.CreateChildPro
 	return &v1.CreateChildProfileResponse{Profile: s.profile(p)}, nil
 }
 
-// SendConsentForm keeps the scan of the signed form of a parent's consent that
-// waits — the account's own, or one a profile waits for — in the operator's
-// store, apart from the database, where the operator checks it against the code
-// and confirms the consent. A new scan takes the place of the one before. With
-// no store configured, the request is refused unavailable. A repeat under its
-// key gives the same consent, with the form it sent; the key's fingerprint is
-// fast, as the scan carries no PIN and no age.
-func (s *Service) SendConsentForm(ctx context.Context, req *v1.SendConsentFormRequest) (*v1.SendConsentFormResponse, error) {
-	switch {
-	case !store.CanonicalID(req.GetConsentId()):
-		return nil, notFound(ctx)
-	case len(req.GetForm()) == 0 || len(req.GetForm()) > maxForm:
-		return nil, rpc.Malformed("form")
-	case !formTypes[req.GetMediaType()]:
-		return nil, rpc.Malformed("media_type")
-	case s.forms == nil:
-		return nil, connect.NewError(connect.CodeUnavailable, "no store of the forms is configured")
-	}
-	caller, _ := rpc.CallerFrom(ctx)
-	object, err := s.sendScan(ctx, caller.AccountID, req)
-	if err != nil {
-		return nil, refusedProfile(ctx, err)
-	}
-	return keyedOnce(ctx, s, apiv1connect.AccountServiceSendConsentFormProcedure, req, false,
-		func(tx pgx.Tx, accountID string, now time.Time) (*v1.SendConsentFormResponse, error) {
-			c, err := store.ConsentFor(ctx, tx, accountID, req.GetConsentId())
-			switch {
-			case err != nil:
-				return nil, err
-			case c.Giver != store.GiverParent:
-				return nil, store.ErrNoConsent
-			case c.State == store.ConsentConfirmed:
-				return nil, alreadyExists(ctx)
-			}
-			if object == "" {
-				return nil, errors.New("account: the consent waited for its form only after its scan was refused")
-			}
-			if err := store.SendForm(ctx, tx, c, object); err != nil {
-				return nil, err
-			}
-			c.FormState = store.FormSent
-			return &v1.SendConsentFormResponse{Consent: childConsent(c.ChildConsent)}, nil
-		})
-}
-
-// sendScan puts the scan of the request in the store of the forms, out of every
-// transaction, at an object of its own, which it pends first: a scan whose
-// request fails after it went is erased by the daily job, and no upload holds
-// the account. A consent that takes no form gives no object, and the request
-// under its key answers as its record or its refusal says.
-func (s *Service) sendScan(ctx context.Context, accountID string, req *v1.SendConsentFormRequest) (string, error) {
-	var suffix [8]byte
-	_, _ = rand.Read(suffix[:])
-	object := req.GetConsentId() + "-" + hex.EncodeToString(suffix[:])
-	sendable := false
-	err := store.WriteUnderAccount(ctx, s.db, accountID, func(tx pgx.Tx) error {
-		c, err := store.ConsentFor(ctx, tx, accountID, req.GetConsentId())
-		switch {
-		case errors.Is(err, store.ErrNoConsent):
-			return nil
-		case err != nil:
-			return err
-		case c.Giver != store.GiverParent || c.State != store.ConsentWaiting:
-			return nil
-		}
-		sendable = true
-		return store.PendForm(ctx, tx, object, req.GetMediaType(), s.now())
-	})
-	if err != nil || !sendable {
-		return "", err
-	}
-	if err := s.forms.Put(ctx, object, req.GetForm(), req.GetMediaType()); err != nil {
-		return "", err
-	}
-	return object, nil
-}
-
 // CancelChildConsent takes back a consent for a child that has no profile: one
-// that waits is erased with its form — the daily job erases the scan —, one
-// confirmed leaves its minimal record and its form for their term. A consent
-// not there is CAUSE_NOT_FOUND, which is the answer to a repeat too.
+// that waits is erased, one confirmed leaves its minimal record for its term,
+// and either frees its place among the children. A consent not there is
+// CAUSE_NOT_FOUND, which is the answer to a repeat too.
 func (s *Service) CancelChildConsent(ctx context.Context, req *v1.CancelChildConsentRequest) (*v1.CancelChildConsentResponse, error) {
 	if !store.CanonicalID(req.GetConsentId()) {
 		return nil, notFound(ctx)
@@ -266,23 +164,26 @@ func (s *Service) CancelChildConsent(ctx context.Context, req *v1.CancelChildCon
 }
 
 // GiveOwnConsent gives the learner's own consent at their profile, to the
-// current version of teen-consent: a profile below the age of digital consent,
-// whose consent an adult gives, is CAUSE_ADULT_NEEDED. A consent given already
-// is the answer, as a repeat's.
+// current version of teen-consent, and at a profile whose parent's consent
+// awaits it, in that consent's place: a profile below the age of digital
+// consent, whose consent an adult gives, is CAUSE_ADULT_NEEDED. A consent given
+// already is the answer, as a repeat's.
 func (s *Service) GiveOwnConsent(ctx context.Context, req *v1.GiveOwnConsentRequest) (*v1.GiveOwnConsentResponse, error) {
 	caller, _ := rpc.CallerFrom(ctx)
 	var p store.Profile
 	err := store.WriteUnderAccount(ctx, s.db, caller.AccountID, func(tx pgx.Tx) error {
 		c, err := s.consentOf(ctx, tx, caller.AccountID, req.GetProfileId())
-		switch {
-		case err != nil:
+		if err != nil {
 			return err
-		case c.Giver != store.GiverLearner:
+		}
+		asked := c.Giver == store.GiverLearner && c.State == store.ConsentWaiting || c.AwaitsOwn()
+		switch {
+		case c.Giver != store.GiverLearner && !c.AwaitsOwn():
 			return adultNeeded(ctx)
-		case c.State == store.ConsentWaiting && !s.texts.On(s.now()).NamesOne(req.GetText(), legal.TeenConsent):
+		case asked && !s.texts.On(s.now()).NamesOne(req.GetText(), legal.TeenConsent):
 			return textNotCurrent(ctx)
-		case c.State == store.ConsentWaiting:
-			if _, err := store.GiveOwnConsent(ctx, tx, c.ProfileID, textVersion(req.GetText())); err != nil {
+		case asked:
+			if _, err := store.GiveOwnConsent(ctx, tx, c, textVersion(req.GetText())); err != nil {
 				return err
 			}
 		}
@@ -304,7 +205,7 @@ func (s *Service) WithdrawOwnConsent(ctx context.Context, req *v1.WithdrawOwnCon
 	caller, _ := rpc.CallerFrom(ctx)
 	err := store.WriteUnderAccount(ctx, s.db, caller.AccountID, func(tx pgx.Tx) error {
 		c, err := s.consentOf(ctx, tx, caller.AccountID, req.GetProfileId())
-		if err == nil && c.Giver != store.GiverLearner {
+		if err == nil && c.Giver != store.GiverLearner && !c.AwaitsOwn() {
 			return adultNeeded(ctx)
 		}
 		return err
@@ -321,8 +222,10 @@ func (s *Service) WithdrawOwnConsent(ctx context.Context, req *v1.WithdrawOwnCon
 // RestateAge gives the age of a profile again — after CAUSE_AGE_NEEDED, at the
 // yearly check, or with a new country — and works out its category anew by the
 // table, keeping the age nowhere. A category whose consent another gives leaves
-// the profile waiting for it: the learner's own, or a parent's by a new code;
-// the consent before is kept as its minimal record. The owner's profile gives
+// the profile waiting for it: the learner's own, or a parent's, which the
+// owner's mark in the request gives at once; the consent before is kept as its
+// minimal record. A parent's consent given stays in force for a learner who
+// reached the age, and the profile awaits their own. The owner's profile gives
 // its country alone. A repeat under its key is the same profile; the
 // fingerprint is slow, as the request carries the age.
 func (s *Service) RestateAge(ctx context.Context, req *v1.RestateAgeRequest) (*v1.RestateAgeResponse, error) {
@@ -332,7 +235,7 @@ func (s *Service) RestateAge(ctx context.Context, req *v1.RestateAgeRequest) (*v
 	if !s.ages.Country(req.GetCountry()) {
 		return nil, rpc.Malformed("country")
 	}
-	return keyedOnce(ctx, s, apiv1connect.AccountServiceRestateAgeProcedure, req, true,
+	return keyedOnce(ctx, s, apiv1connect.AccountServiceRestateAgeProcedure, req,
 		func(tx pgx.Tx, accountID string, now time.Time) (*v1.RestateAgeResponse, error) {
 			if !s.texts.On(now).NamesOne(req.GetParentConsentText(), legal.ParentConsent) {
 				return nil, textNotCurrent(ctx)
@@ -357,14 +260,26 @@ func (s *Service) RestateAge(ctx context.Context, req *v1.RestateAgeRequest) (*v
 				if consentage.ParentConsents(r.AgeCategory) {
 					giver = store.GiverParent
 				}
-				if giver != c.Giver || c.State == store.ConsentWaiting && giver == store.GiverParent {
+				stated := giver == store.GiverParent && req.GetParentStated()
+				switch {
+				case giver == store.GiverLearner && c.Giver == store.GiverParent && c.State == store.ConsentConfirmed:
+					// A parent's consent given stands until the learner who reached
+					// the age gives their own in its place.
+				case giver != c.Giver, stated && c.State == store.ConsentWaiting:
+					// A parent's consent that waits takes the mark when it comes, and
+					// waits on without it.
 					r.Giver = giver
 				}
-				if giver == store.GiverParent {
-					r.TextVersion = textVersion(req.GetParentConsentText())
+				// The mark is taken, and its text checked, only for the parent's
+				// consent it gives: one that stands needs none.
+				if stated && r.Giver == store.GiverParent {
+					if err := s.marked(ctx, true, req.GetParentConsentText()); err != nil {
+						return nil, err
+					}
+					r.Stated, r.TextVersion = true, textVersion(req.GetParentConsentText())
 				}
 			}
-			if err := s.restate(ctx, tx, c, r); err != nil {
+			if err := store.RestateAge(ctx, tx, c, r); err != nil {
 				return nil, err
 			}
 			p, err := store.ProfileWithConsent(ctx, tx, accountID, c.ProfileID)
@@ -373,19 +288,6 @@ func (s *Service) RestateAge(ctx context.Context, req *v1.RestateAgeRequest) (*v
 			}
 			return &v1.RestateAgeResponse{Profile: s.profile(p)}, nil
 		})
-}
-
-// restate writes r, with a code of its own when it asks a parent's consent.
-func (s *Service) restate(ctx context.Context, tx pgx.Tx, c store.Consent, r store.Restated) error {
-	for range codeTries {
-		if r.Giver == store.GiverParent {
-			r.RequestCode = requestCode()
-		}
-		if err := store.RestateAge(ctx, tx, c, r); !errors.Is(err, store.ErrCodeTaken) {
-			return err
-		}
-	}
-	return errors.New("account: no code of a request was free")
 }
 
 // SetWorkStorage switches the storage of the learner's works on the server on
@@ -423,6 +325,16 @@ func (s *Service) SetWorkStorage(ctx context.Context, req *v1.SetWorkStorageRequ
 			return rpc.Refuse(ctx, connect.CodePermissionDenied, v1.Cause_CAUSE_LEARNER_DECIDES)
 		case !learnerDecides && action == v1.Action_ACTION_LEARNING:
 			return adultNeeded(ctx)
+		}
+		// Switching it off is a consent's withdrawal, open to a deactivated
+		// profile; switching it on is not.
+		if req.GetEnabled() {
+			switch off, err := store.Deactivated(ctx, tx, caller.AccountID, c.ProfileID); {
+			case err != nil:
+				return err
+			case off:
+				return store.ErrDeactivated
+			}
 		}
 		giver, on, err := store.WorkStorageOn(ctx, tx, c.ProfileID)
 		if err != nil {
@@ -472,12 +384,14 @@ func (s *Service) consentOf(ctx context.Context, tx pgx.Tx, accountID, profileID
 }
 
 // need is what the profile of the consent c needs before its learning at now: a
-// parent's form, the learner's own consent, the age given again, or nothing.
+// parent's consent by the owner's mark, the learner's own consent — theirs that
+// waits, or in the place of a parent's once they reached the age —, the age
+// given again, or nothing.
 func (s *Service) need(c store.Consent, now time.Time) v1.ConsentNeed {
 	switch {
 	case c.State == store.ConsentWaiting && c.Giver == store.GiverParent:
 		return v1.ConsentNeed_CONSENT_NEED_PARENT
-	case c.State == store.ConsentWaiting:
+	case c.State == store.ConsentWaiting, c.AwaitsOwn():
 		return v1.ConsentNeed_CONSENT_NEED_OWN
 	case s.ages.AskAgain(c.AgeCategory, c.Applied, c.Country, now):
 		return v1.ConsentNeed_CONSENT_NEED_AGE
@@ -504,14 +418,17 @@ var givers = map[string]v1.ConsentGiver{
 	store.GiverLearner: v1.ConsentGiver_CONSENT_GIVER_LEARNER,
 }
 
-// formStates is the state of a parent's form, in the contract's words.
-var formStates = map[string]v1.FormState{
-	store.FormNotSent:     v1.FormState_FORM_STATE_NOT_SENT,
-	store.FormSent:        v1.FormState_FORM_STATE_SENT,
-	store.FormNotAccepted: v1.FormState_FORM_STATE_NOT_ACCEPTED,
+// methodOf is how a parent's consent was given, in the contract's words: the
+// owner's statement, or none at a consent that is not a parent's, that waits,
+// or that a method before it gave.
+func methodOf(c store.ChildConsent) v1.ConsentMethod {
+	if c.Giver == store.GiverParent && c.Method == store.ConsentByOwnerStatement {
+		return v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT
+	}
+	return v1.ConsentMethod_CONSENT_METHOD_UNSPECIFIED
 }
 
 func childConsent(c store.ChildConsent) *v1.ChildConsent {
 	return &v1.ChildConsent{ConsentId: c.ID, AgeCategory: c.AgeCategory, Country: c.Country, State: consentStates[c.State],
-		Giver: givers[c.Giver], RequestCode: c.RequestCode, Form: formStates[c.FormState]}
+		Giver: givers[c.Giver], Method: methodOf(c)}
 }

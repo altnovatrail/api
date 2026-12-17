@@ -23,6 +23,9 @@ type View struct {
 	// ChildConsents are the consents for a child that have no profile, by when
 	// they were asked for.
 	ChildConsents []ChildConsent
+	// Deactivation is the account's, with every profile in it: nil while it is
+	// not deactivated.
+	Deactivation *Deactivation
 }
 
 // Profile is a profile's row, with the contract's codes as the schema keeps
@@ -50,6 +53,9 @@ type Profile struct {
 	// GoalEnds is the ends of the profile's goals that the database holds, the
 	// newest first: those of 30 days, and older ones not yet deleted.
 	GoalEnds []GoalEnd
+	// Deactivation is a child's profile's own, nil while it has none: a profile
+	// of a deactivated account keeps it as it was.
+	Deactivation *Deactivation
 	// Consent is the profile's consent, which AccountView and ProfileWithConsent
 	// read.
 	Consent Consent
@@ -70,10 +76,10 @@ type ChildConsent struct {
 	State string
 	// Giver is who gives it: GiverOwner, GiverParent or GiverLearner.
 	Giver string
-	// RequestCode and FormState are a parent's: the code of the request and the
-	// state of the form.
-	RequestCode string
-	FormState   string
+	// Method is how a confirmed consent was given, ConsentByOwnerStatement or
+	// ConsentByLearner, or the method of one given before them; empty while it
+	// waits.
+	Method string
 	// Applied is the age of digital consent of the country on the day the age was
 	// given, by which the category was; 0 for the owner's.
 	Applied int
@@ -87,9 +93,9 @@ func AccountView(ctx context.Context, db TxBeginner, accountID string) (View, er
 	view := View{ID: accountID}
 	snapshot := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	err := pgx.BeginTxFunc(ctx, db, snapshot, func(tx pgx.Tx) error {
-		var deleting *time.Time
-		err := tx.QueryRow(ctx, `SELECT pin_hash IS NOT NULL, deleting_at FROM accounts WHERE id = $1`, accountID).
-			Scan(&view.PinSet, &deleting)
+		var deleting, deactivatedAt, deletionDue *time.Time
+		err := tx.QueryRow(ctx, `SELECT pin_hash IS NOT NULL, deleting_at, deactivated_at, deactivated_at + `+deactivationTerm+`
+			FROM accounts WHERE id = $1`, accountID).Scan(&view.PinSet, &deleting, &deactivatedAt, &deletionDue)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoAccount
@@ -98,6 +104,7 @@ func AccountView(ctx context.Context, db TxBeginner, accountID string) (View, er
 		case deleting != nil:
 			return ErrAccountDeleting
 		}
+		view.Deactivation = deactivation(deactivatedAt, deletionDue)
 		if view.Profiles, err = profiles(ctx, tx, accountID); err != nil {
 			return err
 		}

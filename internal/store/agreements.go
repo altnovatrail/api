@@ -7,86 +7,66 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/altnovatrail/api/internal/consentage"
 )
 
 // Who gives a consent: the owner of the account, of their own profile; a
-// parent, by a signed form; or the learner, from the age of digital consent of
-// their country.
+// parent, by the owner's mark under parent-consent; or the learner, from the age
+// of digital consent of their country.
 const (
 	GiverOwner   = "owner"
 	GiverParent  = "parent"
 	GiverLearner = "learner"
 )
 
-// The states of the form of a parent's consent.
+// How a consent was given, as its record and a child's minimal record keep it:
+// by the owner's statement — of their own profile, that they are 18 or older,
+// dated with the account; of a parent's consent, the mark under
+// parent-consent —, or by the learner's own consent.
 const (
-	FormNotSent     = "not_sent"
-	FormSent        = "sent"
-	FormNotAccepted = "not_accepted"
+	ConsentByOwnerStatement = "owner_statement"
+	ConsentByLearner        = "own_consent"
 )
-
-// How a consent for a child was checked, as its minimal record keeps it: a
-// parent's by the signed form, the learner's by their own consent.
-const (
-	ConsentBySignedForm = "signed_form"
-	ConsentByLearner    = "own_consent"
-)
-
-// ErrCodeTaken is a code of a request that another waiting consent has: the
-// caller draws another.
-var ErrCodeTaken = errors.New("store: the code of the request is taken")
 
 // NewConsent is a consent for a child as it is asked for: the category of the
 // learner, the country, the age of the country it was given by, who gives it,
-// and, for a parent's, the code of its request and the version of parent-consent.
+// and, for a parent's, the version of parent-consent.
 type NewConsent struct {
 	AgeCategory string
 	Country     string
 	Applied     int
 	Giver       string
-	RequestCode string
 	TextVersion *int32
 }
 
-// AskChildConsent records a consent for a child that waits, under the account:
-// with no pseudonym, no other field of the profile, and not the age in years. A
-// code of a request another waiting consent has is ErrCodeTaken, and tx can go
-// on: the insert runs in a savepoint of its own.
+// AskChildConsent records a consent for a child under the account, with no
+// pseudonym, no other field of the profile, and not the age in years: a
+// parent's confirmed at once, by the owner's statement; the learner's waiting
+// for them.
 func AskChildConsent(ctx context.Context, tx pgx.Tx, accountID string, c NewConsent) (ChildConsent, error) {
 	out := ChildConsent{AgeCategory: c.AgeCategory, Country: c.Country, State: ConsentWaiting, Giver: c.Giver,
-		RequestCode: c.RequestCode}
-	var code, form *string
+		Applied: c.Applied}
 	if c.Giver == GiverParent {
-		code, form, out.FormState = &c.RequestCode, ptr(FormNotSent), FormNotSent
+		out.State, out.Method = ConsentConfirmed, ConsentByOwnerStatement
 	}
-	err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
-		return sp.QueryRow(ctx, `INSERT INTO consents (account_id, subject, state, age_category, country, giver,
-				request_code, form_state, applied, text_version)
-			VALUES ($1, 'child', 'waiting', $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-			accountID, c.AgeCategory, c.Country, c.Giver, code, form, c.Applied, c.TextVersion).Scan(&out.ID)
-	})
-	var pgErr *pgconn.PgError
-	switch {
-	case errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == "consents_request_code":
-		return ChildConsent{}, ErrCodeTaken
-	case err != nil:
+	if err := tx.QueryRow(ctx, `INSERT INTO consents (account_id, subject, state, confirmed_at, method, age_category,
+			country, giver, applied, text_version)
+		VALUES ($1, 'child', $2, CASE WHEN $2 = 'confirmed' THEN now() END, nullif($3, ''), $4, $5, $6, $7, $8)
+		RETURNING id`,
+		accountID, out.State, out.Method, c.AgeCategory, c.Country, c.Giver, c.Applied, c.TextVersion).Scan(&out.ID); err != nil {
 		return ChildConsent{}, fmt.Errorf("store: record the consent: %w", err)
 	}
 	return out, nil
 }
 
-func ptr[T any](v T) *T { return &v }
-
 // consentColumns are the columns of a Consent, in scanConsent's order.
-const consentColumns = `id, age_category, country, state, profile_id, giver, coalesce(request_code, ''),
-	coalesce(form_state, ''), coalesce(applied, 0)`
+const consentColumns = `id, age_category, country, state, profile_id, giver, coalesce(method, ''), coalesce(applied, 0)`
 
 func scanConsent(row pgx.Row) (Consent, error) {
 	var c Consent
 	var profileID *string
-	err := row.Scan(&c.ID, &c.AgeCategory, &c.Country, &c.State, &profileID, &c.Giver, &c.RequestCode, &c.FormState,
-		&c.Applied)
+	err := row.Scan(&c.ID, &c.AgeCategory, &c.Country, &c.State, &profileID, &c.Giver, &c.Method, &c.Applied)
 	if profileID != nil {
 		c.ProfileID = *profileID
 	}
@@ -113,9 +93,9 @@ func ConsentOfProfile(ctx context.Context, tx pgx.Tx, accountID, profileID strin
 }
 
 // CancelChildConsent takes back the account's consent for a child with no
-// profile, and says whether there was one: one that waits is erased, with its
-// form; one confirmed leaves its minimal record and its form for their term.
-// Neither counts toward the limit after.
+// profile, and says whether there was one: one that waits is erased; one
+// confirmed leaves its minimal record for its term. Neither counts toward the
+// limit after.
 func CancelChildConsent(ctx context.Context, tx pgx.Tx, accountID, consentID string) (bool, error) {
 	if _, err := tx.Exec(ctx, fmt.Sprintf(minimalRecords, `id = $1 AND account_id = $2 AND profile_id IS NULL`),
 		consentID, accountID); err != nil {
@@ -129,45 +109,27 @@ func CancelChildConsent(ctx context.Context, tx pgx.Tx, accountID, consentID str
 	return tag.RowsAffected() == 1, nil
 }
 
-// PendForm records the object a scan is about to go to, before it goes: a row
-// of no consent, erased by the daily job today, so that a scan whose request
-// failed after it went is erased too, and none lies in the store unknown to the
-// database.
-func PendForm(ctx context.Context, db Querier, object, mediaType string, at time.Time) error {
-	if _, err := db.Exec(ctx, `INSERT INTO consent_forms (object, media_type, sent_at, keep_until)
-		VALUES ($1, $2, $3, ($3 AT TIME ZONE 'UTC')::date)`, object, mediaType, at); err != nil {
-		return fmt.Errorf("store: pend the form: %w", err)
-	}
-	return nil
+// AwaitsOwn says whether the consent is a parent's that stands for a learner
+// who reached the age of digital consent of their country: their profile waits
+// for their own consent, which takes its place, or for its withdrawal, which
+// deletes the profile. No other consent of a parent is of that category.
+func (c ChildConsent) AwaitsOwn() bool {
+	return c.Giver == GiverParent && c.State == ConsentConfirmed && c.AgeCategory == consentage.FromConsentTo18
 }
 
-// SendForm makes the scan at object, pended, the form of the consent c, a
-// parent's that waits, held, and the form sent; the scan it sent before is no
-// longer its form, and goes today.
-func SendForm(ctx context.Context, tx pgx.Tx, c Consent, object string) error {
-	if _, err := tx.Exec(ctx, `UPDATE consent_forms SET consent_id = NULL, keep_until = (now() AT TIME ZONE 'UTC')::date
-		WHERE consent_id = $1`, c.ID); err != nil {
-		return fmt.Errorf("store: let the form before go: %w", err)
+// GiveOwnConsent gives the learner's own consent of the profile c is the
+// consent of, held, to the version of teen-consent, and says whether the
+// profile waited for it: the learner's consent that waits is confirmed; a
+// parent's that awaits the learner's own gives way to it, a consent of its own
+// confirmed at once, as RestateAge replaces one.
+func GiveOwnConsent(ctx context.Context, tx pgx.Tx, c Consent, textVersion *int32) (bool, error) {
+	if c.AwaitsOwn() {
+		err := replaceConsent(ctx, tx, c, Restated{AgeCategory: c.AgeCategory, Country: c.Country, Applied: c.Applied,
+			Giver: GiverLearner, TextVersion: textVersion}, ConsentConfirmed, ConsentByLearner)
+		return err == nil, err
 	}
-	tag, err := tx.Exec(ctx, `UPDATE consent_forms SET consent_id = $2, keep_until = NULL WHERE object = $1 AND consent_id IS NULL`,
-		object, c.ID)
-	switch {
-	case err != nil:
-		return fmt.Errorf("store: record the form: %w", err)
-	case tag.RowsAffected() == 0:
-		return fmt.Errorf("store: no form pended at %s", object)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE consents SET form_state = 'sent' WHERE id = $1`, c.ID); err != nil {
-		return fmt.Errorf("store: send the form: %w", err)
-	}
-	return nil
-}
-
-// GiveOwnConsent confirms the learner's own consent of the profile, which waits,
-// to the version of teen-consent, and says whether it waited.
-func GiveOwnConsent(ctx context.Context, tx pgx.Tx, profileID string, textVersion *int32) (bool, error) {
 	tag, err := tx.Exec(ctx, `UPDATE consents SET state = 'confirmed', confirmed_at = now(), method = $2, text_version = $3
-		WHERE profile_id = $1 AND giver = 'learner' AND state = 'waiting'`, profileID, ConsentByLearner, textVersion)
+		WHERE id = $1 AND giver = 'learner' AND state = 'waiting'`, c.ID, ConsentByLearner, textVersion)
 	if err != nil {
 		return false, fmt.Errorf("store: give the consent: %w", err)
 	}
@@ -176,24 +138,23 @@ func GiveOwnConsent(ctx context.Context, tx pgx.Tx, profileID string, textVersio
 
 // Restated is what a profile's age given again sets: the category and the
 // country, the age of the country it was given by, and the consent it needs
-// after — the one it has, kept, or a new one, which waits: the learner's, or a
-// parent's by a new code.
+// after — the one it has, kept, or a new one: the learner's, which waits, or a
+// parent's, given at once by the owner's statement or waiting for it.
 type Restated struct {
 	AgeCategory string
 	Country     string
 	Applied     int
 	// Giver is who gives the consent the profile needs after; empty keeps the
 	// one it has.
-	Giver       string
-	RequestCode string
+	Giver string
+	// Stated is a parent's consent given at once, by the owner's mark.
+	Stated      bool
 	TextVersion *int32
 }
 
 // RestateAge writes the age given again of the profile c is the consent of,
 // held: its category, country and the day the age was given, today; and, when
-// r names a new giver, a new consent in the place of c, which waits. A code
-// another waiting consent has is ErrCodeTaken, in a savepoint of its own, and
-// the caller asks again with c: what was done before it holds.
+// r names a new giver, a new consent in the place of c.
 func RestateAge(ctx context.Context, tx pgx.Tx, c Consent, r Restated) error {
 	if _, err := tx.Exec(ctx, `UPDATE profiles SET age_category = $2, country = $3,
 		age_stated_on = (now() AT TIME ZONE 'UTC')::date WHERE id = $1`, c.ProfileID, r.AgeCategory, r.Country); err != nil {
@@ -206,32 +167,31 @@ func RestateAge(ctx context.Context, tx pgx.Tx, c Consent, r Restated) error {
 		}
 		return nil
 	}
+	state, method := ConsentWaiting, ""
+	if r.Giver == GiverParent && r.Stated {
+		state, method = ConsentConfirmed, ConsentByOwnerStatement
+	}
+	return replaceConsent(ctx, tx, c, r, state, method)
+}
+
+// replaceConsent puts in the place of the profile's consent c a new one of r's
+// giver, category, country and text, in the state and by the method given.
+func replaceConsent(ctx context.Context, tx pgx.Tx, c Consent, r Restated, state, method string) error {
 	// The consent before goes as a deletion takes it: its minimal record, when it
-	// was confirmed, and the term of its scan — 5 years, or none for one that
-	// waited — by the trigger. The new one is a consent of its own, with an ID of
-	// its own, that its minimal record and its scan are kept by.
+	// was confirmed. The new one is a consent of its own, with an ID of its own,
+	// that its minimal record is kept by.
 	if _, err := tx.Exec(ctx, fmt.Sprintf(minimalRecords, `id = $1`), c.ID); err != nil {
 		return fmt.Errorf("store: keep the consent's record: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM consents WHERE id = $1`, c.ID); err != nil {
 		return fmt.Errorf("store: take the consent before away: %w", err)
 	}
-	var code, form *string
-	if r.Giver == GiverParent {
-		code, form = &r.RequestCode, ptr(FormNotSent)
-	}
-	err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
-		_, err := sp.Exec(ctx, `INSERT INTO consents (account_id, profile_id, subject, state, age_category, country, giver,
-				request_code, form_state, applied, text_version)
-			SELECT account_id, id, 'child', 'waiting', $2, $3, $5, $6, $7, nullif($4, 0), $8 FROM profiles WHERE id = $1`,
-			c.ProfileID, r.AgeCategory, r.Country, r.Applied, r.Giver, code, form, r.TextVersion)
-		return err
-	})
-	var pgErr *pgconn.PgError
-	switch {
-	case errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == "consents_request_code":
-		return ErrCodeTaken
-	case err != nil:
+	if _, err := tx.Exec(ctx, `INSERT INTO consents (account_id, profile_id, subject, state, confirmed_at, method,
+			age_category, country, giver, applied, text_version)
+		SELECT account_id, id, 'child', $6, CASE WHEN $6 = 'confirmed' THEN now() END, nullif($7, ''), $2, $3, $5,
+			nullif($4, 0), $8
+		FROM profiles WHERE id = $1`,
+		c.ProfileID, r.AgeCategory, r.Country, r.Applied, r.Giver, state, method, r.TextVersion); err != nil {
 		return fmt.Errorf("store: ask the new consent: %w", err)
 	}
 	return nil
