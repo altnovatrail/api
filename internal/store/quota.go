@@ -158,10 +158,10 @@ func QuotaSettled(ctx context.Context, q Querier, accountID, profileID string, n
 	if err != nil {
 		return Settled{}, err
 	}
-	switch there, _, err := ProfileOf(ctx, q, accountID, profileID); {
+	switch mark, err := ProfileOf(ctx, q, accountID, profileID); {
 	case err != nil:
 		return Settled{}, err
-	case !there:
+	case !mark.There:
 		return Settled{}, ErrNoProfile
 	}
 	caps, capped, err := capsOf(ctx, q, accountID, offDeployment)

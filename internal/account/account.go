@@ -195,6 +195,8 @@ func refused(ctx context.Context, err error) error {
 	case errors.Is(err, store.ErrAccountDeleting), errors.Is(err, store.ErrNoAccount):
 		// Marked or deleted after the checks let the request through.
 		return rpc.AccountGone(ctx)
+	case errors.Is(err, store.ErrDeactivated):
+		return rpc.Deactivated(ctx)
 	}
 	return rpc.Failed(ctx, err)
 }
@@ -209,7 +211,7 @@ func codeNotAccepted(ctx context.Context) error {
 
 // account is the view in the contract's words.
 func (s *Service) account(view store.View) *v1.Account {
-	out := &v1.Account{AccountId: view.ID, PinSet: view.PinSet}
+	out := &v1.Account{AccountId: view.ID, PinSet: view.PinSet, Deactivation: deactivationOf(view.Deactivation)}
 	for _, p := range view.Profiles {
 		out.Profiles = append(out.Profiles, s.profile(p))
 	}
@@ -243,6 +245,7 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 		InterfaceLanguage: p.InterfaceLanguage,
 		WorkStorage:       p.WorkStorage,
 		HintMode:          hintModes[p.HintMode],
+		Deactivation:      deactivationOf(p.Deactivation),
 	}
 	if g := p.Goal; g != nil && s.now().Before(g.Until) {
 		out.Goal = &v1.Goal{Items: []*v1.GoalItem{{Item: &v1.GoalItem_Area{Area: g.Area}}}, SetAt: timestamppb.New(g.SetAt),

@@ -139,3 +139,41 @@ func TestGrownUpModeTakesTheAdultsRight(t *testing.T) {
 		t.Errorf("AskTutor's rule = %+v, want can_learn", r)
 	}
 }
+
+// What goes on a deactivated account or profile is what the contract leaves
+// open to it, and no more: the reading of the account, the return and a repeat
+// of the deactivation, the export and the works it reads, the deletion, and a
+// consent's withdrawal — the storage of works too, whose switching on its
+// handler refuses. The deactivation and return of a child's profile wait for the
+// account's return.
+func TestWhatGoesWhileDeactivatedIsWhatTheContractLeavesOpen(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]openness{
+		apiv1connect.AccountServiceGetAccountProcedure:         goes,
+		apiv1connect.AccountServiceDeactivateAccountProcedure:  goes,
+		apiv1connect.AccountServiceReactivateAccountProcedure:  goes,
+		apiv1connect.AccountServiceExportProfileProcedure:      goes,
+		apiv1connect.AccountServiceExportAccountProcedure:      goes,
+		apiv1connect.WorkServiceListWorksProcedure:             goes,
+		apiv1connect.WorkServiceGetWorkProcedure:               goes,
+		apiv1connect.AccountServiceDeleteProfileProcedure:      goes,
+		apiv1connect.AccountServiceDeleteAccountProcedure:      goes,
+		apiv1connect.AccountServiceWithdrawOwnConsentProcedure: goes,
+		apiv1connect.AccountServiceCancelChildConsentProcedure: goes,
+		apiv1connect.AccountServiceSetWorkStorageProcedure:     goes,
+		apiv1connect.WorkServiceDeleteWorkProcedure:            goes,
+		apiv1connect.AccountServiceDeactivateProfileProcedure:  goesOnProfile,
+		apiv1connect.AccountServiceReactivateProfileProcedure:  goesOnProfile,
+	}
+	for procedure, r := range methods {
+		if r.whileDeactivated != want[procedure] {
+			t.Errorf("%s goes while deactivated as %d, want %d", procedure, r.whileDeactivated, want[procedure])
+		}
+	}
+	for procedure, o := range want {
+		if r := methods[procedure]; o == goesOnProfile && r.right == "" {
+			t.Errorf("%s goes on a profile but names none", procedure)
+		}
+	}
+}

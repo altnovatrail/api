@@ -31,6 +31,32 @@ type rule struct {
 	// a deletion before it that left the tuple — is deleted by its repeat, which
 	// is told "no profile" all the same.
 	dropsDangling bool
+	// whileDeactivated is what of the method goes on an account, or a child's
+	// profile, the owner deactivated: by default nothing, and the checks refuse
+	// it "deactivated".
+	whileDeactivated openness
+}
+
+// openness is what of a method goes while an account or a profile is
+// deactivated.
+type openness int
+
+const (
+	// shut: refused "deactivated" on a deactivated account and on a deactivated
+	// profile the request names.
+	shut openness = iota
+	// goes: it goes on both, and keeps its other refusals.
+	goes
+	// goesOnProfile: it goes on a deactivated profile and is refused on a
+	// deactivated account, which is returned first — the return of a child's
+	// profile and a repeat of its deactivation.
+	goesOnProfile
+)
+
+// deactivated is the rule, with what of it goes while deactivated.
+func (r rule) deactivated(o openness) rule {
+	r.whileDeactivated = o
+	return r
 }
 
 var (
@@ -66,7 +92,7 @@ var (
 // checks can_learn, which the owner holds in the first slice with every other
 // right, and the handler the right its request names.
 var methods = map[string]rule{
-	apiv1connect.AccountServiceGetAccountProcedure:          ofAccount,
+	apiv1connect.AccountServiceGetAccountProcedure:          ofAccount.deactivated(goes),
 	apiv1connect.AccountServiceCreateAccountProcedure:       makeAnew,
 	apiv1connect.AccountServiceSetPinProcedure:              ofAccount,
 	apiv1connect.AccountServiceVerifyPinProcedure:           ofAccount,
@@ -78,20 +104,24 @@ var methods = map[string]rule{
 	apiv1connect.AccountServiceUpdateProfileProcedure:       toManage,
 	apiv1connect.AccountServiceSetVoicingProcedure:          toLearn,
 	apiv1connect.AccountServiceSetHintModeProcedure:         toLearn,
-	apiv1connect.AccountServiceDeleteProfileProcedure:       deleting,
-	apiv1connect.AccountServiceDeleteAccountProcedure:       freshly,
-	apiv1connect.AccountServiceExportProfileProcedure:       toLearn,
-	apiv1connect.AccountServiceExportAccountProcedure:       ofAccount,
+	apiv1connect.AccountServiceDeleteProfileProcedure:       deleting.deactivated(goes),
+	apiv1connect.AccountServiceDeleteAccountProcedure:       freshly.deactivated(goes),
+	apiv1connect.AccountServiceExportProfileProcedure:       toLearn.deactivated(goes),
+	apiv1connect.AccountServiceExportAccountProcedure:       ofAccount.deactivated(goes),
 	apiv1connect.AccountServiceCheckOwnKeyProcedure:         toManage,
 	apiv1connect.AccountServiceListOwnKeyProvidersProcedure: toManage,
 	apiv1connect.AccountServiceSendConsentFormProcedure:     ofAccount,
-	apiv1connect.AccountServiceCancelChildConsentProcedure:  ofAccount,
+	apiv1connect.AccountServiceCancelChildConsentProcedure:  ofAccount.deactivated(goes),
 	apiv1connect.AccountServiceGiveOwnConsentProcedure:      toLearn,
-	apiv1connect.AccountServiceWithdrawOwnConsentProcedure:  toLearn,
+	apiv1connect.AccountServiceWithdrawOwnConsentProcedure:  toLearn.deactivated(goes),
 	apiv1connect.AccountServiceRestateAgeProcedure:          toManage,
-	apiv1connect.AccountServiceSetWorkStorageProcedure:      toLearn,
+	apiv1connect.AccountServiceSetWorkStorageProcedure:      toLearn.deactivated(goes),
 	apiv1connect.AccountServiceGetQuotaProcedure:            toLearn,
 	apiv1connect.AccountServiceSetGoalProcedure:             toManage,
+	apiv1connect.AccountServiceDeactivateAccountProcedure:   freshly.deactivated(goes),
+	apiv1connect.AccountServiceReactivateAccountProcedure:   freshly.deactivated(goes),
+	apiv1connect.AccountServiceDeactivateProfileProcedure:   toManage.deactivated(goesOnProfile),
+	apiv1connect.AccountServiceReactivateProfileProcedure:   toManage.deactivated(goesOnProfile),
 
 	apiv1connect.AttemptServiceSubmitWorkProcedure:            toLearn,
 	apiv1connect.AttemptServiceGetCheckProgressProcedure:      toLearn,
@@ -145,9 +175,9 @@ var methods = map[string]rule{
 
 	// The stored works.
 	apiv1connect.WorkServicePutWorkProcedure:    toLearn,
-	apiv1connect.WorkServiceListWorksProcedure:  toLearn,
-	apiv1connect.WorkServiceGetWorkProcedure:    toLearn,
-	apiv1connect.WorkServiceDeleteWorkProcedure: toLearn,
+	apiv1connect.WorkServiceListWorksProcedure:  toLearn.deactivated(goes),
+	apiv1connect.WorkServiceGetWorkProcedure:    toLearn.deactivated(goes),
+	apiv1connect.WorkServiceDeleteWorkProcedure: toLearn.deactivated(goes),
 
 	// A task from paper.
 	apiv1connect.PaperServiceFindTasksProcedure:          toLearn,

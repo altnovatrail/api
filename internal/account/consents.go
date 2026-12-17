@@ -316,6 +316,16 @@ func (s *Service) SetWorkStorage(ctx context.Context, req *v1.SetWorkStorageRequ
 		case !learnerDecides && action == v1.Action_ACTION_LEARNING:
 			return adultNeeded(ctx)
 		}
+		// Switching it off is a consent's withdrawal, open to a deactivated
+		// profile; switching it on is not.
+		if req.GetEnabled() {
+			switch off, err := store.Deactivated(ctx, tx, caller.AccountID, c.ProfileID); {
+			case err != nil:
+				return err
+			case off:
+				return store.ErrDeactivated
+			}
+		}
 		giver, on, err := store.WorkStorageOn(ctx, tx, c.ProfileID)
 		if err != nil {
 			return err

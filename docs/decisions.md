@@ -4,7 +4,7 @@
 >
 > **Rule:** do not propose again what was rejected without new facts. If a decision has to change, ask the author and rewrite its entry in its place, and every entry the change touches: an entry is its text in force — what was decided, why, what was rejected and what a change of it edits —, git keeps the old text, and the commit says why. An entry's number stands in its heading alone: an entry cites no other entry and no section, says in words what it rests on, and carries no date of who decided it and no amendment; a fact that no run of ours checks cites its one record of [sources.md](sources.md), a measurement its record of [measurements.md](measurements.md), and a library's documentation or code at a version or commit is a link beside the claim.
 >
-> The repository was set up 2026-10-19 from the template of `spec` v0.1.0. How it comes to differ from the template — tools in the devcontainer, rules in RUN.md — is recorded here as a decision. Next number — R120.
+> The repository was set up 2026-10-19 from the template of `spec` v0.1.0. How it comes to differ from the template — tools in the devcontainer, rules in RUN.md — is recorded here as a decision. Next number — R121.
 >
 > Open questions that concern several repositories — О-, П-, Т- — are in the registers of `spec`, in `spec/docs/product.md`, `spec/docs/privacy.md` and `spec/docs/repositories.md`. What is still to decide in the component itself is in [architecture.md](architecture.md).
 
@@ -1164,18 +1164,19 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
 - **The steps** (`internal/sweep`, in the order of `logging.Steps`), each choosing its work again by a query:
   1. `marks` — marks "being deleted" older than the request timeout: `Finish`, the steps of an account's deletion after its first transaction;
   2. `idle_accounts` — accounts without requests for more than 12 months, by the same route as `DeleteAccount`, without a fresh sign-in (`deletion.IdleAccount`);
-  3. `idle_profiles` — profiles without activity for more than 12 months, by the same route as `DeleteProfile` (`deletion.IdleProfile`);
-  4. `gone_attempts` and `gone_runs` — the steps of the job after a deployment too: the attempts and lesson runs on packages that the image no longer gives are closed "unchecked", before `abandoned_attempts` would close them "abandoned";
-  5. `abandoned_attempts` — an attempt without actions for 7 days is closed "abandoned";
-  6. `evidence` — the evidence the closed attempts owe, those this pass closed among them;
-  7. `abandoned_runs` — a lesson run without actions for 30 days ends "abandoned";
-  8. `users` — users of the sign-in service without an account of `api`: `RemoveUser`;
-  9. `tuples` — dangling tuples: `DeleteOwned`, by accounts;
-  10. `consent_records` — the minimal records of child consents for children deleted more than 5 years ago by the calendar, in batches of 1000; a younger record stays. The period runs from the date of deletion in the record itself: there is no ID of the account or of the profile in it;
-  11. `problem_reports` — the reports handled more than a year ago;
-  12. `quota` — the counters of the quota whose day ended more than a day ago;
-  13. `keys` — records of idempotency keys older than a day;
-  14. `changelog` — OpenFGA's `changelog` older than a day.
+  3. `idle_profiles` — profiles without activity for more than 12 months, by the same route as `DeleteProfile` (`deletion.IdleProfile`), but for a deactivated one and one of a deactivated account;
+  4. `deactivated_accounts` and `deactivated_profiles` — an account and a child's profile 12 months from their deactivation, by the same routes (`deletion.DeactivatedAccount`, `deletion.DeactivatedProfile`);
+  5. `gone_attempts` and `gone_runs` — the steps of the job after a deployment too: the attempts and lesson runs on packages that the image no longer gives are closed "unchecked", before `abandoned_attempts` would close them "abandoned";
+  6. `abandoned_attempts` — an attempt without actions for 7 days is closed "abandoned";
+  7. `evidence` — the evidence the closed attempts owe, those this pass closed among them;
+  8. `abandoned_runs` — a lesson run without actions for 30 days ends "abandoned";
+  9. `users` — users of the sign-in service without an account of `api`: `RemoveUser`;
+  10. `tuples` — dangling tuples: `DeleteOwned`, by accounts;
+  11. `consent_records` — the minimal records of child consents for children deleted more than 5 years ago by the calendar, in batches of 1000; a younger record stays. The period runs from the date of deletion in the record itself: there is no ID of the account or of the profile in it;
+  12. `problem_reports` — the reports handled more than a year ago;
+  13. `quota` — the counters of the quota whose day ended more than a day ago;
+  14. `keys` — records of idempotency keys older than a day;
+  15. `changelog` — OpenFGA's `changelog` older than a day.
 
   The deletions by period come before the closing of attempts and runs, the tuples and `changelog`, so that a deleted profile has nothing to close and the pass itself picks up what it left. A failure of an element is counted, and the row `failure` names its kind and step; the step goes on, and the following steps do in any case.
 - **Batches and an interrupted pass.** Accounts, profiles and tuples go by 100. Accounts and profiles are chosen by the primary key, in ascending order of ID after the last one seen: a failed element is not chosen again in the same pass. Users go one at a time, and the account of each is checked right before the deletion: a list of the sign-in service of many pages is minutes out of date by its end, and a user who came back in those minutes and created an account keeps it. Keys and `changelog` are deleted by 1000 rows per `DELETE`; `changelog` has no index by time ([OpenFGA v1.22.1](https://github.com/openfga/openfga/blob/v1.22.1/assets/migrations/postgres/001_initialize_schema.sql)), but the job keeps no more than two days of records in it. There is no state between passes: the next pass picks up an interrupted one by itself, because each step chooses its work again.
@@ -2955,3 +2956,17 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
 — *Rejected:* a column `attempts.last_answer` — a second home for what the answers already hold; the options left in the order of the first shuffle — the order would show where the taken option stood; a close at the second wrong answer of any kind — a written answer is no guess among options, and its ladder stays; the fixture's tasks left at two options — the tests of hints, letters and progress would close their attempts at the first wrong tap.
 
 — *Consequence:* `internal/learning/options.go`, `attempt.go`, `begin.go`, `choose.go`, `learning.go`, `lesson.go`; `internal/store/migrations/0047_answers_used_up.sql`, `model.go`, `lessons.go`; `internal/model/evidence.go`; `internal/packages/packagestest/modules/choices/tasks/pick.yaml`, `modules/posts/tasks/*.yaml`; `docs/architecture.md`.
+
+## Deactivation
+
+**R120. `api` keeps a deactivation as its date alone, `deactivated_at` of `accounts` and of `profiles`, migration `0049`, and reckons when it ends — `deactivated_at` and 12 months — in the database, for the answer and for the job alike; the checks refuse "deactivated", `CAUSE_DEACTIVATED`, by a rule of each method, `whileDeactivated` of `internal/rpc/methods.go`, which names the few that go; and the daily job deletes what is not returned by two steps of its own, `deactivated_accounts` and `deactivated_profiles`, by the route of the deletion after 12 months without requests.**
+- **The checks.** A deactivated account is refused at the account's step, before the right, and a deactivated child's profile after the right and the profile's row, which the check reads already, so neither costs a query. A method goes on both, `goes`, or only on a deactivated profile, `goesOnProfile` — the deactivation and the return of a child's profile, which wait for the account's return. Switching the storage of works on is the one refusal a handler gives, since the same method switching it off is a consent's withdrawal, open.
+- **The writes.** The account is deactivated and returned under its row `FOR UPDATE`, as it is deleted: a write under the account, `FOR KEY SHARE`, finishes before it or begins after it and reads it — a child's profile deactivated or returned, and the job's check of idleness under the lock. A request that passed the checks before it still ends, as one does before a deletion's mark. The owner's profile is kept from a deactivation of its own by a check of the table. A repeat keeps the date; a return clears it.
+- **The terms.** A deactivated profile, or a profile of a deactivated account, is not deleted for its lack of activity: its data are kept to the deactivation's day, and the account's return counts as the activity of the profiles it returns, so that the next pass does not take one that could not learn. The term of 12 months without requests needs no such rule: the account's last request is never before its deactivation.
+- **The export** holds no deactivation: the format of `export/` has no field for it — В92.
+
+— *Why:* one date, with its end reckoned in one place, gives the device the day the job keeps, a day of February 29th included, which Go and PostgreSQL reckon apart; a rule in the table that holds every method keeps a new method shut on a deactivated account until someone opens it on purpose; steps of their own count in the log what the deactivation deleted, apart from what idleness did; the account's row held `FOR UPDATE` keeps a write beside it from reading the account as it was.
+
+— *Rejected:* a column of the state beside the date — two homes for one fact; `deletion_due` stored — a second value to keep with the date; the deactivation checked by each handler — a method forgotten would let a deactivated account learn; the deactivation folded into the steps of idleness — their counts would mix two terms; the period of 12 months without activity running through a deactivation — it would delete a deactivated profile, or one of a deactivated account, before the day its owner was shown.
+
+— *Consequence:* `internal/store/migrations/0049_deactivation.sql`, `deactivation.go`, `accounts.go`, `profiles.go`, `view.go`, `sweep.go`, `deletion.go`, `quota.go`; `internal/rpc/methods.go`, `checks.go`, `refusal.go`; `internal/account/deactivation.go`, `account.go`, `consents.go`; `internal/deletion/deletion.go`; `internal/sweep/sweep.go`; `internal/logging/events.go`; `docs/architecture.md`.

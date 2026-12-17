@@ -1,6 +1,7 @@
 // Package sweep is the daily job of the terms of keeping: it finishes the
 // deletions the requests left unfinished and deletes what is kept past its term
-// — accounts and profiles idle for 12 months, users of the sign-in service with
+// — accounts and profiles idle for 12 months, or deactivated by the owner 12
+// months before and not returned, users of the sign-in service with
 // no account for 30 days, dangling tuples, the minimal records of consents for
 // children 5 years after the deletion, the counters of the quota a day after
 // their day, and the records of keys and OpenFGA's changelog after a day — and
@@ -146,21 +147,23 @@ type stepFunc func(ctx context.Context, now time.Time, step *Step)
 // left stops before its first item.
 func (s *Sweeper) Run(ctx context.Context, now time.Time) Report {
 	return s.pass(ctx, now, logging.Steps, map[string]stepFunc{
-		logging.StepMarks:             s.marks,
-		logging.StepIdleAccounts:      s.idleAccounts,
-		logging.StepIdleProfiles:      s.idleProfiles,
-		logging.StepGoneAttempts:      s.goneAttempts,
-		logging.StepGoneRuns:          s.goneRuns,
-		logging.StepAbandonedAttempts: s.abandonedAttempts,
-		logging.StepEvidence:          s.evidence,
-		logging.StepAbandonedRuns:     s.abandonedRuns,
-		logging.StepUsers:             s.users,
-		logging.StepTuples:            s.tuples,
-		logging.StepConsentRecords:    s.consentRecords,
-		logging.StepProblemReports:    s.problemReports,
-		logging.StepQuota:             s.quota,
-		logging.StepKeys:              s.keys,
-		logging.StepChangelog:         s.changelog,
+		logging.StepMarks:               s.marks,
+		logging.StepIdleAccounts:        s.idleAccounts,
+		logging.StepIdleProfiles:        s.idleProfiles,
+		logging.StepDeactivatedAccounts: s.deactivatedAccounts,
+		logging.StepDeactivatedProfiles: s.deactivatedProfiles,
+		logging.StepGoneAttempts:        s.goneAttempts,
+		logging.StepGoneRuns:            s.goneRuns,
+		logging.StepAbandonedAttempts:   s.abandonedAttempts,
+		logging.StepEvidence:            s.evidence,
+		logging.StepAbandonedRuns:       s.abandonedRuns,
+		logging.StepUsers:               s.users,
+		logging.StepTuples:              s.tuples,
+		logging.StepConsentRecords:      s.consentRecords,
+		logging.StepProblemReports:      s.problemReports,
+		logging.StepQuota:               s.quota,
+		logging.StepKeys:                s.keys,
+		logging.StepChangelog:           s.changelog,
 	})
 }
 
@@ -265,6 +268,41 @@ func (s *Sweeper) idleProfiles(ctx context.Context, now time.Time, step *Step) {
 		func(ref store.ProfileRef) string { return ref.ID },
 		func(ref store.ProfileRef) (bool, error) {
 			deleted, err := s.deleter.IdleProfile(ctx, ref.AccountID, ref.ID, before)
+			if errors.Is(err, store.ErrAccountDeleting) || errors.Is(err, store.ErrNoAccount) {
+				return false, nil
+			}
+			return deleted, err
+		})
+}
+
+// deactivatedAccounts deletes the accounts the owner deactivated 12 months ago
+// and did not return, as their owner would, with no fresh sign-in, whatever
+// requests came since: those left open to it move no term. One returned since it
+// was chosen is kept, and counts as nothing done.
+func (s *Sweeper) deactivatedAccounts(ctx context.Context, now time.Time, step *Step) {
+	step.Finished = pages(ctx, &s.job, step,
+		func(after string) ([]store.AccountRef, error) {
+			return store.DeactivatedAccountsDue(ctx, s.db, now, after, batch)
+		},
+		func(ref store.AccountRef) string { return ref.ID },
+		func(ref store.AccountRef) (bool, error) {
+			return s.deleter.DeactivatedAccount(ctx, ref.ID, ref.UID, now)
+		})
+}
+
+// deactivatedProfiles deletes the children's profiles the owner deactivated 12
+// months ago and did not return, by their own date, whether their account was
+// deactivated since or not. One returned since it was chosen is kept, and counts
+// as nothing done; so does one whose account was marked or deleted since: it
+// goes with the account.
+func (s *Sweeper) deactivatedProfiles(ctx context.Context, now time.Time, step *Step) {
+	step.Finished = pages(ctx, &s.job, step,
+		func(after string) ([]store.ProfileRef, error) {
+			return store.DeactivatedProfilesDue(ctx, s.db, now, after, batch)
+		},
+		func(ref store.ProfileRef) string { return ref.ID },
+		func(ref store.ProfileRef) (bool, error) {
+			deleted, err := s.deleter.DeactivatedProfile(ctx, ref.AccountID, ref.ID, now)
 			if errors.Is(err, store.ErrAccountDeleting) || errors.Is(err, store.ErrNoAccount) {
 				return false, nil
 			}

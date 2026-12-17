@@ -163,9 +163,9 @@ func TestTheDateOfAProfilesActivityIsWrittenOnceADay(t *testing.T) {
 	if err := store.TouchProfile(ctx, pool, profileID); err != nil {
 		t.Fatal(err)
 	}
-	there, activeOn, err := store.ProfileOf(ctx, pool, id, profileID)
-	if err != nil || !there || activeOn.Year() == 2026 && activeOn.YearDay() == 1 {
-		t.Fatalf("ProfileOf = %v, %v, %v; want today", there, activeOn, err)
+	mark, err := store.ProfileOf(ctx, pool, id, profileID)
+	if err != nil || !mark.There || mark.ActiveOn.Year() == 2026 && mark.ActiveOn.YearDay() == 1 {
+		t.Fatalf("ProfileOf = %+v, %v; want today", mark, err)
 	}
 	var before, after string
 	if err := pool.QueryRow(ctx, `SELECT xmin::text FROM profiles WHERE id = $1`, profileID).Scan(&before); err != nil {

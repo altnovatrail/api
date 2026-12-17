@@ -27,6 +27,8 @@ type Account struct {
 	LastRequestOn time.Time
 	// DebugModels says the account has the right of the debug mode.
 	DebugModels bool
+	// Deactivated says the owner deactivated the account.
+	Deactivated bool
 }
 
 // TouchedOn says whether the date of the last request is already the date of
@@ -37,8 +39,9 @@ func (a Account) TouchedOn(now time.Time) bool { return TodayByUTC(a.LastRequest
 func AccountByUID(ctx context.Context, db Querier, uid string) (Account, error) {
 	var account Account
 	var deleting, lastRequest *time.Time
-	err := db.QueryRow(ctx, `SELECT id, deleting_at, last_request_on, debug_models FROM accounts WHERE auth_uid = $1`, uid).
-		Scan(&account.ID, &deleting, &lastRequest, &account.DebugModels)
+	err := db.QueryRow(ctx, `SELECT id, deleting_at, last_request_on, debug_models, deactivated_at IS NOT NULL
+		FROM accounts WHERE auth_uid = $1`, uid).
+		Scan(&account.ID, &deleting, &lastRequest, &account.DebugModels, &account.Deactivated)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Account{}, ErrNoAccount
@@ -79,20 +82,30 @@ func TouchAccount(ctx context.Context, db Querier, accountID string) error {
 	return nil
 }
 
-// ProfileOf says whether the account has the profile, and the date of the
-// profile's last activity. It is read after the right to the profile, never
-// before: a tuple whose profile is gone — dangling — gives a right to nothing.
-func ProfileOf(ctx context.Context, db Querier, accountID, profileID string) (bool, time.Time, error) {
-	var activeOn time.Time
-	err := db.QueryRow(ctx, `SELECT active_on FROM profiles WHERE id = $1 AND account_id = $2`,
-		profileID, accountID).Scan(&activeOn)
+// ProfileMark is what the checks read of a profile a request names.
+type ProfileMark struct {
+	// There says the account has the profile.
+	There bool
+	// ActiveOn is the date of the profile's last activity.
+	ActiveOn time.Time
+	// Deactivated says the owner deactivated the profile on its own.
+	Deactivated bool
+}
+
+// ProfileOf is what the checks read of the account's profile. It is read after
+// the right to the profile, never before: a tuple whose profile is gone —
+// dangling — gives a right to nothing.
+func ProfileOf(ctx context.Context, db Querier, accountID, profileID string) (ProfileMark, error) {
+	mark := ProfileMark{There: true}
+	err := db.QueryRow(ctx, `SELECT active_on, deactivated_at IS NOT NULL FROM profiles WHERE id = $1 AND account_id = $2`,
+		profileID, accountID).Scan(&mark.ActiveOn, &mark.Deactivated)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return false, time.Time{}, nil
+		return ProfileMark{}, nil
 	case err != nil:
-		return false, time.Time{}, fmt.Errorf("store: find the profile: %w", err)
+		return ProfileMark{}, fmt.Errorf("store: find the profile: %w", err)
 	}
-	return true, activeOn, nil
+	return mark, nil
 }
 
 // TodayByUTC says whether on is the date of now by UTC: the date written once a
