@@ -10,6 +10,7 @@ import (
 	learnermodel "github.com/altnovatrail/learner-model"
 	"github.com/altnovatrail/spec/types/formatv0"
 
+	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -31,8 +32,10 @@ type Trap struct {
 // wrong. A trap whose last version left the image has no catalog to describe it
 // by, and is left out. A goal set, of no attempt, and a row that does not decode
 // count none: a row a later version of learner-model wrote may be one this one
-// refuses, and it would otherwise refuse the progress.
-func (m *Model) RepeatingTraps(journal []store.Entry) []Trap {
+// refuses, and it would otherwise refuse the progress. The description and the
+// advice are in the text language that screen, the language of the screen,
+// finds among the languages of that version.
+func (m *Model) RepeatingTraps(journal []store.Entry, screen string) ([]Trap, error) {
 	type found struct {
 		attempts int
 		last     store.Entry
@@ -68,8 +71,12 @@ func (m *Model) RepeatingTraps(journal []store.Entry) []Trap {
 		if !ok || pkg.View.Traps == nil {
 			continue
 		}
+		spoken, err := packages.In(pkg, screen)
+		if err != nil {
+			return nil, err
+		}
 		local, ok := strings.CutPrefix(id, string(pkg.View.Manifest.ID)+"/trap/")
-		trap, known := pkg.View.Traps.Traps[formatv0.TrapID(local)]
+		trap, known := spoken.View.Traps.Traps[formatv0.TrapID(local)]
 		if !ok || !known {
 			continue
 		}
@@ -79,5 +86,5 @@ func (m *Model) RepeatingTraps(journal []store.Entry) []Trap {
 	slices.SortStableFunc(out, func(a, b Trap) int {
 		return cmp.Or(cmp.Compare(b.Attempts, a.Attempts), b.LastClosedAt.Compare(a.LastClosedAt))
 	})
-	return out
+	return out, nil
 }

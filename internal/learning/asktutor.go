@@ -72,6 +72,9 @@ func (a *AttemptService) AskTutor(ctx context.Context, req *v1.AskTutorRequest) 
 	if ctx, err = askedLanguage(ctx, req.GetWordsLanguage()); err != nil {
 		return nil, err
 	}
+	if ctx, err = textAsked(ctx, req.GetTextLanguage(), "text_language"); err != nil {
+		return nil, err
+	}
 	if err := questionTaken(req.GetQuestion(), req.GetTurns()); err != nil {
 		return nil, err
 	}
@@ -243,10 +246,11 @@ func (s *Service) questionAsked(ctx context.Context, tx pgx.Tx, req *v1.AskTutor
 // the model sees as it sees a Check's own answer and the learner never does,
 // with no value read, as api keeps none of the learner's answers; the rung of
 // the attempt (rungOf), or 0 before the first wrong answer; the hints given;
-// and the words in the module's language of explanations, as its hints are.
+// and the words in the text language of the request, as its hints are, which
+// the task's texts are in too.
 func (s *Service) moduleAsked(ctx context.Context, tx pgx.Tx, req *v1.AskTutorRequest, q asking, h held, admitted bool) (asking, error) {
 	q.module = &h
-	q.paper.language = string(h.pkg.View.Manifest.Languages.Explanation)
+	q.paper.language = string(h.spoken.Language)
 	if !admitted {
 		q.ready = q.fallback(&v1.Outcome{Cause: v1.Cause_CAUSE_NOT_ADMITTED})
 		return q, nil
@@ -259,15 +263,15 @@ func (s *Service) moduleAsked(ctx context.Context, tx pgx.Tx, req *v1.AskTutorRe
 		return q, err
 	}
 	var keys []string
-	for _, item := range h.task.Items {
+	for _, item := range h.in.Items {
 		for _, slot := range verdict.AnswerSlots(item) {
 			if slot.Check.Key != nil {
 				keys = append(keys, string(*slot.Check.Key))
 			}
 		}
 	}
-	q.paper.tasks = []tutor.PaperWordsTask{{Statement: statementOf(h.task),
-		Solution: strings.Join(solutionOf(h.task), "\n"), Answer: strings.Join(keys, "; ")}}
+	q.paper.tasks = []tutor.PaperWordsTask{{Statement: statementOf(h.in),
+		Solution: strings.Join(solutionOf(h.in), "\n"), Answer: strings.Join(keys, "; ")}}
 	q.paper.task = 1
 	q.request = tutor.PaperWordsRequest{Route: q.route, Ask: tutor.PaperQuestion, Tasks: q.paper.tasks, Task: 1,
 		Rung: rungOf(h.row), Language: q.paper.language, Style: styles[formatv0.AgeCategory(q.route.Category)],
@@ -386,7 +390,7 @@ func (q asking) worded(ctx context.Context) *v1.AskTutorResponse {
 	}
 	check := ""
 	if m := q.module; m != nil {
-		check = turnedDown(m.pkg, m.task, q.answer.Question, words.Hint)
+		check = turnedDown(m.spoken.Language, m.in, q.answer.Question, words.Hint)
 	} else {
 		check = paperTurnedDown(&q.paper, q.answer)
 	}

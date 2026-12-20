@@ -50,6 +50,9 @@ func (p *ProgressService) GetAbilityProfile(ctx context.Context, req *v1.GetAbil
 	if err != nil {
 		return nil, err
 	}
+	if ctx, err = textAsked(ctx, req.GetScreenLanguage(), "screen_language"); err != nil {
+		return nil, err
+	}
 	answer := &v1.GetAbilityProfileResponse{}
 	err = pgx.BeginTxFunc(ctx, s.db, snapshot, func(tx pgx.Tx) error {
 		answer.Abilities, err = s.abilitiesOf(ctx, tx, profileID, category, s.clock(), zone)
@@ -113,6 +116,11 @@ func (s *Service) abilitiesOf(ctx context.Context, tx pgx.Tx, profileID string, 
 	s.countAbilities(abilities, closed, practice, graphs, win)
 	out := make([]*v1.ModuleAbility, 0, len(abilities.list))
 	for _, a := range abilities.list {
+		spoken, err := spokenIn(ctx, a.pkg)
+		if err != nil {
+			return nil, err
+		}
+		a.traps = spoken.View.Traps
 		out = append(out, a.answer(read, then))
 	}
 	return out, nil
@@ -173,7 +181,10 @@ type abilityKey struct{ area, module string }
 // version, by their bytes, and the counts of its tasks and of each skill's.
 type ability struct {
 	abilityKey
-	pkg    *modulepackage.Package
+	pkg *modulepackage.Package
+	// traps is the trap catalog of pkg in the text language of the request,
+	// which the hardest skill's trap is described by.
+	traps  *formatv0.Traps
 	skills []string
 	// tasks, firstTry and hinted count the ability's tasks, and before those
 	// begun before the start of the window of a profile older than it.
@@ -400,10 +411,10 @@ func (a *ability) trapOf(skill string) *v1.AbilityTrap {
 		}
 	}
 	local, ok := strings.CutPrefix(trap, a.module+"/trap/")
-	if !ok || a.pkg.View.Traps == nil {
+	if !ok || a.traps == nil {
 		return nil
 	}
-	t, known := a.pkg.View.Traps.Traps[formatv0.TrapID(local)]
+	t, known := a.traps.Traps[formatv0.TrapID(local)]
 	if !known {
 		return nil
 	}

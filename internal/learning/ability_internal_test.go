@@ -94,7 +94,7 @@ func TestTheTrapOfTheHardestIsByTheCurrentCatalog(t *testing.T) {
 
 	pkg := packagestest.Own(t, "choices")
 	const skill = "example/choices/skill/adding"
-	a := &ability{abilityKey: abilityKey{area: "numbers", module: "example/choices"}, pkg: pkg, counted: newSkillTasks()}
+	a := &ability{abilityKey: abilityKey{area: "numbers", module: "example/choices"}, pkg: pkg, traps: pkg.View.Traps, counted: newSkillTasks()}
 	if got := a.trapOf(skill); got != nil {
 		t.Errorf("the trap of a skill with none found = %v", got)
 	}

@@ -1,0 +1,9 @@
+statement:
+  - text: Впиши пропущенное число.
+items:
+  - line:
+      - text: "3 +"
+      - {}
+      - text: "= 7"
+solution:
+  - text: "7 − 3 = 4."

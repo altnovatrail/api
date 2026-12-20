@@ -14,6 +14,7 @@ import (
 	"github.com/altnovatrail/spec/types/formatv0"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -77,7 +78,11 @@ func evidence(ctx context.Context, pkg *modulepackage.Package, o store.Owed, gra
 			return learnermodel.Evidence{}, fmt.Errorf("model: read a submission: %w", err)
 		}
 	}
-	traps, err := trapsOf(ctx, pkg, got, answers)
+	in, err := inLanguages(pkg, got.ID, o.Instance)
+	if err != nil {
+		return learnermodel.Evidence{}, err
+	}
+	traps, err := trapsOf(ctx, pkg, append([]formatv0.Task{got}, in...), answers)
 	if err != nil {
 		return learnermodel.Evidence{}, err
 	}
@@ -163,12 +168,34 @@ func reasonOf(item *v1.ItemVerdict) learnermodel.UnverdictedReason {
 	return learnermodel.UnverdictedUnreadableBlank
 }
 
+// inLanguages is the instance picked of the task id of pkg in each language of
+// its translations.
+func inLanguages(pkg *modulepackage.Package, id formatv0.TaskID, picked *int) ([]formatv0.Task, error) {
+	var out []formatv0.Task
+	for _, language := range pkg.View.Manifest.Languages.Translations {
+		spoken, err := packages.In(pkg, string(language))
+		if err != nil {
+			return nil, err
+		}
+		task, err := instanceOf(pkg, spoken.View.Tasks[id], picked)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, task)
+	}
+	return out, nil
+}
+
 // trapsOf is the traps the program found in the attempt by its wrong values —
 // the trap value each value "not yet" matches, found again by module-kit's
 // verdict of the instance's answer slot — with their skills in the trap catalog
 // of the attempt's version and the places of the items they were found in, by
-// ID. A trap that AI suggested is not among them.
-func trapsOf(ctx context.Context, pkg *modulepackage.Package, task formatv0.Task, answers []*v1.SubmitWorkResponse) ([]learnermodel.FoundTrap, error) {
+// ID. A trap that AI suggested is not among them. in is the instance in the
+// base, then in each language of its translations: api keeps no language, and
+// a value AI read may end in the units of any of them, while an option tapped
+// is kept as the base writes it.
+func trapsOf(ctx context.Context, pkg *modulepackage.Package, in []formatv0.Task, answers []*v1.SubmitWorkResponse) ([]learnermodel.FoundTrap, error) {
+	task := in[0]
 	found := map[formatv0.TrapID]map[int32]bool{}
 	for _, answer := range answers {
 		for _, item := range answer.GetItems() {
@@ -180,9 +207,18 @@ func trapsOf(ctx context.Context, pkg *modulepackage.Package, task formatv0.Task
 				if i < 0 || i >= len(task.Items) || j < 0 || j >= len(verdict.AnswerSlots(task.Items[i])) {
 					continue
 				}
-				v, err := verdict.OfSlot(ctx, verdict.AnswerSlots(task.Items[i])[j], s.Value)
+				slot := verdict.AnswerSlots(task.Items[i])[j]
+				v, err := verdict.OfSlot(ctx, slot, s.Value)
 				if err != nil {
 					return nil, fmt.Errorf("model: the verdict of a slot again: %w", err)
+				}
+				for _, other := range in[1:] {
+					if v.Trap != nil || len(slot.ChoiceOptions()) > 0 {
+						break
+					}
+					if v, err = verdict.OfSlot(ctx, verdict.AnswerSlots(other.Items[i])[j], s.Value); err != nil {
+						return nil, fmt.Errorf("model: the verdict of a slot again: %w", err)
+					}
 				}
 				if v.Trap == nil {
 					continue

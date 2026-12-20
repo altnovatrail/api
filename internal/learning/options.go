@@ -115,18 +115,19 @@ func optionTapped(h held, req *v1.SubmitWorkRequest, last *v1.LastAnswer) (strin
 	return tap.GetValue(), true, nil
 }
 
-// shownOptions is the answer options the attempt h shows: on the last answer,
-// last, the options left; else all of them.
+// shownOptions is the answer options the attempt h shows, in the text language
+// of the request: on the last answer, last, the options left; else all of them.
 func shownOptions(h held, last *v1.LastAnswer) []string {
 	if last != nil {
 		return last.GetAnswerOptions()
 	}
-	return answerOptions(h.task, h.row.Seed)
+	return h.saidAll(answerOptions(h.task, h.row.Seed))
 }
 
 // lastAnswerOf is the last answer of the profile's attempt h, when it is on it:
 // the one its first wrong option tapped gave, which that submission's answer
-// keeps. None on a task with no answer options, and before that tap.
+// keeps, in the text language of the request. None on a task with no answer
+// options, and before that tap.
 func lastAnswerOf(ctx context.Context, tx pgx.Tx, profileID string, h held) (*v1.LastAnswer, error) {
 	if h.row.WrongAnswers == 0 || len(answerOptions(h.task, h.row.Seed)) == 0 {
 		return nil, nil
@@ -138,7 +139,7 @@ func lastAnswerOf(ctx context.Context, tx pgx.Tx, profileID string, h held) (*v1
 	for _, a := range answers {
 		answer := &v1.SubmitWorkResponse{}
 		if proto.Unmarshal(a.Answer, answer) == nil && answer.GetLastAnswer() != nil {
-			return answer.GetLastAnswer(), nil
+			return h.lastSaid(answer.GetLastAnswer()), nil
 		}
 	}
 	return nil, nil
@@ -158,12 +159,13 @@ func optionOf(h held, out sending) (string, bool) {
 	return "", false
 }
 
-// leftOf is what a wrong option tapped first leaves the attempt h: the options
-// but that one, in a new order its seed shuffles, the same at every read; none
-// when fewer than two would be left, and the answers are used up then.
+// leftOf is what a wrong option tapped first leaves the attempt h, in the text
+// language of the request: the options but that one, in a new order its seed
+// shuffles, the same at every read and in every language; none when fewer than
+// two would be left, and the answers are used up then.
 func leftOf(h held, wrong string) []string {
 	var left []string
-	for _, o := range answerOptions(h.task, h.row.Seed) {
+	for _, o := range h.saidAll(answerOptions(h.task, h.row.Seed)) {
 		if o != wrong {
 			left = append(left, o)
 		}

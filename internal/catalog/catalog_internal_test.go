@@ -68,9 +68,11 @@ func TestAPackageWhoseViewsDoNotBuildFailsTheCatalog(t *testing.T) {
 		Audience:  formatv0.Audience{AgeCategories: []formatv0.AgeCategory{formatv0.AgeCategoryAdult}},
 		Languages: formatv0.Languages{Explanation: "en"}, Authors: []formatv0.Author{{Name: "A"}}, License: "Apache-2.0",
 	}
-	if _, err := viewsOf(formatv0.CanonicalView{Manifest: valid}); err != nil {
+	if _, err := viewsOf(packages.Spoken{View: formatv0.CanonicalView{Manifest: valid}}); err != nil {
 		t.Fatalf("the views of a valid manifest: %v", err)
 	}
+	translated := valid
+	translated.Languages.Translations = []formatv0.LanguageTag{"ru"}
 	withExample := valid
 	withExample.Examples = []formatv0.TaskID{"x"}
 	for name, view := range map[string]formatv0.CanonicalView{
@@ -82,6 +84,8 @@ func TestAPackageWhoseViewsDoNotBuildFailsTheCatalog(t *testing.T) {
 		"example's task":     {Manifest: withExample, Tasks: map[formatv0.TaskID]formatv0.Task{"x": {}}},
 		"example for adults": {Manifest: withExample, Tasks: map[formatv0.TaskID]formatv0.Task{"x": {AgeCategories: []formatv0.AgeCategory{formatv0.AgeCategoryAdult}}}},
 		"skill's example":    {Manifest: valid, Tasks: map[formatv0.TaskID]formatv0.Task{"x": {Skills: formatv0.Skills{Primary: []formatv0.SkillID{"a"}}, Items: []formatv0.Item{{}}}}},
+		"translation": {Manifest: translated, Translations: map[formatv0.LanguageTag]formatv0.ModuleTranslation{
+			"ru": {Manifest: json.RawMessage(`{"title": 1}`)}}},
 	} {
 		set := &packages.Set{Packages: map[formatv0.Digest]*modulepackage.Package{"sha256:x": {View: view}}}
 		if _, err := New(set); err == nil {
@@ -95,7 +99,7 @@ func TestAPackageWhoseViewsDoNotBuildFailsTheCatalog(t *testing.T) {
 func TestTheOpenViewOfASkillGraphHoldsTheAreasWritten(t *testing.T) {
 	t.Parallel()
 
-	v, err := viewsOf(packagestest.Built(t, "with-areas-and-books").View)
+	v, err := viewsOf(packages.Spoken{View: packagestest.Built(t, "with-areas-and-books").View})
 	if err != nil {
 		t.Fatal(err)
 	}

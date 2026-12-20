@@ -4,10 +4,12 @@ import (
 	"context"
 
 	"connectrpc.com/connect/v2"
+	"github.com/altnovatrail/module-kit/openview"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
 	"github.com/altnovatrail/spec/types/formatv0"
 
+	"github.com/altnovatrail/api/internal/langtag"
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/rpc"
 )
@@ -28,7 +30,7 @@ func (c *Catalog) Packages() *PackageService { return &PackageService{c: c} }
 // GetManifest gives the open view of the package's manifest, with how many
 // tasks the package holds, in all and by skill, and how many lessons.
 func (s *PackageService) GetManifest(ctx context.Context, req *v1.GetManifestRequest) (*v1.GetManifestResponse, error) {
-	v, err := s.c.given(ctx, req.GetPackageDigest())
+	v, err := s.c.given(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +42,7 @@ func (s *PackageService) GetManifest(ctx context.Context, req *v1.GetManifestReq
 // module's subject, as the canonical view fills it in and the open view of the
 // graph does not: an answer without a view when the module has no graph.
 func (s *PackageService) GetSkillGraph(ctx context.Context, req *v1.GetSkillGraphRequest) (*v1.GetSkillGraphResponse, error) {
-	v, err := s.c.given(ctx, req.GetPackageDigest())
+	v, err := s.c.given(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +51,7 @@ func (s *PackageService) GetSkillGraph(ctx context.Context, req *v1.GetSkillGrap
 
 // GetTechniques gives the open view of the package's technique catalog.
 func (s *PackageService) GetTechniques(ctx context.Context, req *v1.GetTechniquesRequest) (*v1.GetTechniquesResponse, error) {
-	v, err := s.c.given(ctx, req.GetPackageDigest())
+	v, err := s.c.given(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +62,7 @@ func (s *PackageService) GetTechniques(ctx context.Context, req *v1.GetTechnique
 // description and signals of each class, without the techniques and traps that
 // would tell what solves its tasks.
 func (s *PackageService) GetClasses(ctx context.Context, req *v1.GetClassesRequest) (*v1.GetClassesResponse, error) {
-	v, err := s.c.given(ctx, req.GetPackageDigest())
+	v, err := s.c.given(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +71,7 @@ func (s *PackageService) GetClasses(ctx context.Context, req *v1.GetClassesReque
 
 // GetMemo gives the open view of the package's memo, which is the memo whole.
 func (s *PackageService) GetMemo(ctx context.Context, req *v1.GetMemoRequest) (*v1.GetMemoResponse, error) {
-	v, err := s.c.given(ctx, req.GetPackageDigest())
+	v, err := s.c.given(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +82,7 @@ func (s *PackageService) GetMemo(ctx context.Context, req *v1.GetMemoRequest) (*
 // order: none when it names none. An example is no attempt, so the request
 // writes nothing and names no profile.
 func (s *PackageService) GetExamples(ctx context.Context, req *v1.GetExamplesRequest) (*v1.GetExamplesResponse, error) {
-	v, err := s.c.given(ctx, req.GetPackageDigest())
+	v, err := s.c.given(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +93,7 @@ func (s *PackageService) GetExamples(ctx context.Context, req *v1.GetExamplesReq
 // local ID of the skill: none when no task can be one. They are no attempt
 // either, so the request writes nothing and names no profile.
 func (s *PackageService) GetSkillExamples(ctx context.Context, req *v1.GetSkillExamplesRequest) (*v1.GetSkillExamplesResponse, error) {
-	v, err := s.c.given(ctx, req.GetPackageDigest())
+	v, err := s.c.given(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
 	if err != nil {
 		return nil, err
 	}
@@ -111,12 +113,16 @@ func (s *PackageService) CheckPackages(_ context.Context, req *v1.CheckPackagesR
 	return &v1.CheckPackagesResponse{Packages: checks}, nil
 }
 
-// given is the open views of the package of digest, when the image gives it, and
-// the answer is then kept for a day; otherwise the refusal, kept by nobody.
-func (c *Catalog) given(ctx context.Context, digest string) (views, error) {
+// given is the open views of the package of digest in the text language that
+// screen finds among its languages, when the image gives it, and the answer is
+// then kept for a day; otherwise the refusal, kept by nobody.
+func (c *Catalog) given(ctx context.Context, digest, screen string) (views, error) {
 	cache(ctx, noStore)
 	if !packages.IsDigest(digest) {
 		return views{}, notADigest()
+	}
+	if !screenTaken(screen) {
+		return views{}, rpc.Malformed("screen_language")
 	}
 	switch c.set.Status(formatv0.Digest(digest)) {
 	case packages.Unknown:
@@ -125,8 +131,16 @@ func (c *Catalog) given(ctx context.Context, digest string) (views, error) {
 		return views{}, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_VERSION_NOT_GIVEN)
 	}
 	cache(ctx, cacheFor)
-	return c.views[formatv0.Digest(digest)], nil
+	pkg, ok := c.set.Packages[formatv0.Digest(digest)]
+	if !ok {
+		return views{}, nil
+	}
+	return c.views[pkg.Digest][openview.TextLanguage(pkg.View.Manifest.Languages, screen)], nil
 }
+
+// screenTaken says whether screen is a language of a screen the contract takes:
+// a well-formed tag of BCP 47, or none, which is the explanation language.
+func screenTaken(screen string) bool { return screen == "" || langtag.WellFormed(screen) }
 
 // cache sets how long the answer of the request is kept.
 func cache(ctx context.Context, control string) {

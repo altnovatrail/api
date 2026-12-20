@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/altnovatrail/module-kit/leak"
-	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/module-kit/openview"
 	"github.com/altnovatrail/module-kit/verdict"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
@@ -18,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/altnovatrail/api/internal/logging"
+	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -68,10 +68,10 @@ type spot struct {
 	trap *formatv0.TrapValue
 }
 
-// spotOf is the answer slot rung speaks of on the attempt h: of the first
-// submission whose wrong answers reached the rung's (slotWrong), the first slot
-// "not_yet", whose trap is found again by module-kit's verdict of the value it
-// holds.
+// spotOf is the answer slot rung speaks of on the attempt h, in the text
+// language of the request: of the first submission whose wrong answers reached
+// the rung's (slotWrong), the first slot "not_yet", whose trap is found again by
+// module-kit's verdict of the value it holds, in that language.
 func spotOf(ctx context.Context, tx pgx.Tx, profileID string, h held, rung int) (spot, error) {
 	wrong := slotWrong(h.row, rung)
 	answers, err := store.Answers(ctx, tx, profileID, h.row.ID)
@@ -91,11 +91,59 @@ func spotOf(ctx context.Context, tx pgx.Tx, profileID string, h held, rung int) 
 				if s.GetVerdict() != string(verdict.NotYet) {
 					continue
 				}
-				return spotAt(ctx, h.task, s)
+				if s.Value != nil {
+					value := h.said(int(s.GetAnswerSlot().GetItem())-1, int(s.GetAnswerSlot().GetSlot())-1, s.GetValue())
+					s.Value = &value
+				}
+				at, err := spotAt(ctx, h.in, s)
+				if err != nil || at.trap != nil || s.Value == nil {
+					return at, err
+				}
+				return h.trapElsewhere(ctx, at, s)
 			}
 		}
 	}
 	return noSpot, nil
+}
+
+// trapElsewhere is at, the slot of s matching no trap value in the attempt's
+// text language, with the trap value its value matches in another language of
+// the package, taken at its place in the text language: a value AI read keeps
+// the units of the language the learner read the task in, which api does not
+// keep.
+func (h held) trapElsewhere(ctx context.Context, at spot, s *v1.AnswerSlotVerdict) (spot, error) {
+	if at.item < 0 {
+		return at, nil
+	}
+	for _, language := range packages.Languages(h.pkg) {
+		if language == h.spoken.Language {
+			continue
+		}
+		spoken, err := packages.In(h.pkg, string(language))
+		if err != nil {
+			return at, err
+		}
+		task, err := instanceAgain(spoken.View, formatv0.TaskID(h.row.TaskID), h.row.Instance)
+		if err != nil {
+			return at, err
+		}
+		other, err := spotAt(ctx, task, s)
+		if err != nil {
+			return at, err
+		}
+		if other.trap == nil {
+			continue
+		}
+		values := at.slot.Check.TrapValues
+		for k, t := range other.slot.Check.TrapValues {
+			if t.Value == other.trap.Value && t.Trap == other.trap.Trap && k < len(values) {
+				trap := values[k]
+				at.trap = &trap
+				return at, nil
+			}
+		}
+	}
+	return at, nil
 }
 
 // noSpot is no answer slot found.
@@ -116,8 +164,10 @@ func spotAt(ctx context.Context, task formatv0.Task, s *v1.AnswerSlotVerdict) (s
 // fallback is the rung's fallback text on the answer slot at, by the chain of
 // the format: at rungs 1 and 2, the text of the trap value the wrong value
 // matched, then the advice of its trap, then the module's template of the rung;
-// at rung 3, the simpler case of the slot's item, then what rung 2 gives.
-func fallback(pkg *modulepackage.Package, task formatv0.Task, rung int, at spot) string {
+// at rung 3, the simpler case of the slot's item, then what rung 2 gives. view
+// is the package's view in the language of task, whose traps and templates the
+// chain reads.
+func fallback(view formatv0.CanonicalView, task formatv0.Task, rung int, at spot) string {
 	if rung == lastRung {
 		if c := simplerCase(task, at); c != nil {
 			return string(*c)
@@ -128,13 +178,13 @@ func fallback(pkg *modulepackage.Package, task formatv0.Task, rung int, at spot)
 		if t.Text != nil {
 			return string(*t.Text)
 		}
-		if traps := pkg.View.Traps; traps != nil {
+		if traps := view.Traps; traps != nil {
 			if trap, ok := traps.Traps[t.Trap]; ok {
 				return string(trap.TrapAdvice)
 			}
 		}
 	}
-	if templates := pkg.View.Manifest.RungTemplates; len(templates) >= rung {
+	if templates := view.Manifest.RungTemplates; len(templates) >= rung {
 		return string(templates[rung-1])
 	}
 	// A module with an item with a verdict has its templates (manifest.rung-templates).
@@ -157,9 +207,11 @@ type form func(text, language, statement string) []words.Breach
 // logging.WordsChecks, or none when they may reach the learner: empty words;
 // the leak check of module-kit, which finds a key or a leak phrase of the task
 // in them, on the instance the attempt got — or cannot be made for the task,
-// and then no words pass; or their form, by tutor's words. A hint turned down
-// gives way to the fallback text, and the words after a correct answer to none.
-func turnedDown(pkg *modulepackage.Package, task formatv0.Task, text string, of form) string {
+// and then no words pass; or their form, by tutor's words, in language, the
+// text language task is in, by its leak phrases and keys and by the letters and
+// the limit of words of that language. A hint turned down gives way to the
+// fallback text, and the words after a correct answer to none.
+func turnedDown(language formatv0.LanguageTag, task formatv0.Task, text string, of form) string {
 	if strings.TrimSpace(text) == "" {
 		return logging.WordsCheckEmpty
 	}
@@ -167,7 +219,7 @@ func turnedDown(pkg *modulepackage.Package, task formatv0.Task, text string, of 
 	if err != nil || len(search.In(text)) > 0 {
 		return logging.WordsCheckLeak
 	}
-	if len(of(text, string(pkg.View.Manifest.Languages.Explanation), statementOf(task))) > 0 {
+	if len(of(text, string(language), statementOf(task))) > 0 {
 		return logging.WordsCheckForm
 	}
 	return ""
@@ -199,26 +251,27 @@ var styles = map[formatv0.AgeCategory]string{
 
 // wordsAsked is the call of words of rung on the answer slot at of the attempt
 // h, by the route, with the crop when the work went, and the tutor's questions
-// asked so far: the task's key of the slot and its solution, which the model
+// asked so far, all in the text language of the request, whose tag the words
+// are asked in: the task's key of the slot and its solution, which the model
 // sees here alone, its traps that AI may name with the one the program found,
 // and its techniques.
 func wordsAsked(h held, route tutor.Route, rung int, at spot, crop []byte, asked []string) (tutor.WordsRequest, error) {
-	view, err := openview.Task(h.task)
+	view, err := openview.Task(h.in)
 	if err != nil {
 		return tutor.WordsRequest{}, err
 	}
 	w := tutor.WordsRequest{Route: route, Task: &view, Crop: crop, Rung: rung, Asked: asked,
-		Language: string(h.pkg.View.Manifest.Languages.Explanation), Style: styles[formatv0.AgeCategory(route.Category)]}
+		Language: string(h.spoken.Language), Style: styles[formatv0.AgeCategory(route.Category)]}
 	if at.slot.Check.Key != nil {
 		w.Key = *at.slot.Check.Key
 	}
-	w.Solution, w.Techniques = solutionOf(h.task), techniqueTitles(h.pkg, h.task)
-	ids := slices.Clone(h.task.Traps)
+	w.Solution, w.Techniques = solutionOf(h.in), techniqueTitles(h.spoken.View, h.in)
+	ids := slices.Clone(h.in.Traps)
 	if at.trap != nil && !slices.Contains(ids, at.trap.Trap) {
 		ids = append(ids, at.trap.Trap)
 	}
 	for _, id := range ids {
-		if catalog := h.pkg.View.Traps; catalog != nil {
+		if catalog := h.spoken.View.Traps; catalog != nil {
 			if trap, ok := catalog.Traps[id]; ok {
 				w.Traps = append(w.Traps, tutor.Trap{ID: string(id), Description: string(trap.Description)})
 				if at.trap != nil && id == at.trap.Trap {
@@ -241,10 +294,12 @@ func solutionOf(task formatv0.Task) []string {
 	return out
 }
 
-func techniqueTitles(pkg *modulepackage.Package, task formatv0.Task) []string {
+// techniqueTitles is the titles of the task's techniques in view, the
+// package's view in the language of task.
+func techniqueTitles(view formatv0.CanonicalView, task formatv0.Task) []string {
 	var out []string
 	for _, id := range task.Techniques {
-		if catalog := pkg.View.Techniques; catalog != nil {
+		if catalog := view.Techniques; catalog != nil {
 			if t, ok := catalog.Techniques[id]; ok {
 				out = append(out, string(t.Title))
 			}
@@ -268,16 +323,17 @@ func keysOf(task formatv0.Task) string {
 	return strings.Join(keys, "; ")
 }
 
-// correctAsked is the call of the words after a correct answer on the task of
-// pkg, by the route, with the crop when the work went: the keys of the task and
-// its solution, which the model sees here alone, its techniques, and the
-// module's language of explanations, with the style of the learner's category.
-func correctAsked(pkg *modulepackage.Package, task formatv0.Task, route tutor.Route, crop []byte) (tutor.CorrectRequest, error) {
+// correctAsked is the call of the words after a correct answer on the task, in
+// the text language of spoken, the view of its package in that language, by the
+// route, with the crop when the work went: the keys of the task and its
+// solution, which the model sees here alone, its techniques, and that language,
+// with the style of the learner's category.
+func correctAsked(spoken packages.Spoken, task formatv0.Task, route tutor.Route, crop []byte) (tutor.CorrectRequest, error) {
 	view, err := openview.Task(task)
 	if err != nil {
 		return tutor.CorrectRequest{}, err
 	}
 	return tutor.CorrectRequest{Route: route, Task: &view, Crop: crop, Key: keysOf(task), Solution: solutionOf(task),
-		Techniques: techniqueTitles(pkg, task), Language: string(pkg.View.Manifest.Languages.Explanation),
+		Techniques: techniqueTitles(spoken.View, task), Language: string(spoken.Language),
 		Style: styles[formatv0.AgeCategory(route.Category)]}, nil
 }

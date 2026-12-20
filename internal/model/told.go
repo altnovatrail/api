@@ -56,7 +56,11 @@ func (m *Model) Tell(ctx context.Context, o store.Owed) (Told, error) {
 		return Told{}, err
 	}
 	if len(answers) > 0 {
-		traps, err := trapsOf(ctx, pkg, got, answers)
+		in, err := inLanguages(pkg, got.ID, o.Instance)
+		if err != nil {
+			return Told{}, err
+		}
+		traps, err := trapsOf(ctx, pkg, append([]formatv0.Task{got}, in...), answers)
 		if err != nil {
 			return Told{}, err
 		}

@@ -527,6 +527,7 @@ func TestAModuleOnTheSheetBeginsAsAPage(t *testing.T) {
 	}{
 		"tasks beside the module":   {&v1.BeginPaperAttemptsRequest{ModuleId: module, Tasks: 1}, "tasks"},
 		"a module not on the sheet": {&v1.BeginPaperAttemptsRequest{ModuleId: "example/none"}, "module_id"},
+		"a malformed screen":        {&v1.BeginPaperAttemptsRequest{ModuleId: module, ScreenLanguage: "en_GB"}, "screen_language"},
 	} {
 		tc.req.ProfileId, tc.req.IdempotencyKey, tc.req.PageId = l.adult, uuid.NewString(), "module.example"
 		if _, err := w.paper.BeginPaperAttempts(l.ctx, tc.req); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), tc.field) {

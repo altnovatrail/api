@@ -234,7 +234,7 @@ func (s *Service) paperRungWords(ctx context.Context, req *v1.GetRungWordsReques
 		if err != nil {
 			return nil, target, err
 		}
-		answer := keptRung(rung, kept)
+		answer := keptRung(rung, kept.Current().Text)
 		if !found {
 			if err := store.WriteRung(ctx, tx, profileID, h.row.ID, rung, words); err != nil {
 				return nil, target, err

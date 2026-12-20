@@ -4,8 +4,9 @@
 // profile and the modules connected to it; and the files of the device parts,
 // by HTTP GET, which are no method of Connect. All of it is read from the
 // packages serve read at its start, packages.Set, and the open views are built
-// once, there: a request reads them, and a package whose views do not build is
-// a failed start.
+// once, there, in each language of the package: a request reads them in the
+// text language its screen finds, and a package whose views do not build is a
+// failed start.
 package catalog
 
 import (
@@ -31,10 +32,11 @@ const (
 	noStore  = "no-store"
 )
 
-// Catalog is the packages of the image with the open views of each.
+// Catalog is the packages of the image with the open views of each, in each of
+// its languages.
 type Catalog struct {
 	set   *packages.Set
-	views map[formatv0.Digest]views
+	views map[formatv0.Digest]map[formatv0.LanguageTag]views
 }
 
 // views is what PackageService gives of a package: the open view of each part
@@ -53,21 +55,27 @@ type views struct {
 }
 
 // New is the catalog of set, with the open views of each of its packages built
-// by module-kit, by the marks x-open of the format.
+// by module-kit, by the marks x-open of the format, in each of its languages.
 func New(set *packages.Set) (*Catalog, error) {
-	c := &Catalog{set: set, views: map[formatv0.Digest]views{}}
+	c := &Catalog{set: set, views: map[formatv0.Digest]map[formatv0.LanguageTag]views{}}
 	for digest, pkg := range set.Packages {
-		v, err := viewsOf(pkg.View)
-		if err != nil {
-			return nil, fmt.Errorf("catalog: the open views of %s: %w", digest, err)
+		c.views[digest] = map[formatv0.LanguageTag]views{}
+		for _, language := range packages.Languages(pkg) {
+			spoken, err := packages.In(pkg, string(language))
+			if err == nil {
+				c.views[digest][language], err = viewsOf(spoken)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("catalog: the open views of %s in %s: %w", digest, language, err)
+			}
 		}
-		c.views[digest] = v
 	}
 	return c, nil
 }
 
-func viewsOf(view formatv0.CanonicalView) (views, error) {
-	version := string(view.Manifest.ModuleFormatVersion)
+func viewsOf(spoken packages.Spoken) (views, error) {
+	view := spoken.View
+	version := opened{format: string(view.Manifest.ModuleFormatVersion), language: string(spoken.Language)}
 	var v views
 	var err error
 	if v.manifest, err = openOf(&view.Manifest, openview.Manifest, version); err != nil {
@@ -119,7 +127,7 @@ func viewsOf(view formatv0.CanonicalView) (views, error) {
 // difficulty and its primary skills. An example the module lacks, one that is
 // a template, which would need a seed, and one with age categories of its own,
 // which every viewer would get, break the package: module-kit admits none.
-func examplesOf(view formatv0.CanonicalView, version string) ([]*v1.Example, error) {
+func examplesOf(view formatv0.CanonicalView, version opened) ([]*v1.Example, error) {
 	var examples []*v1.Example
 	for _, id := range view.Manifest.Examples {
 		task, ok := view.Tasks[id]
@@ -149,7 +157,7 @@ const skillExampleLimit = 3
 
 // skillExamplesOf is the examples of each skill that has any, by its local ID,
 // each task by its open view, in the order skillExampleTasks gives.
-func skillExamplesOf(view formatv0.CanonicalView, version string) (map[string]*v1.SkillExamples, error) {
+func skillExamplesOf(view formatv0.CanonicalView, version opened) (map[string]*v1.SkillExamples, error) {
 	chosen := skillExampleTasks(view)
 	if len(chosen) == 0 {
 		return nil, nil
@@ -225,9 +233,14 @@ func lookOf(task formatv0.Task) int {
 	return 1
 }
 
+// opened is what an open view names beside its JSON: the format version of its
+// package and its text language.
+type opened struct{ format, language string }
+
 // openOf is the open view of part as the contract carries it, the JSON of the
-// format and its version; none when the module has no such part.
-func openOf[P, O any](part *P, open func(P) (O, error), version string) (*v1.OpenView, error) {
+// format, its version and its text language; none when the module has no such
+// part.
+func openOf[P, O any](part *P, open func(P) (O, error), version opened) (*v1.OpenView, error) {
 	if part == nil {
 		return nil, nil
 	}
@@ -239,5 +252,5 @@ func openOf[P, O any](part *P, open func(P) (O, error), version string) (*v1.Ope
 	if err != nil {
 		return nil, err
 	}
-	return &v1.OpenView{Json: data, ModuleFormatVersion: version}, nil
+	return &v1.OpenView{Json: data, ModuleFormatVersion: version.format, TextLanguage: version.language}, nil
 }

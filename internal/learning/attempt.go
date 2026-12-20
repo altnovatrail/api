@@ -75,6 +75,9 @@ func (a *AttemptService) SubmitWork(ctx context.Context, req *v1.SubmitWorkReque
 	if ctx, err = askedLanguage(ctx, req.GetWordsLanguage()); err != nil {
 		return nil, err
 	}
+	if ctx, err = textAsked(ctx, req.GetTextLanguage(), "text_language"); err != nil {
+		return nil, err
+	}
 	if err := ownKeySent(ctx, category, req.GetOwnKey()); err != nil {
 		return nil, err
 	}
@@ -104,15 +107,19 @@ func (a *AttemptService) SubmitWork(ctx context.Context, req *v1.SubmitWorkReque
 			if err := proto.Unmarshal(written, answer); err != nil {
 				return nil, err
 			}
+			row, err := store.HoldAttempt(ctx, tx, profileID, req.GetAttemptId())
+			if err != nil {
+				return nil, err
+			}
+			// The answer is kept in the base: the repeat gets it in its text language.
+			if answer, err = s.answerAgain(ctx, row, answer); err != nil {
+				return nil, err
+			}
 			// An answer kept before its close reason was kept names the close by its solved task.
 			if answer.GetSolved() == nil && answer.GetClosed() == v1.CloseReason_CLOSE_REASON_UNSPECIFIED {
 				return answer, nil
 			}
 			// The answer is kept without what comes next, which the attempt gives again.
-			row, err := store.HoldAttempt(ctx, tx, profileID, req.GetAttemptId())
-			if err != nil {
-				return nil, err
-			}
 			answer.Next, err = s.nextAfter(ctx, tx, profileID, row, category, ownKey, s.clock(), true, nil)
 			return answer, err
 		},
@@ -208,6 +215,25 @@ func (s *Service) attemptOf(ctx context.Context, profileID, attemptID string) (t
 	return task, false, known
 }
 
+// answerAgain is answer, as api keeps it of a submission on the attempt row,
+// in the text language the request finds: as it is when api no longer reads the
+// attempt's package.
+func (s *Service) answerAgain(ctx context.Context, row store.Attempt, answer *v1.SubmitWorkResponse) (*v1.SubmitWorkResponse, error) {
+	pkg, ok := s.set.Packages[formatv0.Digest(row.PackageDigest)]
+	if !ok {
+		return answer, nil
+	}
+	task, err := instanceAgain(pkg.View, formatv0.TaskID(row.TaskID), row.Instance)
+	if err != nil {
+		return nil, err
+	}
+	h, err := held{row: row, pkg: pkg, task: task}.speaking(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return h.answerSaid(answer)
+}
+
 // record writes the submission out on the profile's attempt h — its verdict,
 // the submission with its answer and observation, and, for a task solved or
 // with its answers used up, the close with what comes next, the engine's choice
@@ -236,8 +262,12 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, profileID string, categ
 		answer.Closed = closeReasons[closed]
 	}
 	// An answer and an observation of the contract always marshal; the answer is
-	// kept without what comes next.
-	written, _ := proto.Marshal(answer)
+	// kept without what comes next, in the base.
+	based, err := h.answerBased(answer)
+	if err != nil {
+		return nil, store.KeyTarget{}, err
+	}
+	written, _ := proto.Marshal(based)
 	var kept []byte
 	if observed != nil {
 		kept, _ = proto.Marshal(observed)
@@ -282,8 +312,9 @@ func lastAfter(ctx context.Context, tx pgx.Tx, profileID string, h held, out sen
 }
 
 // sending is a submission between the parts of its request: the attempt and
-// the instance it was checked on, the options tapped, and, for a task that AI
-// reads, the crop of its sheet, with its route and what came of reading it.
+// the instance it was checked on, in the text language of the request, the
+// options tapped, as that language writes them, and, for a task that AI reads,
+// the crop of its sheet, with its route and what came of reading it.
 type sending struct {
 	attemptID string
 	task      formatv0.Task
@@ -313,7 +344,7 @@ type sending struct {
 // tap of the task's one slot takes only one of the options left. act is the
 // request's action of the debug mode, which the route of the reading carries.
 func (s *Service) sent(ctx context.Context, h held, req *v1.SubmitWorkRequest, category formatv0.AgeCategory, act *debug.Action, last *v1.LastAnswer) (sending, error) {
-	out := sending{attemptID: h.row.ID, task: h.task, ai: !byTap(h.task), values: map[string]string{}}
+	out := sending{attemptID: h.row.ID, task: h.in, ai: !byTap(h.task), values: map[string]string{}}
 	switch option, ok, err := optionTapped(h, req, last); {
 	case err != nil:
 		return sending{}, err
@@ -352,7 +383,7 @@ func (s *Service) sent(ctx context.Context, h held, req *v1.SubmitWorkRequest, c
 		return out, nil
 	}
 	// The taps are checked before AI is called for the rest.
-	switch _, err := observation.Verdicts(ctx, h.task.Items, nil, out.tapped); {
+	switch _, err := observation.Verdicts(ctx, h.in.Items, nil, out.tapped); {
 	case err != nil && ctx.Err() != nil:
 		return sending{}, err
 	case err != nil:
@@ -401,10 +432,14 @@ var aiOutcomes = map[tutor.Kind]string{
 }
 
 // verdict is the verdict of the submission out on the attempt h, in the
-// contract's words, and the observation the submission keeps: the readings of
+// contract's words, on the task in the text language of the request — the
+// units of a number its own, a choice judged by its place —, and the
+// observation the submission keeps: the readings of
 // the two readers joined, or the one reader's, valid as module-kit takes it,
 // from which the same release gives the verdict again with the options tapped —
-// which the answer holds as the values of their slots. None when AI read
+// which the answer holds as the values of their slots, in the base — on the task
+// in the language it was read in, its options and units: the submission does
+// not name that language, so it is found among the package's. None when AI read
 // nothing. A reading that gave no observation, or two that module-kit cannot
 // join, or one it does not take, leaves the slots AI reads "unchecked", with
 // the outcome's cause.
@@ -412,9 +447,9 @@ func (s *Service) verdict(ctx context.Context, h held, out sending) (*v1.SubmitW
 	var joined *observationv1.Observation
 	var outcome *v1.Outcome
 	if out.ai {
-		joined, outcome = s.joined(h.task, out)
+		joined, outcome = s.joined(h.in, out)
 	}
-	verdicts, err := verdictsOf(ctx, h.task, joined, out)
+	verdicts, err := verdictsOf(ctx, h.in, joined, out)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return nil, nil, err
@@ -431,7 +466,7 @@ func (s *Service) verdict(ctx context.Context, h held, out sending) (*v1.SubmitW
 	}
 	answer.Outcome = outcome
 	if correct {
-		if answer.Solved, err = solved(h.pkg, h.task); err != nil {
+		if answer.Solved, err = solved(h.pkg, h.in); err != nil {
 			return nil, nil, err
 		}
 	}

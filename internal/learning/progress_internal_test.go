@@ -1,6 +1,7 @@
 package learning
 
 import (
+	"context"
 	"encoding/base64"
 	"slices"
 	"testing"
@@ -89,7 +90,7 @@ func TestTheSkillsOfATaskComeInTheOrderOfItsItems(t *testing.T) {
 func TestAnAttemptNamesItsSkillsOnceSolved(t *testing.T) {
 	t.Parallel()
 
-	pkg := packagestest.Own(t, "choices")
+	pkg, translated := packagestest.Own(t, "choices"), packagestest.Translated(t, "choices")
 	lesson, at := "example/choices/lesson/basics", time.Now()
 	for reason, solved := range map[string]bool{
 		"": false, closeCorrect: true, closeShown: true,
@@ -99,7 +100,7 @@ func TestAnAttemptNamesItsSkillsOnceSolved(t *testing.T) {
 		if reason != "" {
 			r.CloseReason, r.ClosedAt = &reason, &at
 		}
-		got := attemptRecord(r, pkg)
+		got, _ := attemptRecord(context.Background(), r, pkg)
 		want := []string(nil)
 		if solved {
 			want = []string{"Adding"}
@@ -107,15 +108,23 @@ func TestAnAttemptNamesItsSkillsOnceSolved(t *testing.T) {
 		if got.GetLessonTitle() != "Choosing and adding" || !slices.Equal(got.GetSkillTitles(), want) {
 			t.Errorf("closed %q: the lesson %q, the skills %q; want Choosing and adding, %q", reason, got.GetLessonTitle(), got.GetSkillTitles(), want)
 		}
-		if gone := attemptRecord(r, nil); gone.GetLessonTitle() != "" || len(gone.GetSkillTitles()) != 0 || gone.GetLesson() != lesson {
+		if gone, _ := attemptRecord(context.Background(), r, nil); gone.GetLessonTitle() != "" || len(gone.GetSkillTitles()) != 0 || gone.GetLesson() != lesson {
 			t.Errorf("closed %q, on a package gone: %v", reason, gone)
+		}
+		ru, _ := textAsked(context.Background(), "ru-RU", "screen_language")
+		got, _ = attemptRecord(ru, r, translated)
+		if solved {
+			want = []string{"Сложение"}
+		}
+		if got.GetLessonTitle() != "Выбираем и складываем" || !slices.Equal(got.GetSkillTitles(), want) {
+			t.Errorf("closed %q, in Russian: the lesson %q, the skills %q; want Выбираем и складываем, %q", reason, got.GetLessonTitle(), got.GetSkillTitles(), want)
 		}
 	}
 
 	// A lesson or a task the package does not have is named by nothing.
 	other, reason := "example/choices/lesson/none", closeCorrect
 	r := store.Record{ModuleID: "example/choices", TaskID: "none", LessonID: &other, CloseReason: &reason, ClosedAt: &at, StartedAt: at}
-	if got := attemptRecord(r, pkg); got.GetLessonTitle() != "" || len(got.GetSkillTitles()) != 0 {
+	if got, _ := attemptRecord(context.Background(), r, pkg); got.GetLessonTitle() != "" || len(got.GetSkillTitles()) != 0 {
 		t.Errorf("an attempt of what the package has not = %v", got)
 	}
 }

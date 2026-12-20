@@ -1,0 +1,7 @@
+statement:
+  - text: "Что больше: дюжина или десять?"
+items:
+  - answer_slots:
+      - options: [дюжина, десять]
+solution:
+  - text: "Дюжина — это 12, а 12 больше 10."

@@ -1,0 +1,11 @@
+techniques:
+  count-on:
+    title: Досчитай
+    description: Начни с большего числа и досчитай меньшее.
+    picture:
+      alt: Точка за каждый шаг счёта.
+  compare-tens:
+    title: Сравни десятки
+    description: Больше то число, в котором больше десятков.
+    picture:
+      alt: Точка за большее число.

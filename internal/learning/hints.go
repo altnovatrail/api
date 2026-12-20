@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
 	observationv1 "github.com/altnovatrail/spec/contracts/novatrail/observation/v1"
@@ -19,6 +18,7 @@ import (
 	"github.com/altnovatrail/api/internal/admission"
 	"github.com/altnovatrail/api/internal/debug"
 	"github.com/altnovatrail/api/internal/legal"
+	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/quota"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
@@ -44,6 +44,9 @@ func (a *AttemptService) GetHint(ctx context.Context, req *v1.GetHintRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	if ctx, err = textAsked(ctx, req.GetTextLanguage(), "text_language"); err != nil {
+		return nil, err
+	}
 	profileID := req.GetProfileId()
 	var answer *v1.GetHintResponse
 	err = s.write(ctx, func(tx pgx.Tx, now time.Time) error {
@@ -56,7 +59,7 @@ func (a *AttemptService) GetHint(ctx context.Context, req *v1.GetHintRequest) (*
 			return err
 		}
 		if h.row.WrongAnswers == 0 {
-			question := leadingQuestion(h.task)
+			question := leadingQuestion(h.in)
 			given := techniques(h.task)
 			if err := store.GiveRequested(ctx, tx, profileID, h.row.ID, len(given) > 0, question != "", now); err != nil {
 				return err
@@ -101,14 +104,26 @@ func rungHint(ctx context.Context, tx pgx.Tx, profileID string, h held) (*v1.Run
 	if err != nil {
 		return nil, false, err
 	}
-	if words := kept.Current().Text; found && words != "" {
-		return &v1.RungHint{Rung: int32(rung), Words: words}, kept.Explained, nil
+	if words := kept.Current(); found && words.Text != "" && words.Source != store.SourceFallback {
+		return &v1.RungHint{Rung: int32(rung), Words: words.Text}, kept.Explained, nil
 	}
 	at, err := spotOf(ctx, tx, profileID, h, rung)
 	if err != nil {
 		return nil, false, err
 	}
-	return &v1.RungHint{Rung: int32(rung), Words: fallback(h.pkg, h.task, rung, at)}, found && kept.Explained, nil
+	return &v1.RungHint{Rung: int32(rung), Words: fallback(h.spoken.View, h.in, rung, at)}, found && kept.Explained, nil
+}
+
+// keptSaid is the words the attempt h keeps for rung, kept, as the learner
+// reads them: the model's as they were written, and a fallback text in the
+// text language of the request, which api writes again in it.
+func keptSaid(ctx context.Context, tx pgx.Tx, profileID string, h held, rung int, kept store.Rung) (string, error) {
+	words := kept.Current()
+	if words.Source != store.SourceFallback || h.row.Paper {
+		return words.Text, nil
+	}
+	at, err := spotOf(ctx, tx, profileID, h, rung)
+	return fallback(h.spoken.View, h.in, rung, at), err
 }
 
 // wordsTeller words the tutor's words, as the gate of admission does through
@@ -233,7 +248,7 @@ func worded(ctx context.Context, t telling) (store.Words, *v1.Outcome) {
 		if p := t.paper; p != nil {
 			check = paperTurnedDown(p, t.answer)
 		} else {
-			check = turnedDown(t.h.pkg, t.h.task, t.answer.Question, words.Hint)
+			check = turnedDown(t.h.spoken.Language, t.h.in, t.answer.Question, words.Hint)
 		}
 		if check == "" {
 			return store.Words{Source: store.SourceModel, Text: t.answer.Question}, nil
@@ -257,7 +272,7 @@ func fallbackOf(t telling) string {
 	if p := t.paper; p != nil {
 		return tutor.PaperFallback(t.rung, p.language)
 	}
-	return fallback(t.h.pkg, t.h.task, t.rung, t.at)
+	return fallback(t.h.spoken.View, t.h.in, t.rung, t.at)
 }
 
 // routeOf is the route of a learner of category to AI: the own key, when the
@@ -395,6 +410,9 @@ func (a *AttemptService) GetRungWords(ctx context.Context, req *v1.GetRungWordsR
 	if ctx, err = askedLanguage(ctx, req.GetWordsLanguage()); err != nil {
 		return nil, err
 	}
+	if ctx, err = textAsked(ctx, req.GetTextLanguage(), "text_language"); err != nil {
+		return nil, err
+	}
 	if err := ownKeySent(ctx, category, req.GetOwnKey()); err != nil {
 		return nil, err
 	}
@@ -495,8 +513,9 @@ func (s *Service) rungAsked(ctx context.Context, tx pgx.Tx, h held, req *v1.GetR
 		return t, err
 	}
 	if found {
-		t.ready = keptRung(t.rung, kept)
-		return t, nil
+		said, err := keptSaid(ctx, tx, req.GetProfileId(), h, t.rung, kept)
+		t.ready = keptRung(t.rung, said)
+		return t, err
 	}
 	if t, err = spotted(ctx, tx, req.GetProfileId(), t); err != nil || !admitted {
 		return t, err
@@ -553,10 +572,10 @@ func spotted(ctx context.Context, tx pgx.Tx, profileID string, t telling) (telli
 	return t, err
 }
 
-// keptRung is the answer of the words of rung that the attempt keeps already:
-// a repeat, with no marks.
-func keptRung(rung int, kept store.Rung) *v1.GetRungWordsResponse {
-	return &v1.GetRungWordsResponse{Rung: int32(rung), Words: kept.Current().Text, Repeated: true}
+// keptRung is the answer of the words of rung that the attempt keeps already,
+// said as the learner reads them: a repeat, with no marks.
+func keptRung(rung int, said string) *v1.GetRungWordsResponse {
+	return &v1.GetRungWordsResponse{Rung: int32(rung), Words: said, Repeated: true}
 }
 
 // wordsCalled is t with the call of its words, by the route, with the crop when
@@ -625,12 +644,14 @@ func modelMarks(ctx context.Context, tx pgx.Tx, profileID string, t telling, wor
 func (s *Service) rungTold(ctx context.Context, tx pgx.Tx, profileID string, t telling) (*v1.GetRungWordsResponse, store.KeyTarget, error) {
 	answer, ok := t.ready.(*v1.GetRungWordsResponse)
 	if !ok && t.called {
-		_, kept, found, err := s.heldAgain(ctx, tx, profileID, t)
-		switch {
-		case err != nil:
+		h, kept, found, err := s.heldAgain(ctx, tx, profileID, t)
+		if err == nil && found {
+			var said string
+			said, err = keptSaid(ctx, tx, profileID, h, t.rung, kept)
+			answer, ok = keptRung(t.rung, said), true
+		}
+		if err != nil {
 			return nil, store.KeyTarget{}, err
-		case found:
-			answer, ok = keptRung(t.rung, kept), true
 		}
 	}
 	if !ok {
@@ -670,6 +691,9 @@ func (a *AttemptService) ExplainDifferently(ctx context.Context, req *v1.Explain
 		return nil, err
 	}
 	if ctx, err = askedLanguage(ctx, req.GetWordsLanguage()); err != nil {
+		return nil, err
+	}
+	if ctx, err = textAsked(ctx, req.GetTextLanguage(), "text_language"); err != nil {
 		return nil, err
 	}
 	if err := ownKeySent(ctx, category, req.GetOwnKey()); err != nil {
@@ -837,10 +861,11 @@ func (s *Service) otherTold(ctx context.Context, tx pgx.Tx, profileID string, t 
 const correctPolicy = 3
 
 // praising is a request for the words after a correct answer between the parts
-// of its request.
+// of its request: the attempt, the view of its package in the text language of
+// the request, and its task in that language.
 type praising struct {
 	row     store.Attempt
-	pkg     *modulepackage.Package
+	spoken  packages.Spoken
 	task    formatv0.Task
 	request tutor.CorrectRequest
 	answer  tutor.CorrectAnswer
@@ -882,6 +907,9 @@ func (a *AttemptService) GetCorrectAnswerWords(ctx context.Context, req *v1.GetC
 	s := a.s
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
+		return nil, err
+	}
+	if ctx, err = textAsked(ctx, req.GetTextLanguage(), "text_language"); err != nil {
 		return nil, err
 	}
 	if err := ownKeySent(ctx, category, req.GetOwnKey()); err != nil {
@@ -973,10 +1001,12 @@ func (s *Service) praiseAsked(ctx context.Context, tx pgx.Tx, req *v1.GetCorrect
 	if !ok {
 		return p, errPackageUnknown
 	}
-	if p.task, err = instanceAgain(pkg, formatv0.TaskID(row.TaskID), row.Instance); err != nil {
+	if p.spoken, err = spokenIn(ctx, pkg); err != nil {
 		return p, err
 	}
-	p.pkg = pkg
+	if p.task, err = instanceAgain(p.spoken.View, formatv0.TaskID(row.TaskID), row.Instance); err != nil {
+		return p, err
+	}
 	ai := sheetRead(p.task)
 	if ai {
 		// The correct answer of an option tapped had no work, and its words take none.
@@ -999,7 +1029,7 @@ func (s *Service) praiseAsked(ctx context.Context, tx pgx.Tx, req *v1.GetCorrect
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 2*finishReserve {
 		return p, connect.NewError(connect.CodeDeadlineExceeded, "too little time to word the praise")
 	}
-	p.request, err = correctAsked(pkg, p.task, route, crop)
+	p.request, err = correctAsked(p.spoken, p.task, route, crop)
 	return p, err
 }
 
@@ -1057,7 +1087,7 @@ func (s *Service) praised(ctx context.Context, tx pgx.Tx, profileID string, p pr
 	case p.answer.Outcome.Kind != tutor.Answered:
 		answer.Outcome = outcomeOf(p.answer.Outcome, p.request.Route.AI)
 	default:
-		if check := turnedDown(p.pkg, p.task, p.answer.Words, words.Correct); check != "" {
+		if check := turnedDown(p.spoken.Language, p.task, p.answer.Words, words.Correct); check != "" {
 			rpc.NoteWordsCheck(ctx, check)
 			break
 		}
