@@ -11,11 +11,13 @@ import (
 	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/altnovatrail/api/internal/admission"
 	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/learning"
 	"github.com/altnovatrail/api/internal/packages/packagestest"
+	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/tutorstub"
 )
 
@@ -238,6 +240,9 @@ func TestAHintAndALessonSpeakTheLanguageOfTheScreen(t *testing.T) {
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 	_, err = w.progress.GetAbilityProfile(l.ctx, &v1.GetAbilityProfileRequest{ProfileId: l.child, ScreenLanguage: "_"})
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	_, err = w.progress.GetAbilityProfile(l.ctx, &v1.GetAbilityProfileRequest{ProfileId: l.child, Action: v1.Action_ACTION_ADULT,
+		TimeZone: "UTC", ScreenLanguage: "_"})
+	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 }
 
 // The tutor's words on a task of a module are asked in the text language of the
@@ -329,4 +334,39 @@ func TestTheTutorSpeaksTheTextLanguage(t *testing.T) {
 // cyrillic says whether words are written, and in Cyrillic letters.
 func cyrillic(words string) bool {
 	return words != "" && strings.ContainsFunc(words, func(r rune) bool { return r >= 'а' && r <= 'я' })
+}
+
+// A repeat of a submission gets the answer api keeps, in the base, once api no
+// longer reads the attempt's package, and fails when the attempt cannot be held
+// again or its package does not hold its task.
+func TestARepeatOfASubmissionReadsItsAttemptAgain(t *testing.T) {
+	t.Parallel()
+
+	g := gate(t, "", config.RungFull)
+	w := translatedWorldOf(t, g, nil)
+	l := w.learner(t)
+	a := w.beginOn(t, l, l.child, "pick", "ru").GetAttemptId()
+	wrong := &v1.SubmitWorkRequest{ProfileId: l.child, AttemptId: a, IdempotencyKey: uuid.NewString(),
+		TappedChoices: []*v1.TappedChoice{tap(1, 1, "пять")}, TextLanguage: "ru"}
+	if _, err := w.attempts.SubmitWork(l.ctx, wrong); err != nil {
+		t.Fatal(err)
+	}
+
+	down := &world{pool: w.pool, rights: w.rights, signin: w.signin, clock: w.clock, log: &lockedBuffer{}, connected: w.connected}
+	down.serve(t, w.set, g, nil, func(p *pgxpool.Pool) rpc.DB { return &failing{Pool: p, failOn: "AND id = $2 FOR UPDATE"} })
+	if _, err := down.attempts.SubmitWork(l.ctx, wrong); err == nil {
+		t.Error("a repeat whose attempt cannot be held: nil error")
+	}
+
+	built(t)
+	gone := w.released(t, packagestest.Set(t, packagestest.Entry{Pkg: current, Release: "v0.2.0"}), g, nil)
+	again, err := gone.attempts.SubmitWork(l.ctx, wrong)
+	if err != nil || verdicts(again) != "not_yet[not_yet five]" {
+		t.Errorf("the repeat on a package gone = %s, %v; want the answer kept, in the base", verdicts(again), err)
+	}
+
+	w.exec(t, `UPDATE attempts SET task_id = 'gone' WHERE id = $1`, a)
+	if _, err := w.attempts.SubmitWork(l.ctx, wrong); err == nil {
+		t.Error("a repeat on a task its package does not hold: nil error")
+	}
 }

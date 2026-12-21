@@ -57,3 +57,65 @@ func TestAValueReadFindsItsTrapInTheLanguageOfItsUnits(t *testing.T) {
 		t.Errorf("no slot = %v, %v; want none", at, err)
 	}
 }
+
+// Looking for the trap in another language fails as the request does, and on
+// a row whose task the package does not hold.
+func TestATrapElsewhereFailsWithItsRequestAndItsTask(t *testing.T) {
+	t.Parallel()
+
+	pkg := packagestest.Translated(t, "choices")
+	base, err := instanceAgain(pkg.View, "apples", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := "3 яблока"
+	s := &v1.AnswerSlotVerdict{AnswerSlot: &observationv1.AnswerSlotPlace{Item: 1, Slot: 1}, Value: &value}
+	h, err := held{pkg: pkg, task: base, row: store.Attempt{TaskID: "apples"}}.speaking(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := spotAt(context.Background(), h.in, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := h.trapElsewhere(canceled, at, s); err == nil {
+		t.Error("a request canceled: nil error")
+	}
+	h.row.TaskID = "gone"
+	if _, err := h.trapElsewhere(context.Background(), at, s); err == nil {
+		t.Error("a task the package does not hold: nil error")
+	}
+}
+
+// A value is said in the text language at the place of its option, and is
+// left as it is at a place the task does not have.
+func TestAValueIsSaidAtThePlaceOfItsOption(t *testing.T) {
+	t.Parallel()
+
+	pkg := packagestest.Translated(t, "choices")
+	base, err := instanceAgain(pkg.View, "pick", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := textAsked(context.Background(), "ru", "text_language")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := held{pkg: pkg, task: base, row: store.Attempt{TaskID: "pick"}}.speaking(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		item, slot  int
+		value, want string
+	}{
+		{0, 0, "five", "пять"}, {0, 0, "seven", "seven"},
+		{1, 0, "five", "five"}, {-1, 0, "five", "five"}, {0, 1, "five", "five"}, {0, -1, "five", "five"},
+	} {
+		if got := h.said(tc.item, tc.slot, tc.value); got != tc.want {
+			t.Errorf("%q at item %d, slot %d = %q, want %q", tc.value, tc.item, tc.slot, got, tc.want)
+		}
+	}
+}
