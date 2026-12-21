@@ -7,9 +7,9 @@ require (
 	firebase.google.com/go/v4 v4.23.0
 	github.com/altnovatrail/engine v0.1.27
 	github.com/altnovatrail/learner-model v0.1.25
-	github.com/altnovatrail/module-kit v0.7.0
-	github.com/altnovatrail/spec v0.35.0
-	github.com/altnovatrail/spec/contracts v0.35.0
+	github.com/altnovatrail/module-kit v0.7.1
+	github.com/altnovatrail/spec v0.36.0
+	github.com/altnovatrail/spec/contracts v0.36.0
 	github.com/altnovatrail/tutor v0.1.78
 	github.com/fergusstrange/embedded-postgres/v2 v2.0.1
 	github.com/google/uuid v1.6.0

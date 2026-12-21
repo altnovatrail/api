@@ -114,7 +114,8 @@ var courses = func() []packagestest.Course {
 	return []packagestest.Course{
 		{ID: "example/course", Version: "1.0.0", Release: "v0.1.0", Title: "Old", Grades: grades[:1]},
 		{ID: "example/course", Version: "1.1.0", Release: "v0.2.0", Title: "Course", Evolving: &yes, Grades: grades,
-			Icon: &formatv0.Icon{Glyph: formatv0.GlyphStar, Colour: formatv0.ColourBlue}},
+			Icon:         &formatv0.Icon{Glyph: formatv0.GlyphStar, Colour: formatv0.ColourBlue},
+			Translations: map[formatv0.LanguageTag]formatv0.CourseTranslation{"ru": {Title: "Курс", Description: "Курс для курса."}}},
 		{ID: "example/adults", Version: "0.1.0", Release: "v0.1.0", Title: "Adults", Grades: grades[:1]},
 		{ID: "example/later", Version: "1.0.0", Format: "0.4", Release: "v0.1.0", Title: "Later", Grades: grades},
 	}
@@ -909,6 +910,22 @@ func TestTheCoursesAreTheirCurrentVersionsWithTheLearnersGrades(t *testing.T) {
 	if adults, err := w.modules.ListCourses(l.ctx, &v1.ListCoursesRequest{ProfileId: l.adult}); err != nil || len(adults.GetCourses()) == 0 || adults.GetCourses()[0].GetIcon() != nil {
 		t.Errorf("the course with no icon = %v, %v; want no icon", adults, err)
 	}
+	// The title and the description come in the text language the screen finds
+	// among the course's languages, else in its explanation language.
+	for screen, want := range map[string]string{"": "en Course A course of Course.", "ru-RU": "ru Курс Курс для курса.", "de": "en Course A course of Course."} {
+		res, err := w.modules.ListCourses(l.ctx, &v1.ListCoursesRequest{ProfileId: l.child, ScreenLanguage: screen})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := res.GetCourses()[0]
+		if got := c.GetTextLanguage() + " " + c.GetTitle() + " " + c.GetDescription(); got != want || !slices.Equal(c.GetTranslations(), []string{"ru"}) || c.GetLanguage() != "en" {
+			t.Errorf("the course on a screen in %q = %s, %v; want %s, translations [ru]", screen, got, c.GetTranslations(), want)
+		}
+	}
+	_, err = w.modules.ListCourses(l.ctx, &v1.ListCoursesRequest{ProfileId: l.child, ScreenLanguage: "en_GB"})
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("the courses on a screen of no tag = %v; want invalid_argument", err)
+	}
 
 	if err := w.set.List([]formatv0.ModuleID{"example/with-media-and-notice"}); err != nil {
 		t.Fatal(err)
@@ -1153,4 +1170,48 @@ func newWorldOn(t *testing.T, w *world, db catalog.DB) apiv1connect.ModuleServic
 	httpServer := httptest.NewServer(server.Routes(log, "", func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
 	t.Cleanup(httpServer.Close)
 	return apiv1connect.NewModuleServiceClient(connect.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
+}
+
+// A package's texts come in the language of the screen, as the Lookup of RFC 4647
+// finds it among the package's languages, else in its explanation language, and
+// the open view names the language it is in; a malformed tag is refused.
+func TestAPackageSpeaksTheLanguageOfTheScreen(t *testing.T) {
+	t.Parallel()
+
+	translated := packagestest.Translated(t, "choices")
+	w := newWorldWith(t, []packagestest.Entry{{Pkg: translated, Release: "v0.2.0"}})
+	ctx, digest := t.Context(), string(translated.Digest)
+	for screen, want := range map[string]struct{ language, title, skill string }{
+		"ru-RU": {"ru", "Выбор", "Сложение"}, "": {"en", "Choosing", "Adding"}, "de": {"en", "Choosing", "Adding"},
+	} {
+		manifest, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: digest, ScreenLanguage: screen})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := manifest.GetManifest(); got.GetTextLanguage() != want.language || !strings.Contains(string(got.GetJson()), want.title) {
+			t.Errorf("the manifest on a screen in %q = %s in %q; want %q in %q", screen, got.GetJson(), got.GetTextLanguage(), want.title, want.language)
+		}
+		graph, err := w.packages.GetSkillGraph(ctx, &v1.GetSkillGraphRequest{PackageDigest: digest, ScreenLanguage: screen})
+		if err != nil || graph.GetSkillGraph().GetTextLanguage() != want.language || !strings.Contains(string(graph.GetSkillGraph().GetJson()), want.skill) {
+			t.Errorf("the skill graph on a screen in %q = %v, %v; want %q in %q", screen, graph, err, want.skill, want.language)
+		}
+		examples, err := w.packages.GetExamples(ctx, &v1.GetExamplesRequest{PackageDigest: digest, ScreenLanguage: screen})
+		if err != nil || len(examples.GetExamples()) == 0 || examples.GetExamples()[0].GetTask().GetTextLanguage() != want.language {
+			t.Errorf("the examples on a screen in %q = %v, %v; want them in %q", screen, examples, err, want.language)
+		}
+	}
+	for name, call := range map[string]func(string) error{
+		"GetManifest": func(screen string) error {
+			_, err := w.packages.GetManifest(ctx, &v1.GetManifestRequest{PackageDigest: digest, ScreenLanguage: screen})
+			return err
+		},
+		"GetSkillExamples": func(screen string) error {
+			_, err := w.packages.GetSkillExamples(ctx, &v1.GetSkillExamplesRequest{PackageDigest: digest, ScreenLanguage: screen})
+			return err
+		},
+	} {
+		if err := call("en_GB"); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "screen_language") {
+			t.Errorf("%s on a malformed screen: %v, want screen_language refused", name, err)
+		}
+	}
 }

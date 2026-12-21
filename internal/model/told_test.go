@@ -3,6 +3,7 @@ package model_test
 import (
 	"testing"
 
+	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -39,5 +40,26 @@ func TestAnAttemptsRowsTellItsFacts(t *testing.T) {
 	picked := 99
 	if _, err := m.Tell(t.Context(), store.Owed{PackageDigest: string(current.Digest), TaskID: "greater", Instance: &picked}); err == nil {
 		t.Error("an instance a template has not: nil error")
+	}
+}
+
+// A value read in the units of a translation finds its trap there, as one in
+// the base's does in the base; an option tapped is judged as the base writes it.
+func TestAnAttemptsRowsTellTheTrapsOfEachLanguage(t *testing.T) {
+	t.Parallel()
+
+	translated := packagestest.Translated(t, "choices")
+	m, _ := modelOf(t, packagestest.Entry{Pkg: translated, Release: "v0.2.0"})
+	for _, tc := range []struct {
+		task, value string
+		traps       int
+	}{
+		{"apples", "3 яблока", 1}, {"apples", "34", 1}, {"apples", "5 яблок", 0}, {"pick", "five", 1}, {"pick", "six", 0},
+	} {
+		told, err := m.Tell(t.Context(), store.Owed{PackageDigest: string(translated.Digest), TaskID: tc.task,
+			Answers: [][]byte{answer(1, []slot{{"not_yet", "", tc.value}})}})
+		if err != nil || !told.Read || len(told.Traps) != tc.traps {
+			t.Errorf("%s %q: Tell = %+v, %v; want %d traps", tc.task, tc.value, told, err, tc.traps)
+		}
 	}
 }

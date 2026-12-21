@@ -40,6 +40,9 @@ func (l *LearningService) ListLessons(ctx context.Context, req *v1.ListLessonsRe
 	if s.set.OnSheet(module) {
 		return nil, rpc.Malformed("module_id")
 	}
+	if ctx, err = textAsked(ctx, req.GetScreenLanguage(), "screen_language"); err != nil {
+		return nil, err
+	}
 	profileID := req.GetProfileId()
 	var out *v1.ListLessonsResponse
 	err = pgx.BeginTxFunc(ctx, s.db, snapshot, func(tx pgx.Tx) error {
@@ -138,9 +141,14 @@ func (s *Service) lessonsOf(ctx context.Context, tx pgx.Tx, profileID string, pk
 // tier and technique on pkg and its state by the open runs and the lessons passed: the
 // segments and the places ended of its open run, on the run's package, when it
 // has one. A lesson passed stays passed beside the open run that repeats it.
+// Its title is in the text language the request finds among pkg's languages.
 func (s *Service) moduleLesson(ctx context.Context, tx pgx.Tx, profileID string, pkg *modulepackage.Package, lesson formatv0.Lesson, open map[string]store.Run, passed map[string]bool) (*v1.ModuleLesson, error) {
+	spoken, err := spokenIn(ctx, pkg)
+	if err != nil {
+		return nil, err
+	}
 	id := lessonID(pkg.View.Manifest.ID, lesson.ID)
-	m := &v1.ModuleLesson{Lesson: id, Title: string(lesson.Title), Segments: int32(len(lesson.Segments)), State: v1.LessonState_LESSON_STATE_NEW,
+	m := &v1.ModuleLesson{Lesson: id, Title: string(spoken.View.Lessons[lesson.ID].Title), Segments: int32(len(lesson.Segments)), State: v1.LessonState_LESSON_STATE_NEW,
 		Tier: lessonTier(pkg.View.SkillTiers, lesson.Skills)}
 	if lesson.Technique != nil {
 		m.Technique = string(*lesson.Technique)

@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/altnovatrail/module-kit/modulepackage"
+	"github.com/altnovatrail/module-kit/openview"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
 	"github.com/altnovatrail/spec/types/formatv0"
@@ -68,11 +69,15 @@ func (s *ModuleService) ListCatalog(ctx context.Context, req *v1.ListCatalogRequ
 // each with those of its grades whose module ListCatalog gives the profile, from
 // the lowest, as the course orders them; a course left with no grade is not
 // given. A course's ID is lowercase ASCII, as a module's is, so the order of
-// its bytes is that of its UTF-16 code units.
+// its bytes is that of its UTF-16 code units. Its title and description are in
+// the text language that the request's screen finds among its languages.
 func (s *ModuleService) ListCourses(ctx context.Context, req *v1.ListCoursesRequest) (*v1.ListCoursesResponse, error) {
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
+	}
+	if !screenTaken(req.GetScreenLanguage()) {
+		return nil, rpc.Malformed("screen_language")
 	}
 	var courses []*v1.Course
 	for _, c := range s.c.set.Courses() {
@@ -85,9 +90,20 @@ func (s *ModuleService) ListCourses(ctx context.Context, req *v1.ListCoursesRequ
 		if len(grades) == 0 {
 			continue
 		}
-		courses = append(courses, &v1.Course{CourseId: string(c.ID), Version: string(c.Version), Title: string(c.Title),
-			Description: string(c.Description), Subject: string(c.Subject), Language: string(c.Languages.Explanation),
-			Evolving: c.Evolving != nil && *c.Evolving, Grades: grades, Icon: iconOf(c.Icon)})
+		languages := packages.CourseLanguages(c)
+		text := openview.TextLanguage(languages, req.GetScreenLanguage())
+		title, description := c.Title, c.Description
+		if t, ok := c.Translations[text]; ok {
+			title, description = t.Title, t.Description
+		}
+		var translations []string
+		for _, l := range languages.Translations {
+			translations = append(translations, string(l))
+		}
+		courses = append(courses, &v1.Course{CourseId: string(c.ID), Version: string(c.Version), Title: string(title),
+			Description: string(description), Subject: string(c.Subject), Language: string(c.Languages.Explanation),
+			Evolving: c.Evolving != nil && *c.Evolving, Grades: grades, Icon: iconOf(c.Icon),
+			Translations: translations, TextLanguage: string(text)})
 	}
 	return &v1.ListCoursesResponse{Courses: courses}, nil
 }

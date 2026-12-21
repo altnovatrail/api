@@ -199,6 +199,9 @@ func (l *LearningService) OpenLesson(ctx context.Context, req *v1.OpenLessonRequ
 	if err := ownKeyFits(ctx, category, req.GetOwnKeyProvider() != ""); err != nil {
 		return nil, err
 	}
+	if ctx, err = textAsked(ctx, req.GetScreenLanguage(), "screen_language"); err != nil {
+		return nil, err
+	}
 	profileID, choiceID := req.GetProfileId(), req.GetChoiceId()
 	if (choiceID == "") == (req.GetLesson() == "") {
 		return nil, rpc.Malformed("lesson")
@@ -295,10 +298,15 @@ func (s *Service) newRun(ctx context.Context, tx pgx.Tx, profileID string, categ
 }
 
 // lessonRun is the open run h as app leads the lesson by it: its ID, the open
-// view of the lesson whole, its package, the places of the task segments that
-// have ended, and the open attempt of a segment of it.
+// view of the lesson whole, in the text language the request finds among the
+// languages of the run's package, its package, the places of the task segments
+// that have ended, and the open attempt of a segment of it.
 func lessonRun(ctx context.Context, tx pgx.Tx, profileID string, h heldRun) (*v1.LessonRun, error) {
-	view, err := openview.Lesson(h.lesson)
+	spoken, err := spokenIn(ctx, h.pkg)
+	if err != nil {
+		return nil, err
+	}
+	view, err := openview.Lesson(spoken.View.Lessons[h.lesson.ID])
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +319,8 @@ func lessonRun(ctx context.Context, tx pgx.Tx, profileID string, h heldRun) (*v1
 		return nil, err
 	}
 	run := &v1.LessonRun{LessonRunId: h.row.ID, PackageDigest: h.row.PackageDigest, EndedSegments: places(ended),
-		Lesson: &v1.OpenView{Json: data, ModuleFormatVersion: string(h.pkg.View.Manifest.ModuleFormatVersion)}}
+		Lesson: &v1.OpenView{Json: data, ModuleFormatVersion: string(h.pkg.View.Manifest.ModuleFormatVersion),
+			TextLanguage: string(spoken.Language)}}
 	open, found, err := store.RunAttempt(ctx, tx, profileID, h.row.ID)
 	if err != nil {
 		return nil, err
@@ -342,6 +351,9 @@ func (l *LearningService) GetLessonRun(ctx context.Context, req *v1.GetLessonRun
 		return nil, err
 	}
 	if err := ownKeyFits(ctx, category, req.GetOwnKeyProvider() != ""); err != nil {
+		return nil, err
+	}
+	if ctx, err = textAsked(ctx, req.GetScreenLanguage(), "screen_language"); err != nil {
 		return nil, err
 	}
 	var run *v1.LessonRun

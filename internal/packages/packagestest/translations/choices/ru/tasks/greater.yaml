@@ -1,0 +1,8 @@
+statement:
+  - text: "Какое из двух чисел больше?"
+items:
+  - text: "{a} или {b}?"
+    answer_slots:
+      - options: ["{a}", "{b}"]
+solution:
+  - text: "{b} больше, чем {a}."

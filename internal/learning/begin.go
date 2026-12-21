@@ -51,8 +51,9 @@ type begun struct {
 // family day, of handwriting, and while the limit of its provider leaves
 // platform AI open: else "quota", with when the next day begins, or "platform
 // limit". A refusal of the admission, the quota or the limit leaves the run
-// open. The answer, the attempt with the open view of its task, is what the
-// key's record holds: it names nothing the learner sent.
+// open. The answer, the attempt with the open view of its task in the text
+// language that the request's screen finds, is what the key's record holds: it
+// names nothing the learner sent.
 func (l *LearningService) BeginAttempt(ctx context.Context, req *v1.BeginAttemptRequest) (*v1.BeginAttemptResponse, error) {
 	s := l.s
 	category, err := s.learner(ctx, req.GetProfileId())
@@ -61,6 +62,9 @@ func (l *LearningService) BeginAttempt(ctx context.Context, req *v1.BeginAttempt
 	}
 	if req.GetStart() == nil {
 		return nil, rpc.Malformed("start")
+	}
+	if ctx, err = textAsked(ctx, req.GetScreenLanguage(), "screen_language"); err != nil {
+		return nil, err
 	}
 	if err := ownKeyFits(ctx, category, req.GetOwnKeyProvider() != ""); err != nil {
 		return nil, err
@@ -180,11 +184,15 @@ func (s *Service) begin(ctx context.Context, tx pgx.Tx, profileID string, catego
 		return nil, err
 	}
 	seed := newSeed()
-	got, picked, err := instance(pkg, task, seed)
+	got, picked, err := instance(pkg.View, task, seed)
 	if err != nil {
 		return nil, err
 	}
-	view, err := openTask(pkg, got)
+	h := held{pkg: pkg, task: got, row: store.Attempt{TaskID: string(task.ID), Instance: picked}}
+	if h, err = h.speaking(ctx); err != nil {
+		return nil, err
+	}
+	view, err := openTask(pkg, h.spoken.Language, h.in)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +202,7 @@ func (s *Service) begin(ctx context.Context, tx pgx.Tx, profileID string, catego
 		FormatVersion: string(m.ModuleFormatVersion), ModuleKit: s.moduleKit, TaskID: string(task.ID),
 		Seed: seed, WidgetSeed: widgetSeedOf(got), Instance: picked, ChoiceID: b.choiceID, PreviousID: b.previousID,
 	}
-	start := &v1.AttemptStart{Task: view, PackageDigest: string(pkg.Digest), AnswerOptions: answerOptions(got, seed),
+	start := &v1.AttemptStart{Task: view, PackageDigest: string(pkg.Digest), AnswerOptions: h.saidAll(answerOptions(got, seed)),
 		SkillIds: skillIDs(got), WidgetSeed: decimal(a.WidgetSeed)}
 	if b.run != nil {
 		a.LessonRunID, a.Segment = &b.run.row.ID, &b.segment
@@ -252,14 +260,19 @@ func (s *Service) leave(ctx context.Context, tx pgx.Tx, profileID string, now ti
 // on it, and the techniques given on request, with the leading question given
 // on request, and the last answer when it is on it. It reads, and so it is no
 // action on the attempt:
-// its last action stays.
+// its last action stays. Its texts are in the text language that the request's
+// screen finds; the words the attempt keeps stay as they were written.
 func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAttemptRequest) (*v1.GetOpenAttemptResponse, error) {
 	s := l.s
 	if _, err := s.learner(ctx, req.GetProfileId()); err != nil {
 		return nil, err
 	}
+	ctx, err := textAsked(ctx, req.GetScreenLanguage(), "screen_language")
+	if err != nil {
+		return nil, err
+	}
 	var open *v1.OpenAttempt
-	err := s.act(ctx, req.GetProfileId(), req.GetAttemptId(), func(tx pgx.Tx, h held, _ time.Time) error {
+	err = s.act(ctx, req.GetProfileId(), req.GetAttemptId(), func(tx pgx.Tx, h held, _ time.Time) error {
 		start, err := startOf(h)
 		if err != nil {
 			return err
@@ -274,13 +287,13 @@ func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAtt
 			if err := proto.Unmarshal(answer, last); err != nil {
 				return err
 			}
-			open.Items = last.GetItems()
+			open.Items = h.itemsSaid(last.GetItems())
 		}
 		if h.row.RequestedTechniques {
 			open.RequestedTechniqueIds = techniques(h.task)
 		}
 		if h.row.LeadingQuestion {
-			open.RequestedLeadingQuestion = leadingQuestion(h.task)
+			open.RequestedLeadingQuestion = leadingQuestion(h.in)
 		}
 		if open.LastAnswer, err = lastAnswerOf(ctx, tx, req.GetProfileId(), h); err != nil {
 			return err
@@ -296,14 +309,14 @@ func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAtt
 	return &v1.GetOpenAttemptResponse{Attempt: open}, nil
 }
 
-// startOf is the attempt as it began.
+// startOf is the attempt as it began, in the text language of h.
 func startOf(h held) (*v1.AttemptStart, error) {
-	view, err := openTask(h.pkg, h.task)
+	view, err := openTask(h.pkg, h.spoken.Language, h.in)
 	if err != nil {
 		return nil, err
 	}
 	start := &v1.AttemptStart{AttemptId: h.row.ID, Task: view, PackageDigest: h.row.PackageDigest,
-		AnswerOptions: answerOptions(h.task, h.row.Seed), SkillIds: skillIDs(h.task), WidgetSeed: decimal(h.row.WidgetSeed)}
+		AnswerOptions: h.saidAll(answerOptions(h.task, h.row.Seed)), SkillIds: skillIDs(h.task), WidgetSeed: decimal(h.row.WidgetSeed)}
 	if h.row.LessonRunID != nil {
 		start.Segment = &v1.SegmentPlace{LessonRunId: *h.row.LessonRunID, Segment: int32(*h.row.Segment)}
 	}

@@ -284,11 +284,16 @@ func (s *Service) learner(ctx context.Context, profileID string) (formatv0.AgeCa
 }
 
 // held is an open attempt as a request acts on it: its row, held, its package,
-// and the task it got — an instance, when the task is a template.
+// and the task it got — an instance, when the task is a template —, in the
+// module's base, as api keeps what it reads of it; and the same in the text
+// language the request finds (speaking): the package's view and the task, which
+// the learner reads and the tutor's words speak.
 type held struct {
-	row  store.Attempt
-	pkg  *modulepackage.Package
-	task formatv0.Task
+	row    store.Attempt
+	pkg    *modulepackage.Package
+	task   formatv0.Task
+	spoken packages.Spoken
+	in     formatv0.Task
 }
 
 // closedError is an attempt closed, by its reason, with its row as the check
@@ -324,7 +329,8 @@ func (s *Service) lapsed(row store.Attempt, now time.Time) string {
 // store.ErrPaper, with its row held, which holdAny goes on with; one on a
 // package the index does not know, errPackageUnknown, with nothing written; and
 // one that lapsed is closed by this check, and the refusal "closed" keeps the
-// close (rpc.Keep).
+// close (rpc.Keep). Its task comes in the text language the request names
+// (textAsked) too.
 func (s *Service) hold(ctx context.Context, tx pgx.Tx, profileID, attemptID string, now time.Time) (held, error) {
 	if !store.CanonicalID(attemptID) {
 		return held{}, store.ErrNotFound
@@ -354,11 +360,11 @@ func (s *Service) hold(ctx context.Context, tx pgx.Tx, profileID, attemptID stri
 		return held{}, rpc.Keep(refused(ctx, &closedError{reason: reason}))
 	}
 	pkg := s.set.Packages[digest]
-	task, err := instanceAgain(pkg, formatv0.TaskID(row.TaskID), row.Instance)
+	task, err := instanceAgain(pkg.View, formatv0.TaskID(row.TaskID), row.Instance)
 	if err != nil {
 		return held{}, err
 	}
-	return held{row: row, pkg: pkg, task: task}, nil
+	return held{row: row, pkg: pkg, task: task}.speaking(ctx)
 }
 
 // close closes the profile's attempt with reason at now, and writes the

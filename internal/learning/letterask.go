@@ -103,9 +103,9 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 		}
 		sk.counted.ID, sk.counted.State = sk.id, skillOfLetter(sk.read, now)
 		sk.counted.MasteredInWindow = sk.read.Mastered && !before[sk.id]
-		sk.counted.Title = string(sk.pkg.View.SkillGraph.Skills[sk.local].Title)
+		sk.counted.Title = string(viewIn(sk.pkg, language).SkillGraph.Skills[sk.local].Title)
 		sk.counted.Area = string(sk.pkg.View.SkillAreas[sk.local])
-		sk.counted.Traps = trapsOf(p.weeks.pkgs, tasks.traps[sk.id])
+		sk.counted.Traps = trapsOf(p.weeks.pkgs, tasks.traps[sk.id], language)
 		chosen = append(chosen, sk)
 	}
 	if hard, ok := hardestOf(tasks.skills()); ok {
@@ -134,7 +134,7 @@ func (s *Service) letterRequestOf(ctx context.Context, tx pgx.Tx, profileID stri
 	if r.Areas, err = letterAreas(areaCodes, language); err != nil {
 		return tutor.LetterRequest{}, err
 	}
-	r.Books = bookCandidates(p.weeks.pkgs, inRequest, knownAreas(&r), r.Hard)
+	r.Books = bookCandidates(p.weeks.pkgs, inRequest, knownAreas(&r), r.Hard, language)
 	return r, nil
 }
 
@@ -189,8 +189,9 @@ func skillOfLetter(sk learnermodel.SkillReadout, now time.Time) tutor.SkillState
 // trapsOf is the traps of a skill seen in the window, by full ID with how many
 // attempts found each, as a letter takes them: each described by the catalog
 // of its module's current version, the most seen first, then by ID, at most
-// letterTraps. A trap the current version does not describe is left out.
-func trapsOf(pkgs []*modulepackage.Package, seen map[string]int) []tutor.LetterTrap {
+// letterTraps. A trap the current version does not describe is left out. Each
+// is in the text language that language finds among its module's languages.
+func trapsOf(pkgs []*modulepackage.Package, seen map[string]int, language string) []tutor.LetterTrap {
 	ids := make([]string, 0, len(seen))
 	for id := range seen {
 		ids = append(ids, id)
@@ -203,7 +204,7 @@ func trapsOf(pkgs []*modulepackage.Package, seen map[string]int) []tutor.LetterT
 			if !ok || pkg.View.Traps == nil {
 				continue
 			}
-			if t, known := pkg.View.Traps.Traps[formatv0.TrapID(local)]; known && len(out) < letterTraps {
+			if t, known := viewIn(pkg, language).Traps.Traps[formatv0.TrapID(local)]; known && len(out) < letterTraps {
 				out = append(out, tutor.LetterTrap{Description: string(t.Description), Advice: string(t.TrapAdvice), Seen: seen[id]})
 			}
 		}
@@ -251,15 +252,17 @@ func letterAreas(codes map[string]bool, language string) ([]tutor.LetterArea, er
 // map's modules pkgs, each book that serves a skill of skills or an area of
 // areas, with what of them it serves; those that serve the skill hard first,
 // then by the order of the modules and of each list, at most letterBooks. A
-// book has no ID: its module, title and author name it.
-func bookCandidates(pkgs []*modulepackage.Package, skills, areas map[string]bool, hard string) []tutor.BookCandidate {
+// book has no ID: its module, title and author name it, the same in every
+// language; what it helps with is in the text language that language finds
+// among its module's languages.
+func bookCandidates(pkgs []*modulepackage.Package, skills, areas map[string]bool, hard, language string) []tutor.BookCandidate {
 	var out []tutor.BookCandidate
 	for _, pkg := range pkgs {
 		if pkg.View.ReadingList == nil {
 			continue
 		}
 		module := pkg.View.Manifest.ID
-		for _, b := range pkg.View.ReadingList.Books {
+		for _, b := range viewIn(pkg, language).ReadingList.Books {
 			c := tutor.BookCandidate{Module: string(module), Title: string(b.Title), Author: string(b.Author), Helps: string(b.Helps)}
 			for _, local := range b.Skills {
 				if id := model.SkillID(module, string(local)); skills[id] {

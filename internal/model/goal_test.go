@@ -54,7 +54,10 @@ func (l learner) readOf(t *testing.T, m *model.Model) read {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.traps, r.levels = m.RepeatingTraps(journal), model.LevelsOf(journal)
+	if r.traps, err = m.RepeatingTraps(journal, ""); err != nil {
+		t.Fatal(err)
+	}
+	r.levels = model.LevelsOf(journal)
 	return r
 }
 

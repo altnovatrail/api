@@ -713,16 +713,23 @@ func TestRequestsBesideEachOtherOnARungKeepOneWords(t *testing.T) {
 			return tutor.WordsAnswer{Question: "Which of the two numbers has more tens?", Outcome: tutor.Outcome{Kind: tutor.Answered}}
 		}
 	}
-	beside(`INSERT INTO attempt_rungs (profile_id, attempt_id, rung, source, words) VALUES ($1, $2, 1, 'fallback', 'Beside.')`)
+	beside(`INSERT INTO attempt_rungs (profile_id, attempt_id, rung, source, words) VALUES ($1, $2, 1, 'model', 'Beside.')`)
 	res, err := w.rungWords(l, l.child, a, 1)
 	if err != nil || res.GetWords() != "Beside." || !res.GetRepeated() {
 		t.Errorf("the words of a rung worded meanwhile = %v (%v), want those kept", res, err)
 	}
-	beside(`UPDATE attempt_rungs SET explained_at = now(), explained_source = 'fallback', explained_words = 'Other.'
+	beside(`UPDATE attempt_rungs SET explained_at = now(), explained_source = 'model', explained_words = 'Other.'
 		WHERE profile_id = $1 AND attempt_id = $2`)
 	_, err = w.explain(l, l.child, a, 1)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_ALREADY_ASKED)
 	if r := w.hint(t, l, l.child, a).GetRung(); r.GetWords() != "Other." {
 		t.Errorf("the rung after = %v, want the other words kept", r)
+	}
+	// A fallback text kept meanwhile is written again in the request's text
+	// language, as the module gives it.
+	beside(`INSERT INTO attempt_rungs (profile_id, attempt_id, rung, source, words) VALUES ($1, $2, 2, 'fallback', 'Kept.')`)
+	raised, err := w.raise(l, l.child, a, 1, nil, uuid.NewString())
+	if err != nil || raised.GetRung() != 2 || !raised.GetRepeated() || raised.GetWords() == "" || raised.GetWords() == "Kept." {
+		t.Errorf("more hint on a rung worded meanwhile = %v (%v), want the module's fallback text", raised, err)
 	}
 }

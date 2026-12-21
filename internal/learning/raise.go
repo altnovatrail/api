@@ -36,6 +36,9 @@ func (a *AttemptService) RaiseRung(ctx context.Context, req *v1.RaiseRungRequest
 	if ctx, err = askedLanguage(ctx, req.GetWordsLanguage()); err != nil {
 		return nil, err
 	}
+	if ctx, err = textAsked(ctx, req.GetTextLanguage(), "text_language"); err != nil {
+		return nil, err
+	}
 	if err := ownKeySent(ctx, category, req.GetOwnKey()); err != nil {
 		return nil, err
 	}
@@ -170,10 +173,10 @@ func (s *Service) raiseAsked(ctx context.Context, tx pgx.Tx, h held, req *v1.Rai
 // none, and the line marker of words that came with the work. The record of the
 // key holds no words: a repeat reads those the attempt keeps.
 func (s *Service) raiseTold(ctx context.Context, tx pgx.Tx, profileID string, t telling) (*v1.RaiseRungResponse, store.KeyTarget, error) {
-	kept, found := store.Rung{}, false
+	kept, found, again := store.Rung{}, false, t.h
 	if t.called {
 		var err error
-		if _, kept, found, err = s.heldAgain(ctx, tx, profileID, t); err != nil {
+		if again, kept, found, err = s.heldAgain(ctx, tx, profileID, t); err != nil {
 			return nil, store.KeyTarget{}, err
 		}
 	}
@@ -182,7 +185,11 @@ func (s *Service) raiseTold(ctx context.Context, tx pgx.Tx, profileID string, t 
 	}
 	var answer *v1.RaiseRungResponse
 	if found {
-		answer = &v1.RaiseRungResponse{Rung: int32(t.rung), Words: kept.Current().Text, Repeated: true}
+		said, err := keptSaid(ctx, tx, profileID, again, t.rung, kept)
+		if err != nil {
+			return nil, store.KeyTarget{}, err
+		}
+		answer = &v1.RaiseRungResponse{Rung: int32(t.rung), Words: said, Repeated: true}
 	} else {
 		words, outcome := worded(ctx, t)
 		if err := store.WriteRung(ctx, tx, profileID, t.h.row.ID, t.rung, words); err != nil {

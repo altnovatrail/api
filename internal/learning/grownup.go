@@ -82,6 +82,9 @@ func (a *AttemptService) AskGrownUp(ctx context.Context, req *v1.AskGrownUpReque
 	if ctx, err = askedLanguage(ctx, req.GetWordsLanguage()); err != nil {
 		return nil, err
 	}
+	if ctx, err = textAsked(ctx, req.GetTextLanguage(), "text_language"); err != nil {
+		return nil, err
+	}
 	if err := grownUpTaken(req); err != nil {
 		return nil, err
 	}
@@ -203,8 +206,10 @@ func notFinite(v float32) bool {
 
 // drawingAsked checks a request of grown-up mode before anything is called — an
 // open attempt, of a task from paper or of a module — and gives its call with
-// its reserve, in the language of the words. A call not admitted, or a reserve the quota or
-// the limit does not hold, gives the outcome and no call.
+// its reserve, in the language of the words: of a task of a module its text
+// language, of a task from paper the language of the screens. A call not
+// admitted, or a reserve the quota or the limit does not hold, gives the
+// outcome and no call.
 func (s *Service) drawingAsked(ctx context.Context, tx pgx.Tx, req *v1.AskGrownUpRequest, route tutor.Route, admitted bool) (drawing, error) {
 	profileID := req.GetProfileId()
 	h, err := s.holdAny(ctx, tx, profileID, req.GetAttemptId(), s.clock())
@@ -219,9 +224,11 @@ func (s *Service) drawingAsked(ctx context.Context, tx pgx.Tx, req *v1.AskGrownU
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 2*finishReserve {
 		return d, connect.NewError(connect.CodeDeadlineExceeded, "too little time to draw")
 	}
-	language, _, err := paperLanguage(ctx, tx, profileID)
-	if err != nil {
-		return d, err
+	language := string(h.spoken.Language)
+	if h.row.Paper {
+		if language, _, err = paperLanguage(ctx, tx, profileID); err != nil {
+			return d, err
+		}
 	}
 	work := req.GetWork().GetPaper()
 	d.request = tutor.GrownUpRequest{Route: route, Question: req.GetQuestion(), Turns: turnsOf(req.GetTurns()),

@@ -242,7 +242,8 @@ var pageID = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$`)
 // with room for a typical task of handwriting left of the family day, while the
 // limit of its provider leaves platform AI open, as BeginAttempt begins a task
 // of a module. With a module solved on the sheet, the page's tasks are those of
-// the package of its current version, which the answer gives open.
+// the package of its current version, which the answer gives open, in the text
+// language that the request's screen finds among its languages.
 func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPaperAttemptsRequest) (*v1.BeginPaperAttemptsResponse, error) {
 	s := p.s
 	category, err := s.learner(ctx, req.GetProfileId())
@@ -260,6 +261,11 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 	}
 	if !pageID.MatchString(req.GetPageId()) {
 		return nil, rpc.Malformed("page_id")
+	}
+	if module != "" {
+		if ctx, err = textAsked(ctx, req.GetScreenLanguage(), "screen_language"); err != nil {
+			return nil, err
+		}
 	}
 	ownKey := req.GetOwnKeyProvider()
 	if err := ownKeyFits(ctx, category, ownKey != ""); err != nil {
@@ -289,7 +295,7 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 					return nil, store.KeyTarget{}, err
 				}
 				var ids []formatv0.TaskID
-				if answer.Tasks, ids, err = sheetTasks(pkg, category); err != nil {
+				if answer.Tasks, ids, err = sheetTasks(ctx, pkg, category); err != nil {
 					return nil, store.KeyTarget{}, err
 				}
 				for _, id := range ids {
@@ -317,12 +323,17 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 }
 
 // sheetTasks is the open view of each task of pkg, a module solved on the
-// sheet, that its page holds for a learner of category, and their IDs.
-func sheetTasks(pkg *modulepackage.Package, category formatv0.AgeCategory) ([]*v1.OpenView, []formatv0.TaskID, error) {
+// sheet, that its page holds for a learner of category, in the text language the
+// request of ctx finds, and their IDs.
+func sheetTasks(ctx context.Context, pkg *modulepackage.Package, category formatv0.AgeCategory) ([]*v1.OpenView, []formatv0.TaskID, error) {
+	spoken, err := spokenIn(ctx, pkg)
+	if err != nil {
+		return nil, nil, err
+	}
 	ids := packages.SheetTasks(pkg, category)
 	views := make([]*v1.OpenView, 0, len(ids))
 	for _, id := range ids {
-		view, err := openTask(pkg, pkg.View.Tasks[id])
+		view, err := openTask(pkg, spoken.Language, spoken.View.Tasks[id])
 		if err != nil {
 			return nil, nil, err
 		}

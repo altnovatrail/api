@@ -283,13 +283,18 @@ func anchorState(a learnermodel.AnchorReadout, offered []string) *v1.AnchorSkill
 // time, and, on the first page, the traps that repeat in its closed attempts
 // and the adult's last correction of the level of each module that has one.
 // Each attempt has when the engine chose its task, or its run's lesson, and why
-// — but one begun again.
+// — but one begun again. The titles and the traps are in the text language
+// that the request's screen finds among the languages of the package each
+// comes from.
 func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRequest) (*v1.GetProgressResponse, error) {
 	s := p.s
 	profileID := req.GetProfileId()
 	after, err := cursorOf(req.GetPageToken())
 	if err != nil {
 		return nil, rpc.Malformed("page_token")
+	}
+	if ctx, err = textAsked(ctx, req.GetScreenLanguage(), "screen_language"); err != nil {
+		return nil, err
 	}
 	answer := &v1.GetProgressResponse{}
 	err = s.write(ctx, func(tx pgx.Tx, now time.Time) error {
@@ -306,7 +311,11 @@ func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRe
 			answer.NextPageToken = tokenOf(store.Cursor{StartedAt: last.StartedAt, ID: last.ID})
 		}
 		for _, r := range records {
-			answer.Attempts = append(answer.Attempts, attemptRecord(r, s.set.Packages[formatv0.Digest(r.PackageDigest)]))
+			record, err := attemptRecord(ctx, r, s.set.Packages[formatv0.Digest(r.PackageDigest)])
+			if err != nil {
+				return err
+			}
+			answer.Attempts = append(answer.Attempts, record)
 		}
 		if after != nil {
 			return nil
@@ -315,7 +324,11 @@ func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRe
 		if err != nil {
 			return err
 		}
-		for _, t := range s.model.RepeatingTraps(journal) {
+		traps, err := s.model.RepeatingTraps(journal, textOf(ctx))
+		if err != nil {
+			return err
+		}
+		for _, t := range traps {
 			answer.RepeatingTraps = append(answer.RepeatingTraps, &v1.RepeatingTrap{
 				Trap: t.ID, Description: t.Description, TrapAdvice: t.Advice,
 				AttemptCount: int32(t.Attempts), LastClosedAt: timestamppb.New(t.LastClosedAt),
@@ -338,9 +351,18 @@ func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRe
 var solvedBy = map[string]bool{closeCorrect: true, closeShown: true}
 
 // attemptRecord is the attempt r in the progress, with the titles of pkg, the
-// package it went on: of its lesson, and of the skills of its task once it is
-// solved. pkg is nil when the image does not hold it, and the titles are empty.
-func attemptRecord(r store.Record, pkg *modulepackage.Package) *v1.AttemptRecord {
+// package it went on, in the text language the request finds among its
+// languages: of its lesson, and of the skills of its task once it is solved.
+// pkg is nil when the image does not hold it, and the titles are empty.
+func attemptRecord(ctx context.Context, r store.Record, pkg *modulepackage.Package) (*v1.AttemptRecord, error) {
+	var view formatv0.CanonicalView
+	if pkg != nil {
+		spoken, err := spokenIn(ctx, pkg)
+		if err != nil {
+			return nil, err
+		}
+		view = spoken.View
+	}
 	out := &v1.AttemptRecord{
 		Task: model.TaskID(formatv0.ModuleID(r.ModuleID), formatv0.TaskID(r.TaskID)), ModuleVersion: r.ModuleVersion,
 		WrongAnswers: int32(r.WrongAnswers), BegunAt: timestamppb.New(r.StartedAt),
@@ -349,7 +371,7 @@ func attemptRecord(r store.Record, pkg *modulepackage.Package) *v1.AttemptRecord
 		out.Lesson = *r.LessonID
 		if pkg != nil {
 			if lesson, ok := lessonOf(pkg, *r.LessonID); ok {
-				out.LessonTitle = string(lesson.Title)
+				out.LessonTitle = string(view.Lessons[lesson.ID].Title)
 			}
 		}
 	}
@@ -358,14 +380,14 @@ func attemptRecord(r store.Record, pkg *modulepackage.Package) *v1.AttemptRecord
 		out.ClosedAt = timestamppb.New(*r.ClosedAt)
 		if pkg != nil && solvedBy[*r.CloseReason] {
 			if task, ok := pkg.View.Tasks[formatv0.TaskID(r.TaskID)]; ok {
-				out.SkillTitles = skillTitles(pkg.View.SkillGraph, task)
+				out.SkillTitles = skillTitles(view.SkillGraph, task)
 			}
 		}
 	}
 	if r.ChosenAt != nil {
 		out.ChosenAt, out.ReasonCode = timestamppb.New(*r.ChosenAt), v1.ReasonCode(*r.ReasonCode)
 	}
-	return out
+	return out, nil
 }
 
 // skillTitles is the titles in graph of the skills the task trains: the primary

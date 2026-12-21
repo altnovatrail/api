@@ -43,7 +43,7 @@ import (
 
 // own is the modules of this package's own, which Own builds.
 //
-//go:embed modules
+//go:embed modules translations
 var own embed.FS
 
 // versionLine is the line of a manifest that names the module's version.
@@ -94,6 +94,56 @@ func OwnEdited(t testing.TB, name, version string, edit func(path string, data [
 	}
 	return build(t, name, edited(t, module, edit), []string{version})
 }
+
+// Translated is the package of this package's own module name, under modules/,
+// in the module format that has translations, with its translations under
+// translations/<name>/, a folder for each language, which its manifest names;
+// with version, at that version.
+func Translated(t testing.TB, name string, version ...string) *modulepackage.Package {
+	t.Helper()
+	module, err := fs.Sub(own, "modules/"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	translations, err := fs.Sub(own, "translations/"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	languages, err := fs.ReadDir(translations, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tags []string
+	for _, l := range languages {
+		tags = append(tags, l.Name())
+	}
+	files := edited(t, module, func(path string, data []byte) []byte {
+		if path == "manifest.yaml" {
+			data = formatLine.ReplaceAllLiteral(data, []byte(`module_format_version: "0.10"`))
+			data = explanationLine.ReplaceAll(data, []byte("$0\n  translations: ["+strings.Join(tags, ", ")+"]"))
+		}
+		return data
+	}).(fstest.MapFS)
+	err = fs.WalkDir(translations, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(translations, path)
+		files["translations/"+path] = &fstest.MapFile{Data: data, Mode: 0o644}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return build(t, name, files, version)
+}
+
+// The lines of a manifest that name its format version and its explanation
+// language.
+var (
+	formatLine      = regexp.MustCompile(`(?m)^module_format_version: .*$`)
+	explanationLine = regexp.MustCompile(`(?m)^  explanation: .*$`)
+)
 
 // The lines of a manifest that name the module's ID and its audience's age
 // categories.
@@ -326,6 +376,8 @@ type Course struct {
 	Grades []formatv0.CourseGrade
 	// Icon is the course's icon, absent when nil.
 	Icon *formatv0.Icon
+	// Translations is the course's translations, absent when empty.
+	Translations map[formatv0.LanguageTag]formatv0.CourseTranslation
 }
 
 // Index is a module index of the entries, as module-kit reads one.
@@ -385,6 +437,9 @@ func courseEntries(courses []Course) map[string]map[string]any {
 		}
 		if c.Icon != nil {
 			course["icon"] = c.Icon
+		}
+		if len(c.Translations) > 0 {
+			course["translations"] = c.Translations
 		}
 		if entries[c.ID] == nil {
 			entries[c.ID] = map[string]any{}

@@ -47,14 +47,14 @@ func decimal(seed *uint64) string {
 	return strconv.FormatUint(*seed, 10)
 }
 
-// instance is the task an attempt of seed gets in pkg: the task itself, or the
+// instance is the task an attempt of seed gets in view: the task itself, or the
 // instance its seed picks when the task is a template, and that instance's
 // number. The numbers are the package's, and no Starlark runs.
-func instance(pkg *modulepackage.Package, task formatv0.Task, seed uint64) (formatv0.Task, *int, error) {
+func instance(view formatv0.CanonicalView, task formatv0.Task, seed uint64) (formatv0.Task, *int, error) {
 	if task.Template == nil {
 		return task, nil, nil
 	}
-	numbers := pkg.View.Instances[task.ID]
+	numbers := view.Instances[task.ID]
 	picked, err := template.AttemptInstance(seed, task.ID, len(numbers))
 	if err != nil {
 		return formatv0.Task{}, nil, err
@@ -66,16 +66,18 @@ func instance(pkg *modulepackage.Package, task formatv0.Task, seed uint64) (form
 	return of, &picked, nil
 }
 
-// instanceAgain is the task an attempt got, by the number of its instance.
-func instanceAgain(pkg *modulepackage.Package, id formatv0.TaskID, picked *int) (formatv0.Task, error) {
-	task, ok := pkg.View.Tasks[id]
+// instanceAgain is the task an attempt got in view, by the number of its
+// instance: in the view of a package in a language, the same instance in that
+// language.
+func instanceAgain(view formatv0.CanonicalView, id formatv0.TaskID, picked *int) (formatv0.Task, error) {
+	task, ok := view.Tasks[id]
 	if !ok {
 		return formatv0.Task{}, fmt.Errorf("learning: the package has no task %s", id)
 	}
 	if picked == nil {
 		return task, nil
 	}
-	numbers := pkg.View.Instances[id]
+	numbers := view.Instances[id]
 	if *picked < 0 || *picked >= len(numbers) {
 		return formatv0.Task{}, fmt.Errorf("learning: the template %s has no instance %d", id, *picked)
 	}
@@ -83,9 +85,9 @@ func instanceAgain(pkg *modulepackage.Package, id formatv0.TaskID, picked *int) 
 }
 
 // openTask is the open view of the task, an instance's when it is one, as JSON
-// of the format beside its version: no check, key, solution, trap, technique or
-// leading question is in it.
-func openTask(pkg *modulepackage.Package, task formatv0.Task) (*v1.OpenView, error) {
+// of the format beside its version and its text language, language: no check,
+// key, solution, trap, technique or leading question is in it.
+func openTask(pkg *modulepackage.Package, language formatv0.LanguageTag, task formatv0.Task) (*v1.OpenView, error) {
 	view, err := openview.Task(task)
 	if err != nil {
 		return nil, err
@@ -94,7 +96,7 @@ func openTask(pkg *modulepackage.Package, task formatv0.Task) (*v1.OpenView, err
 	if err != nil {
 		return nil, err
 	}
-	return &v1.OpenView{Json: data, ModuleFormatVersion: string(pkg.View.Manifest.ModuleFormatVersion)}, nil
+	return &v1.OpenView{Json: data, ModuleFormatVersion: string(pkg.View.Manifest.ModuleFormatVersion), TextLanguage: string(language)}, nil
 }
 
 // byTap says whether a tap checks the whole task: every answer slot of every
