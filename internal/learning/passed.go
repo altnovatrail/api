@@ -221,7 +221,7 @@ type together struct {
 // noReview is the review date of a skill mastered by its tasks alone, a moment
 // that never comes: the zero date would be due at once. The model's own date
 // reaches it only by a pause of 2⁶² seconds, which no stability of a learner's
-// skill gives.
+// skill gives. The engine reads this very value too: its probe leaves the skill.
 var noReview = learnermodel.ReviewDate{At: math.MaxInt64}
 
 // byTasksAlone says whether sk is mastered by its tasks alone, as master marks

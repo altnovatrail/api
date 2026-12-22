@@ -161,8 +161,8 @@ func TestTheTupleIsWrittenBeforeTheCommit(t *testing.T) {
 	makeProfile := func(ctx context.Context, tx pgx.Tx) (string, error) {
 		var id string
 		err := tx.QueryRow(ctx, `INSERT INTO profiles
-			(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-			VALUES ($1, false, 'Owl', 'under_13', 'US', true, 'by_steps', true) RETURNING id`, account).Scan(&id)
+			(account_id, owner, pseudonym, age_category, country, voicing_enabled)
+			VALUES ($1, false, 'Owl', 'under_13', 'US', true) RETURNING id`, account).Scan(&id)
 		return id, err
 	}
 

@@ -142,8 +142,8 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		VALUES ($1, 'task', $2, 'pick', 11, 'v0.1.24', 'v0.1.23', 'v0.1.0', '0.6', 0, ARRAY[$3], ARRAY[$3], 'adult', false,
 			$2 || '/skill/adding')`, profile, string(choices.View.Manifest.ID), string(choices.Digest))
 	if err := pool.QueryRow(ctx, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version, module_format_version,
-			module_kit_version, task_id, seed, choice_id, wrong_answers, step_techniques_at, requested_techniques_at, leading_question_at)
-		VALUES ($1, $2, $3, $4, '0.4', 'v0.3.0', 'pick', 7, $5, 1, now(), now(), now()) RETURNING id`,
+			module_kit_version, task_id, seed, choice_id, wrong_answers, requested_techniques_at, leading_question_at)
+		VALUES ($1, $2, $3, $4, '0.4', 'v0.3.0', 'pick', 7, $5, 1, now(), now()) RETURNING id`,
 		profile, string(choices.Digest), string(choices.View.Manifest.ID), string(choices.Inventory.Version), choice).Scan(&attempt); err != nil {
 		t.Fatal(err)
 	}

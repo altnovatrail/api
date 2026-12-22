@@ -22,8 +22,8 @@ func family(t *testing.T, pool *pgxpool.Pool) (accountID, ownerID, childID strin
 	for owner, id := range map[bool]*string{true: &ownerID, false: &childID} {
 		category := map[bool]string{true: "adult", false: "under_13"}[owner]
 		if err := pool.QueryRow(t.Context(), `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-			voicing_enabled, default_mode, ask_before_showing, active_on)
-			VALUES ($1, $2, 'Owl', $3, 'US', false, 'self', false, DATE '2025-01-01') RETURNING id`, accountID, owner, category).Scan(id); err != nil {
+			voicing_enabled, active_on)
+			VALUES ($1, $2, 'Owl', $3, 'US', false, DATE '2025-01-01') RETURNING id`, accountID, owner, category).Scan(id); err != nil {
 			t.Fatal(err)
 		}
 	}

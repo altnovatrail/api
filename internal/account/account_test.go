@@ -361,13 +361,13 @@ func TestTheAccountGivesItsProfilesAndConsentsInTheContractsWords(t *testing.T) 
 	id := created.GetAccount().GetAccountId()
 	var owner, child, consent string
 	if err := w.pool.QueryRow(t.Context(), `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-			voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, true, 'Owl', 'adult', 'CA', false, 'self', false) RETURNING id`, id).Scan(&owner); err != nil {
+			voicing_enabled)
+		VALUES ($1, true, 'Owl', 'adult', 'CA', false) RETURNING id`, id).Scan(&owner); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.pool.QueryRow(t.Context(), `INSERT INTO profiles (account_id, owner, pseudonym, avatar, age_category, country,
-			voicing_enabled, voicing_speed, default_mode, interface_language, grade, ask_before_showing)
-		VALUES ($1, false, 'Fox', 'fox', 'under_13', 'US', true, 'slow', 'by_steps', 'en-US', 3, true) RETURNING id`, id).Scan(&child); err != nil {
+			voicing_enabled, voicing_speed, interface_language, grade)
+		VALUES ($1, false, 'Fox', 'fox', 'under_13', 'US', true, 'slow', 'en-US', 3) RETURNING id`, id).Scan(&child); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.pool.QueryRow(t.Context(), `INSERT INTO consents (account_id, subject, state, age_category, country, giver,

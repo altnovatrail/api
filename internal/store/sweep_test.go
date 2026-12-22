@@ -37,8 +37,8 @@ func ownerProfile(t *testing.T, pool *pgxpool.Pool, accountID string, on time.Ti
 
 	var id string
 	if err := pool.QueryRow(t.Context(), `INSERT INTO profiles
-		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing, active_on)
-		VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false, $2) RETURNING id`, accountID, on).Scan(&id); err != nil {
+		(account_id, owner, pseudonym, age_category, country, voicing_enabled, active_on)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false, $2) RETURNING id`, accountID, on).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id

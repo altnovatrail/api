@@ -22,8 +22,7 @@ func (g GoneOn) Key() string { return g.ProfileID + " " + g.ModuleID }
 // GoneModules is up to limit modules of profiles, of accounts no deletion
 // marked, that a row of the profile names and kept does not: its connection,
 // an attempt or the module of the sheet of a paper attempt, a lesson run, an
-// engine's choice, an evidence or a goal item. They come in the order of Key,
-// after after. An empty kept gives none: an image that names no module is no
+// engine's choice or an evidence. They come in the order of Key, after after. An empty kept gives none: an image that names no module is no
 // reason to delete every learner's data.
 func GoneModules(ctx context.Context, db Lister, kept []string, after string, limit int) ([]GoneOn, error) {
 	if len(kept) == 0 {
@@ -36,9 +35,7 @@ func GoneModules(ctx context.Context, db Lister, kept []string, after string, li
 			UNION SELECT profile_id, module_id FROM lesson_runs
 			UNION SELECT profile_id, module_id FROM engine_choices WHERE module_id IS NOT NULL
 			UNION SELECT profile_id, scope_module FROM engine_choices WHERE scope_module IS NOT NULL
-			UNION SELECT profile_id, module_id FROM evidence WHERE module_id IS NOT NULL
-			UNION SELECT profile_id, split_part(skill, '/', 1) || '/' || split_part(skill, '/', 2)
-				FROM goal_items WHERE skill IS NOT NULL)
+			UNION SELECT profile_id, module_id FROM evidence WHERE module_id IS NOT NULL)
 		SELECT n.profile_id, p.account_id, n.module_id FROM named n
 		JOIN profiles p ON p.id = n.profile_id JOIN accounts a ON a.id = p.account_id
 		WHERE a.deleting_at IS NULL AND NOT n.module_id = ANY($1)
@@ -62,10 +59,10 @@ func GoneModules(ctx context.Context, db Lister, kept []string, after string, li
 // the evidence of its attempts, their submissions and, by their cascade, their
 // stored works, hint rungs and idempotency keys; its attempts, and the paper
 // attempts on its sheet; its lesson runs; its engine's choices, and those for
-// its goal skill that nothing begun of another module stands on; its goal
-// items; its connection; and a portrait letter whose hard skill is of it. A
-// choice made after one of its attempts or runs keeps no link to it, and one that shows a skill of it on the map no longer names the
-// skill. The caches of the learner model and of the map's history are reset,
+// its goal skill that nothing begun of another module stands on; its
+// connection; and a portrait letter whose hard skill is of it. A choice made
+// after one of its attempts or runs keeps no link to it, and one that shows a
+// skill of it on the map no longer names the skill. The caches of the learner model and of the map's history are reset,
 // so that they are rebuilt from the evidence left. It says whether the profile
 // had any such row.
 func ForgetModule(ctx context.Context, tx pgx.Tx, profileID, moduleID string) (bool, error) {
@@ -99,7 +96,6 @@ func ForgetModule(ctx context.Context, tx pgx.Tx, profileID, moduleID string) (b
 			AND (c.module_id = $2 OR c.scope_module = $2 OR starts_with(c.goal_skill, $3))
 			AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.profile_id = $1 AND a.choice_id = c.id)
 			AND NOT EXISTS (SELECT 1 FROM lesson_runs r WHERE r.profile_id = $1 AND r.choice_id = c.id)`, false},
-		{"delete its goal items", `DELETE FROM goal_items WHERE profile_id = $1 AND starts_with(skill, $2)`, true},
 		{"delete its connection", `DELETE FROM connected_modules WHERE profile_id = $1 AND module_id = $2`, false},
 		{"delete the letter of its skill", `DELETE FROM portrait_letters WHERE profile_id = $1 AND starts_with(hard_skill, $2)`, true},
 	}

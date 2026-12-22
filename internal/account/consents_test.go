@@ -72,9 +72,9 @@ func TestAConsentForAChildHasItsCategoryAndCountryAlone(t *testing.T) {
 	}
 	var parents int
 	if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM consents WHERE giver = 'parent' AND method = 'owner_statement'
-		AND text_version = $1 AND confirmed_at IS NOT NULL AND request_code IS NULL AND form_state IS NULL`,
+		AND text_version = $1 AND confirmed_at IS NOT NULL`,
 		w.texts.On(w.clock.Now()).Refs(legal.ParentConsent)[0].GetVersion()).Scan(&parents); err != nil || parents != 2 {
-		t.Errorf("parents' consents by the mark = %d, %v; want 2, each with its version and no code or form", parents, err)
+		t.Errorf("parents' consents by the mark = %d, %v; want 2, each confirmed with its version", parents, err)
 	}
 	account, err := w.client.GetAccount(ctx, &v1.GetAccountRequest{})
 	if err != nil || len(account.GetAccount().GetChildConsents()) != 3 || len(account.GetAccount().GetProfiles()) != 0 {

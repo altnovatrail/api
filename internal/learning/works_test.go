@@ -345,7 +345,7 @@ func TestALearnerWhoConsentsThemselvesErasesTheirWork(t *testing.T) {
 	w := newWorld(t)
 	l := w.learner(t)
 	teen := w.child(t, l, "from_consent_to_18", true)
-	w.exec(t, `UPDATE consents SET giver = 'learner', request_code = NULL, form_state = NULL WHERE profile_id = $1`, teen)
+	w.exec(t, `UPDATE consents SET giver = 'learner' WHERE profile_id = $1`, teen)
 	version := int32(1)
 	if err := pgx.BeginFunc(t.Context(), w.pool, func(tx pgx.Tx) error {
 		return store.SwitchWorkStorageOn(t.Context(), tx, teen, store.GiverLearner, &version, time.Now())

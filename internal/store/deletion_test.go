@@ -18,8 +18,8 @@ func TestTheRowsOfAnAccountGoAndTheMinimalRecordsStay(t *testing.T) {
 	ctx := t.Context()
 	var profileID, consentID string
 	if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-			voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, false, 'Fox', 'under_13', 'US', true, 'by_steps', true) RETURNING id`, id).Scan(&profileID); err != nil {
+			voicing_enabled)
+		VALUES ($1, false, 'Fox', 'under_13', 'US', true) RETURNING id`, id).Scan(&profileID); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO consents (account_id, profile_id, subject, state, age_category, country, confirmed_at)
@@ -111,8 +111,8 @@ func TestTheReportsOfAProfileDeletedKeepNoID(t *testing.T) {
 	profiles := make([]string, 2)
 	for i := range profiles {
 		if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-				voicing_enabled, default_mode, ask_before_showing)
-			VALUES ($1, false, 'Fox', 'under_13', 'US', true, 'by_steps', true) RETURNING id`, id).Scan(&profiles[i]); err != nil {
+				voicing_enabled)
+			VALUES ($1, false, 'Fox', 'under_13', 'US', true) RETURNING id`, id).Scan(&profiles[i]); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO problem_reports (account_id, profile_id, reply, words, kind, text, created_at)

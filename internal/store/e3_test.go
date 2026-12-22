@@ -345,7 +345,13 @@ func TestEveryProfileHasItsSkillState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	old := ownerProfile(t, pool, account(t, pool), time.Now())
+	// The schema then had no default of a profile's mode, which every insert named.
+	var old string
+	if err := pool.QueryRow(ctx, `INSERT INTO profiles
+		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing, active_on)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false, now()) RETURNING id`, account(t, pool)).Scan(&old); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := store.Migrate(ctx, url); err != nil {
 		t.Fatal(err)
 	}

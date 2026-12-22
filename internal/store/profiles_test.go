@@ -112,8 +112,8 @@ func TestAProfileIsChangedOnlyByItsAccount(t *testing.T) {
 	ctx := t.Context()
 	var profileID string
 	if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-			voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, false, 'Fox', 'under_13', 'US', true, 'by_steps', true) RETURNING id`, id).Scan(&profileID); err != nil {
+			voicing_enabled)
+		VALUES ($1, false, 'Fox', 'under_13', 'US', true) RETURNING id`, id).Scan(&profileID); err != nil {
 		t.Fatal(err)
 	}
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
@@ -156,8 +156,8 @@ func TestTheDateOfAProfilesActivityIsWrittenOnceADay(t *testing.T) {
 	ctx := t.Context()
 	var profileID string
 	if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-			voicing_enabled, default_mode, ask_before_showing, active_on)
-		VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false, DATE '2026-01-01') RETURNING id`, id).Scan(&profileID); err != nil {
+			voicing_enabled, active_on)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false, DATE '2026-01-01') RETURNING id`, id).Scan(&profileID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.TouchProfile(ctx, pool, profileID); err != nil {

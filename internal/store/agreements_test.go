@@ -68,8 +68,8 @@ func newRich(t *testing.T) rich {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version, module_format_version,
-			module_kit_version, task_id, seed, instance, choice_id, wrong_answers, step_techniques_at, requested_techniques_at, leading_question_at)
-		VALUES ($1, $2, 'example/m', '0.1.0', '0.4', 'v0.3.0', 't1', 7, 0, $3, 1, now(), now(), now()) RETURNING id`,
+			module_kit_version, task_id, seed, instance, choice_id, wrong_answers, requested_techniques_at, leading_question_at)
+		VALUES ($1, $2, 'example/m', '0.1.0', '0.4', 'v0.3.0', 't1', 7, 0, $3, 1, now(), now()) RETURNING id`,
 		r.profile, digest, choice).Scan(&r.attempt); err != nil {
 		t.Fatal(err)
 	}

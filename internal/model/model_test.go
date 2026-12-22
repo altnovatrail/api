@@ -92,8 +92,8 @@ func newLearner(t testing.TB, pool *pgxpool.Pool, grade any) learner {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-		voicing_enabled, default_mode, ask_before_showing, active_on, grade)
-		VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false, now(), $2) RETURNING id`, account, grade).Scan(&profile); err != nil {
+		voicing_enabled, active_on, grade)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false, now(), $2) RETURNING id`, account, grade).Scan(&profile); err != nil {
 		t.Fatal(err)
 	}
 	return learner{pool: pool, profile: profile}
