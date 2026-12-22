@@ -26,7 +26,7 @@ const (
 	trapAdvice  = "Look at both numbers before you choose."
 	firstRung   = "Which step of your work gave you this answer?"
 	secondRung  = "Read the task again slowly. Is there anything it says that your work does not use yet?"
-	simplerCase = "Which is more, two tens or one ten?"
+	simplerCase = "First try a similar, easier task: Which is more, two tens or one ten?"
 	question    = "What do you get when you put the first two numbers together?"
 )
 
@@ -181,7 +181,7 @@ func TestAHintBeforeTheFirstWrongAnswerGivesTheTechniquesAndTheQuestion(t *testi
 // The fallback text of a rung follows the chain of the format, on the first
 // answer slot "not_yet" of the submission that gave the rung: the text of the
 // trap value, the advice of its trap, the template of the rung, and at the
-// third rung the simpler case; from the fourth wrong answer on, the third.
+// third rung the simpler case behind its lead-in; from the fourth wrong answer on, the third.
 func TestTheFallbackTextFollowsTheChainOfTheFormat(t *testing.T) {
 	t.Parallel()
 

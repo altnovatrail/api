@@ -164,13 +164,14 @@ func spotAt(ctx context.Context, task formatv0.Task, s *v1.AnswerSlotVerdict) (s
 // fallback is the rung's fallback text on the answer slot at, by the chain of
 // the format: at rungs 1 and 2, the text of the trap value the wrong value
 // matched, then the advice of its trap, then the module's template of the rung;
-// at rung 3, the simpler case of the slot's item, then what rung 2 gives. view
-// is the package's view in the language of task, whose traps and templates the
-// chain reads.
-func fallback(view formatv0.CanonicalView, task formatv0.Task, rung int, at spot) string {
+// at rung 3, the simpler case of the slot's item behind its lead-in, then what
+// rung 2 gives. spoken is the package's view in the language of task, whose
+// traps and templates the chain reads.
+func fallback(spoken packages.Spoken, task formatv0.Task, rung int, at spot) string {
+	view := spoken.View
 	if rung == lastRung {
 		if c := simplerCase(task, at); c != nil {
-			return string(*c)
+			return ledIn(spoken.Language, string(*c))
 		}
 		rung = 2
 	}
@@ -189,6 +190,24 @@ func fallback(view formatv0.CanonicalView, task formatv0.Task, rung int, at spot
 	}
 	// A module with an item with a verdict has its templates (manifest.rung-templates).
 	return ""
+}
+
+// leadIns are the platform's words before a simpler case, by the first subtag of
+// the text language: without them a case about the task's own things with other
+// numbers reads as a wrong description of its picture.
+var leadIns = map[string]string{
+	"en": "First try a similar, easier task:",
+	"ru": "Сначала попробуй похожую задачу попроще:",
+}
+
+// ledIn is simpler, a simpler case in language, behind its lead-in, in one text
+// that app shows and voices whole; alone in a language with no lead-in, since
+// one voice reads the text in one language.
+func ledIn(language formatv0.LanguageTag, simpler string) string {
+	if lead, ok := leadIns[baseLanguage(string(language))]; ok {
+		return lead + " " + simpler
+	}
+	return simpler
 }
 
 func simplerCase(task formatv0.Task, at spot) *formatv0.Text {

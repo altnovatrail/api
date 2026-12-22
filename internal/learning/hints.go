@@ -111,7 +111,7 @@ func rungHint(ctx context.Context, tx pgx.Tx, profileID string, h held) (*v1.Run
 	if err != nil {
 		return nil, false, err
 	}
-	return &v1.RungHint{Rung: int32(rung), Words: fallback(h.spoken.View, h.in, rung, at)}, found && kept.Explained, nil
+	return &v1.RungHint{Rung: int32(rung), Words: fallback(h.spoken, h.in, rung, at)}, found && kept.Explained, nil
 }
 
 // keptSaid is the words the attempt h keeps for rung, kept, as the learner
@@ -123,7 +123,7 @@ func keptSaid(ctx context.Context, tx pgx.Tx, profileID string, h held, rung int
 		return words.Text, nil
 	}
 	at, err := spotOf(ctx, tx, profileID, h, rung)
-	return fallback(h.spoken.View, h.in, rung, at), err
+	return fallback(h.spoken, h.in, rung, at), err
 }
 
 // wordsTeller words the tutor's words, as the gate of admission does through
@@ -272,7 +272,7 @@ func fallbackOf(t telling) string {
 	if p := t.paper; p != nil {
 		return tutor.PaperFallback(t.rung, p.language)
 	}
-	return fallback(t.h.spoken.View, t.h.in, t.rung, t.at)
+	return fallback(t.h.spoken, t.h.in, t.rung, t.at)
 }
 
 // routeOf is the route of a learner of category to AI: the own key, when the
