@@ -90,7 +90,7 @@
             },
             // Exact versions; the Claude Code extension matches CLAUDE_CODE_VERSION.
             "extensions": [
-                "anthropic.claude-code@2.1.331",
+                "anthropic.claude-code@2.1.354",
                 // OpenAI's coding agent, signed in with a ChatGPT plan. The extension brings
                 // its own CLI and sandbox, so the image installs nothing for it.
                 "openai.chatgpt@26.1117.41037",
