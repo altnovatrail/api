@@ -184,7 +184,6 @@ THIRD_PARTY := """
     github.com/spf13/viper=spf13-viper
     github.com/spiffe/go-spiffe/v2=spiffe-go-spiffe-v2
     github.com/standard-webhooks/standard-webhooks/libraries=standard-webhooks-standard-webhooks-libraries
-    github.com/stretchr/testify=stretchr-testify
     github.com/subosito/gotenv=subosito-gotenv
     github.com/tidwall/gjson=tidwall-gjson
     github.com/tidwall/match=tidwall-match
