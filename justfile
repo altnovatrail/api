@@ -135,6 +135,7 @@ THIRD_PARTY := """
     github.com/cenkalti/backoff/v5=cenkalti-backoff-v5
     github.com/cespare/xxhash/v2=cespare-xxhash-v2
     github.com/cncf/xds/go=cncf-xds-go
+    github.com/coder/websocket=coder-websocket
     github.com/emirpasic/gods=emirpasic-gods
     github.com/envoyproxy/go-control-plane/envoy=envoyproxy-go-control-plane-envoy
     github.com/envoyproxy/protoc-gen-validate=envoyproxy-protoc-gen-validate
