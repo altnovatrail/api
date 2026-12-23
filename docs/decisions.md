@@ -4,7 +4,7 @@
 >
 > **Rule:** do not propose again what was rejected without new facts. If a decision has to change, ask the author and rewrite its entry in its place, and every entry the change touches: an entry is its text in force — what was decided, why, what was rejected and what a change of it edits —, git keeps the old text, and the commit says why. An entry's number stands in its heading alone: an entry cites no other entry and no section, says in words what it rests on, and carries no date of who decided it and no amendment; a fact that no run of ours checks cites its one record of [sources.md](sources.md), a measurement its record of [measurements.md](measurements.md), and a library's documentation or code at a version or commit is a link beside the claim.
 >
-> The repository was set up 2026-10-19 from the template of `spec` v0.1.0. How it comes to differ from the template — tools in the devcontainer, rules in RUN.md — is recorded here as a decision. Next number — R121.
+> The repository was set up 2026-10-19 from the template of `spec` v0.1.0. How it comes to differ from the template — tools in the devcontainer, rules in RUN.md — is recorded here as a decision. Next number — R122.
 >
 > Open questions that concern several repositories — О-, П-, Т- — are in the registers of `spec`, in `spec/docs/product.md`, `spec/docs/privacy.md` and `spec/docs/repositories.md`. What is still to decide in the component itself is in [architecture.md](architecture.md).
 
@@ -2975,3 +2975,26 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
 — *Rejected:* a column of the state beside the date — two homes for one fact; `deletion_due` stored — a second value to keep with the date; the deactivation checked by each handler — a method forgotten would let a deactivated account learn; the deactivation folded into the steps of idleness — their counts would mix two terms; the period of 12 months without activity running through a deactivation — it would delete a deactivated profile, or one of a deactivated account, before the day its owner was shown.
 
 — *Consequence:* `internal/store/migrations/0049_deactivation.sql`, `deactivation.go`, `accounts.go`, `profiles.go`, `view.go`, `sweep.go`, `deletion.go`, `quota.go`; `internal/rpc/methods.go`, `checks.go`, `refusal.go`; `internal/account/deactivation.go`, `account.go`, `consents.go`; `internal/deletion/deletion.go`; `internal/sweep/sweep.go`; `internal/logging/events.go`; `docs/architecture.md`.
+
+## A consent asked anew
+
+**R121. A version of a legal text that says what is new asks anew whoever accepted one before it, and until the yes api refuses what the version accepted does not name: a photo of a page of the learner's own and a question in own words, `CAUSE_NOT_IN_CONSENT`; everything else of the profile goes on.**
+- **What was decided:**
+  - **who is asked** — `Renewal` of `internal/legal`: a version in force after the one accepted, up to the current one, has `news` in the passport `legal.yaml`. No number of a version stands in the code, but `markedFrom`, the first written for the owner's mark;
+  - **what is closed** — `Covers`: the version accepted has the scope among its `names`. A text with no current version covers everything, since nobody could be asked for it, and the owner's own profile stands on no such text. The refusal comes before any call of AI, any reserve of the quota and any write, and holds an adult's requests on the child's page too. The tasks of a module solved on the sheet are the module's page and no photo, so they stay open. The language of a task, which the learner does not send but `api` keeps, is left out of the submission;
+  - **a parent's answer** — `RenewChildConsent`, by `can_manage`, one answer for all that is new: a yes puts a new consent in the place of the one before by `replaceConsent`, as `RestateAge` does, and returns a profile a no had paused; a no records the refusal and deactivates the profile, with the 12 months of any deactivation. `ReactivateProfile` after a no is `CAUSE_NO_CONSENT`; a profile the owner deactivated themselves stays so after a yes;
+  - **a learner's own** — `GiveOwnConsent` with the current version; their no is `WithdrawOwnConsent`, which deletes the profile;
+  - **what stays** — `consent_answers` keeps each consent replaced while the profile lives and each refusal, with the version and the time, and goes with the profile; the export gives them. `account_texts` keeps every version the owner accepted. The minimal record of a consent replaced is kept as at every replacement.
+
+— *Why:*
+- the texts in force promise a parent that what is new is asked before it applies to the child, so the promise is api's to keep, not the interface's: an old app, or a request past the interface, sends no photo the consent does not name;
+- the passport says what a version names, so a text and the code cannot part: the next version that adds something is a change of `legal/` alone, and of the code only where a new scope is refused;
+- one answer: photos and questions go to the same providers for the same purpose, and the consent before does not stand beside a no to the text that replaced it.
+
+— *Rejected:*
+- the profile waiting whole until the answer: a child who only solves the modules' tasks would lose what the consent in force covers;
+- everything on until the answer: the promise of the texts in force would be untrue for those days;
+- a no that leaves the profile learning without what is new: two sets of rules of one consent, for as long as the profile lives;
+- a column of the consent for what is closed: it would repeat the passport, and part from it at its next version.
+
+— *Consequence:* `internal/legal/`; `internal/account/renewal.go`; `internal/account/consents.go`; `internal/account/deactivation.go`; `internal/learning/consent.go`; `internal/store/agreements.go`; `internal/store/migrations/`; `internal/export/`; `docs/architecture.md`.
