@@ -117,8 +117,13 @@ func TestAWorkIsKeptListedReadAndErased(t *testing.T) {
 	if err != nil || second.GetKind() != v1.WorkKind_WORK_KIND_HANDWRITING {
 		t.Fatalf("PutWork of grown-ups = %v, %v; want a handwriting", second, err)
 	}
+	// Each is listed with the module of its task, whose title is in the language
+	// asked for, where the module speaks it.
+	for _, info := range []*v1.StoredWorkInfo{first, second} {
+		info.ModuleId, info.ModuleTitle = string(w.current.View.Manifest.ID), string(w.current.View.Manifest.Title)
+	}
 	listed, err := w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: l.adult, Action: v1.Action_ACTION_LEARNING})
-	if err != nil || len(listed.GetWorks()) != 2 || !proto.Equal(listed.GetWorks()[0], second) || !proto.Equal(listed.GetWorks()[1], first) {
+	if first.GetModuleTitle() == "" || err != nil || len(listed.GetWorks()) != 2 || !proto.Equal(listed.GetWorks()[0], second) || !proto.Equal(listed.GetWorks()[1], first) {
 		t.Fatalf("ListWorks = %v, %v; want grown-ups, then apples", listed, err)
 	}
 	got, err := w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: l.adult, AttemptId: apples, Action: v1.Action_ACTION_LEARNING})
@@ -156,6 +161,8 @@ func TestAWorkIsKeptListedReadAndErased(t *testing.T) {
 	_, err = w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: l.adult})
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 	refusedAs(t, w.erase(l, l.adult, apples, v1.Action_ACTION_UNSPECIFIED), connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	_, err = w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: l.adult, Action: v1.Action_ACTION_ADULT, ScreenLanguage: "not a tag"})
+	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 
 	// The adult decides the storage of the owner's profile, and erases.
 	refusedAs(t, w.erase(l, l.adult, apples, v1.Action_ACTION_LEARNING), connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
@@ -233,6 +240,7 @@ func TestAWorkIsRefusedBySizeFormAndState(t *testing.T) {
 		"a context not UTF-8":  func(work *v1.StoredWork) { work.Submissions[0].Context = []byte("{\"a\":\"\xff\"}") },
 		"a count below zero":   func(work *v1.StoredWork) { work.Submissions[0].HistoryLength = -1 },
 		"no picture":           func(work *v1.StoredWork) { work.Picture = nil },
+		"a width below zero":   func(work *v1.StoredWork) { work.StatementWidth = -1 },
 		"a picture not of PNG": func(work *v1.StoredWork) { work.Picture = []byte("GIF89a, the strokes") },
 	} {
 		work := storedWork(a, `[]`)
@@ -256,6 +264,83 @@ func TestAWorkIsRefusedBySizeFormAndState(t *testing.T) {
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
 	if got := w.list(t, l, waiting); len(got) != 0 {
 		t.Errorf("ListWorks of the profile that waits = %v, want none", got)
+	}
+}
+
+// Two devices with one attempt open: each goes on from the work the server
+// keeps, and neither writes over the other's. The second, which has not seen
+// what the first put, is refused and reads it, with the width its statement was
+// drawn at, by the time the open attempt names; and a work erased meanwhile does
+// not come back by a device that knew it.
+func TestTwoDevicesDoNotWriteOverEachOthersWork(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	l := w.learner(t)
+	w.storage(t, l, l.adult, true)
+	a := w.attempt(t, l.adult, string(w.current.Digest), "apples")
+	over := func(history string, replaces *v1.PutWorkRequest) (*timestamppb.Timestamp, error) {
+		work := storedWork(a, history)
+		work.StatementWidth = 800
+		req := &v1.PutWorkRequest{ProfileId: l.adult, Work: work}
+		if replaces != nil {
+			req.Replaces = replaces.Replaces
+		}
+		res, err := w.works.PutWork(l.ctx, req)
+		return res.GetWork().GetStoredAt(), err
+	}
+	none := &v1.PutWorkRequest{Replaces: &v1.PutWorkRequest_ReplacesNone{ReplacesNone: true}}
+	at := func(ts *timestamppb.Timestamp) *v1.PutWorkRequest {
+		return &v1.PutWorkRequest{Replaces: &v1.PutWorkRequest_ReplacesStoredAt{ReplacesStoredAt: ts}}
+	}
+	storedAt := func() *timestamppb.Timestamp {
+		res, err := w.learning.GetOpenAttempt(l.ctx, &v1.GetOpenAttemptRequest{ProfileId: l.adult, AttemptId: a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.GetAttempt().GetWorkStoredAt()
+	}
+	if got := storedAt(); got != nil {
+		t.Errorf("work_stored_at with no work kept = %v, want none", got)
+	}
+
+	tablet, err := over(`[1]`, none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := storedAt(); !proto.Equal(got, tablet) {
+		t.Errorf("work_stored_at = %v, want %v", got, tablet)
+	}
+	// The computer never saw the tablet's work: it is refused, and reads it.
+	_, err = over(`[2]`, none)
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_WORK_CHANGED)
+	got, err := w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: l.adult, AttemptId: a, Action: v1.Action_ACTION_LEARNING})
+	if err != nil || string(got.GetWork().GetHistory()) != `[1]` || got.GetWork().GetStatementWidth() != 800 {
+		t.Fatalf("GetWork after the refusal = %v, %v; want the tablet's work, 800 px wide", got, err)
+	}
+	computer, err := over(`[1, 2]`, at(tablet))
+	if err != nil {
+		t.Fatalf("PutWork of the work gone on from the tablet's = %v, want it kept", err)
+	}
+	// The tablet, which still knows its own, is refused in its turn.
+	_, err = over(`[1, 3]`, at(tablet))
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_WORK_CHANGED)
+
+	if err := w.erase(l, l.adult, a, v1.Action_ACTION_ADULT); err != nil {
+		t.Fatal(err)
+	}
+	_, err = over(`[1, 2]`, at(computer))
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_WORK_CHANGED)
+	if n := w.kept(t, l.adult); n != 0 {
+		t.Errorf("%d works kept after the erasure, want none", n)
+	}
+	for name, malformed := range map[string]*v1.PutWorkRequest{
+		"the first of times":  at(timestamppb.New(time.Time{})),
+		"none said false":     {Replaces: &v1.PutWorkRequest_ReplacesNone{}},
+		"a time out of range": at(&timestamppb.Timestamp{Nanos: -1}),
+	} {
+		_, err := over(`[]`, malformed)
+		t.Run(name, func(t *testing.T) { refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED) })
 	}
 }
 
@@ -396,6 +481,11 @@ func TestAWorkOfAPackageOutOfTheWindowKeepsItsKind(t *testing.T) {
 		if info, err := w.put(l, l.adult, storedWork(a, `[]`)); err != nil || info.GetKind() != v1.WorkKind_WORK_KIND_DRAWING {
 			t.Errorf("PutWork again = %v, %v; want the drawing it was", info, err)
 		}
+		// The list names no module of a package the image does not hold.
+		res, err := w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: l.adult, Action: v1.Action_ACTION_ADULT})
+		if err != nil || len(res.GetWorks()) != 1 || res.GetWorks()[0].GetModuleId() != "" || res.GetWorks()[0].GetModuleTitle() != "" {
+			t.Errorf("ListWorks = %v, %v; want the work with no module", res, err)
+		}
 	}
 }
 
@@ -406,7 +496,7 @@ func TestTheWorksOnADatabaseThatFailsAreUnavailable(t *testing.T) {
 
 	for _, tc := range []struct{ failOn, request string }{
 		{"SELECT package_digest", "PutWork"}, {"SELECT work_storage", "PutWork"}, {"INSERT INTO works", "PutWork"},
-		{"SELECT attempt_id, kind", "ListWorks"}, {"coalesce(c.applied, 0)", "ListWorks"}, {"SELECT kind, size_bytes", "GetWork"},
+		{"SELECT w.attempt_id, w.kind", "ListWorks"}, {"coalesce(c.applied, 0)", "ListWorks"}, {"SELECT kind, size_bytes", "GetWork"},
 		{"SELECT giver", "DeleteWork"}, {"SELECT EXISTS", "DeleteWork"}, {"DELETE FROM works", "DeleteWork"},
 	} {
 		t.Run(tc.failOn, func(t *testing.T) {

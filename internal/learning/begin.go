@@ -13,6 +13,7 @@ import (
 	"github.com/altnovatrail/tutor"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/quota"
@@ -266,7 +267,8 @@ func (s *Service) leave(ctx context.Context, tx pgx.Tx, profileID string, now ti
 // many wrong answers it has, the current rung with the words the attempt keeps
 // for it or its fallback text, and whether "explain differently" was asked for
 // on it, and the techniques given on request, with the leading question given
-// on request, and the last answer when it is on it. Whether a tap alone answers
+// on request, the last answer when it is on it, and when its work was kept last
+// on the server, if one is. Whether a tap alone answers
 // it goes by the AI open now on the route the request names, by
 // own_key_provider. It reads, and so it is no action on the attempt:
 // its last action stays. Its texts are in the text language that the request's
@@ -312,7 +314,13 @@ func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAtt
 			return err
 		}
 		if h.row.WrongAnswers > 0 {
-			open.Rung, open.ExplainedDifferently, err = rungHint(ctx, tx, req.GetProfileId(), h)
+			if open.Rung, open.ExplainedDifferently, err = rungHint(ctx, tx, req.GetProfileId(), h); err != nil {
+				return err
+			}
+		}
+		stored, err := store.WorkStoredAt(ctx, tx, req.GetProfileId(), h.row.ID)
+		if err == nil && !stored.IsZero() {
+			open.WorkStoredAt = timestamppb.New(stored)
 		}
 		return err
 	})

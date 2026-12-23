@@ -220,7 +220,7 @@ func TestAFailedStatementOfTheExportIsAFailure(t *testing.T) {
 	for _, failOn := range []string{"FROM accounts WHERE id", "SELECT id FROM profiles WHERE account_id", "FROM consents c",
 		"FROM account_texts", "SELECT active_on", "FROM connected_modules", "FROM lesson_runs WHERE", "FROM engine_choices WHERE",
 		"FROM work_storage_consents", "FROM problem_reports", "FROM portrait_letters", "FROM attempts WHERE", "kind = 'paper' AND closed_at IS NULL ORDER BY", "sheet_module IS NOT NULL ORDER BY",
-		"FROM attempt_rungs", "FROM submissions", "FROM evidence", "FROM skill_states", "FROM works WHERE"} {
+		"FROM attempt_rungs", "FROM submissions", "FROM evidence", "FROM skill_states", "FROM works w JOIN"} {
 		err := pgx.BeginFunc(t.Context(), &flaky{Pool: r.pool, failOn: failOn}, func(tx pgx.Tx) error {
 			if _, err := store.ExportProfile(t.Context(), tx, r.account, r.profile); err != nil {
 				return err
