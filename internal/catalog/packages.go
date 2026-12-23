@@ -17,8 +17,9 @@ import (
 // PackageService gives what a package gives by its digest: the open views of its
 // manifest, skill graph, technique catalog, class catalog, memo, example tasks
 // and examples of each skill, which go without a token by Connect GET and are
-// cached for a day, and which digests the image still gives. GetSolvingSteps, which no screen asks any
-// more, answers unimplemented: the checks before the handler know it not.
+// cached for a day, and which digests the image still gives. GetSolvingSteps, which
+// the contract keeps as no longer used, answers unimplemented: the checks before
+// the handler know it not.
 type PackageService struct {
 	apiv1connect.UnimplementedPackageServiceHandler
 	c *Catalog

@@ -214,8 +214,8 @@ func (w *world) learner(t *testing.T, uid string) learner {
 	l := learner{ctx: ctx, accountID: created.GetAccount().GetAccountId(), adult: owner.GetProfile().GetProfileId()}
 	// A child's consent is confirmed by a flow of its own: the test writes it.
 	if err := w.pool.QueryRow(t.Context(), `INSERT INTO profiles
-		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, false, 'Fox', 'under_13', 'US', true, 'by_steps', true) RETURNING id`, l.accountID).Scan(&l.child); err != nil {
+		(account_id, owner, pseudonym, age_category, country, voicing_enabled)
+		VALUES ($1, false, 'Fox', 'under_13', 'US', true) RETURNING id`, l.accountID).Scan(&l.child); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.pool.Exec(t.Context(), `INSERT INTO consents
@@ -331,8 +331,8 @@ func TestTheOpenViewsComeByDigestWithoutAToken(t *testing.T) {
 	if err != nil || techniques.GetTechniques() != nil {
 		t.Errorf("GetTechniques of a module with none = %v, %v", techniques, err)
 	}
-	// No screen leads the solving steps: their view answers unimplemented, of a
-	// package that has them too.
+	// The contract keeps the solving steps as no longer used: their view answers
+	// unimplemented.
 	_, err = w.packages.GetSolvingSteps(ctx, &v1.GetSolvingStepsRequest{PackageDigest: string(w.newer.Digest)})
 	if connect.CodeOf(err) != connect.CodeUnimplemented {
 		t.Errorf("GetSolvingSteps = %v, want unimplemented", err)
@@ -583,8 +583,7 @@ func pictured(t *testing.T) func(path string, data []byte) []byte {
 
 // The examples of each skill come without a token, under its local ID, each
 // task by its open view: a picture first, a choice with no picture last, then
-// the easiest, up to three. A template, a task for adults alone and a workbook
-// task are none, and a package with no tasks gets no skill.
+// the easiest, up to three. A template and a task for adults alone are none, and a package with no tasks gets no skill.
 func TestTheExamplesOfEachSkillComeWithoutAToken(t *testing.T) {
 	t.Parallel()
 

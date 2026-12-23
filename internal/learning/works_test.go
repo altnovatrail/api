@@ -9,7 +9,6 @@ import (
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/types/formatv0"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -17,10 +16,8 @@ import (
 
 	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/learning"
-	"github.com/altnovatrail/api/internal/legal"
 	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/rpc"
-	"github.com/altnovatrail/api/internal/store"
 )
 
 // signature is what the picture of a stored work begins with: PNG's.
@@ -43,17 +40,23 @@ func sizeOf(work *v1.StoredWork) int64 {
 	return int64(size)
 }
 
-// storage switches the storage of the profile's works on, to the current
-// storage-consent, or off, as the adult who decides it.
-func (w *world) storage(t *testing.T, l learner, profile string, on bool) {
+// asked opens the record of the consent to the storage of works that was asked
+// on its own before, of whoever consents for the profile now.
+func (w *world) asked(t *testing.T, profile string) {
 	t.Helper()
-	req := &v1.SetWorkStorageRequest{ProfileId: profile, Action: v1.Action_ACTION_ADULT, Enabled: on}
-	if on {
-		req.Text = legal.Spec().On(time.Now()).Refs(legal.StorageConsent)[0]
+	w.exec(t, `INSERT INTO work_storage_consents (profile_id, giver, text_version, on_at)
+		SELECT profile_id, giver, 1, now() FROM consents WHERE profile_id = $1`, profile)
+}
+
+// named makes version the one the profile's consent stands on: of the policy, at
+// the owner's profile, and of the text of the consent at a learner's.
+func (w *world) named(t *testing.T, l learner, profile string, version int) {
+	t.Helper()
+	if profile == l.adult {
+		w.exec(t, `UPDATE account_texts SET version = $2 WHERE account_id = $1 AND text_id = 'privacy-policy'`, l.accountID, version)
+		return
 	}
-	if _, err := w.accounts.SetWorkStorage(l.ctx, req); err != nil {
-		t.Fatalf("SetWorkStorage %v: %v", on, err)
-	}
+	w.exec(t, `UPDATE consents SET text_version = $2 WHERE profile_id = $1`, profile, version)
 }
 
 func (w *world) put(l learner, profile string, work *v1.StoredWork) (*v1.StoredWorkInfo, error) {
@@ -74,11 +77,6 @@ func (w *world) list(t *testing.T, l learner, profile string) []string {
 	return attempts
 }
 
-func (w *world) erase(l learner, profile, attempt string, action v1.Action) error {
-	_, err := w.works.DeleteWork(l.ctx, &v1.DeleteWorkRequest{ProfileId: profile, AttemptId: attempt, Action: action})
-	return err
-}
-
 // kept is how many works of the profile the database keeps.
 func (w *world) kept(t *testing.T, profile string) int {
 	t.Helper()
@@ -91,15 +89,15 @@ func (w *world) kept(t *testing.T, profile string) int {
 
 // A work is kept as it was put, with its kind by the attempt's task and when it
 // was kept, and with no field the contract does not name; the last one put
-// stands. It is listed newest first, read whole, by the learner and by the
-// adult with can_manage, and erased by the adult who decides the storage, a
-// repeat too; neither its history nor its picture reaches the log.
-func TestAWorkIsKeptListedReadAndErased(t *testing.T) {
+// stands. It is listed newest first and read whole, by the learner and by the
+// adult with can_manage, and no request erases it; neither its history nor its
+// picture reaches the log.
+func TestAWorkIsKeptListedAndRead(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	l := w.learner(t)
-	w.storage(t, l, l.adult, true)
+	w.asked(t, l.adult)
 	digest := string(w.current.Digest)
 	apples := w.attempt(t, l.adult, digest, "apples")
 	grownUps := w.attempt(t, l.adult, digest, "grown-ups")
@@ -151,27 +149,17 @@ func TestAWorkIsKeptListedReadAndErased(t *testing.T) {
 	refusedAs(t, err, connect.CodePermissionDenied, v1.Cause_CAUSE_UNSPECIFIED)
 	_, err = w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: l.adult, AttemptId: apples, Action: v1.Action_ACTION_ADULT})
 	refusedAs(t, err, connect.CodePermissionDenied, v1.Cause_CAUSE_UNSPECIFIED)
-	refusedAs(t, w.erase(l, l.adult, apples, v1.Action_ACTION_ADULT), connect.CodePermissionDenied, v1.Cause_CAUSE_UNSPECIFIED)
 	w.denyManage.Store(false)
 	_, err = w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: l.adult})
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
-	refusedAs(t, w.erase(l, l.adult, apples, v1.Action_ACTION_UNSPECIFIED), connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 
-	// The adult decides the storage of the owner's profile, and erases.
-	refusedAs(t, w.erase(l, l.adult, apples, v1.Action_ACTION_LEARNING), connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
-	for range 2 {
-		if err := w.erase(l, l.adult, apples, v1.Action_ACTION_ADULT); err != nil {
-			t.Fatalf("DeleteWork = %v, want erased", err)
-		}
-	}
-	_, err = w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: l.adult, AttemptId: apples, Action: v1.Action_ACTION_LEARNING})
-	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
-	if got := w.list(t, l, l.adult); len(got) != 1 || got[0] != grownUps {
-		t.Errorf("the works after the erasure = %v, want grown-ups", got)
+	// The build in production before asks to erase one work: no request does.
+	_, err = w.works.DeleteWork(l.ctx, &v1.DeleteWorkRequest{ProfileId: l.adult, AttemptId: apples, Action: v1.Action_ACTION_ADULT})
+	if connect.CodeOf(err) != connect.CodeUnimplemented || w.kept(t, l.adult) != 2 {
+		t.Errorf("DeleteWork = %v, %d kept; want it unimplemented and both kept", err, w.kept(t, l.adult))
 	}
 	other := w.attempt(t, l.child, digest, "apples")
 	for _, attempt := range []string{"not an ID", "00000000-0000-0000-0000-000000000000", other} {
-		refusedAs(t, w.erase(l, l.adult, attempt, v1.Action_ACTION_ADULT), connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
 		_, err := w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: l.adult, AttemptId: attempt, Action: v1.Action_ACTION_LEARNING})
 		refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
 	}
@@ -188,8 +176,8 @@ func TestAWorkIsKeptListedReadAndErased(t *testing.T) {
 
 // A work is refused by its size, 4 MiB at most, before its form, which the
 // contract names; the work kept before stays. A work of an attempt that is not
-// the profile's is "not found", one put while the storage is off "storage off",
-// and one of a package whose digest the index does not know is unavailable.
+// the profile's is "not found", one the consent does not name "not in the
+// consent", and one of a package whose digest the index does not know is unavailable.
 func TestAWorkIsRefusedBySizeFormAndState(t *testing.T) {
 	t.Parallel()
 
@@ -197,9 +185,10 @@ func TestAWorkIsRefusedBySizeFormAndState(t *testing.T) {
 	l := w.learner(t)
 	digest := string(w.current.Digest)
 	a := w.attempt(t, l.adult, digest, "apples")
+	w.named(t, l, l.adult, 6)
 	_, err := w.put(l, l.adult, storedWork(a, `[]`))
-	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_STORAGE_OFF)
-	w.storage(t, l, l.adult, true)
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_IN_CONSENT)
+	w.named(t, l, l.adult, 7)
 
 	largest := storedWork(a, `[]`)
 	largest.Picture = append(largest.Picture, make([]byte, learning.MaxWork-sizeOf(largest))...)
@@ -233,6 +222,7 @@ func TestAWorkIsRefusedBySizeFormAndState(t *testing.T) {
 		"a context not UTF-8":  func(work *v1.StoredWork) { work.Submissions[0].Context = []byte("{\"a\":\"\xff\"}") },
 		"a count below zero":   func(work *v1.StoredWork) { work.Submissions[0].HistoryLength = -1 },
 		"no picture":           func(work *v1.StoredWork) { work.Picture = nil },
+		"a width below zero":   func(work *v1.StoredWork) { work.StatementWidth = -1 },
 		"a picture not of PNG": func(work *v1.StoredWork) { work.Picture = []byte("GIF89a, the strokes") },
 	} {
 		work := storedWork(a, `[]`)
@@ -254,34 +244,96 @@ func TestAWorkIsRefusedBySizeFormAndState(t *testing.T) {
 	waiting := w.child(t, l, "under_13", false)
 	_, err = w.put(l, waiting, storedWork(a, `[]`))
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
-	if got := w.list(t, l, waiting); len(got) != 0 {
-		t.Errorf("ListWorks of the profile that waits = %v, want none", got)
+	kept, err := w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: waiting, Action: v1.Action_ACTION_ADULT})
+	if err != nil || len(kept.GetWorks()) != 0 {
+		t.Errorf("ListWorks of the profile that waits = %v, %v; want none", kept, err)
 	}
 }
 
-// Switching the storage off erases the profile's works at once, and the
-// deletion of the profile or of the account takes them with it.
-func TestTheWorksGoWithTheStorageAndTheProfile(t *testing.T) {
+// Two devices with one attempt open: each goes on from the work the server
+// keeps, and neither writes over the other's. The second, which has not seen
+// what the first put, is refused and reads it, with the width its statement was
+// drawn at, by the time the open attempt names; and a work gone meanwhile does
+// not come back by a device that knew it.
+func TestTwoDevicesDoNotWriteOverEachOthersWork(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	l := w.learner(t)
+	w.asked(t, l.adult)
+	a := w.attempt(t, l.adult, string(w.current.Digest), "apples")
+	over := func(history string, replaces *v1.PutWorkRequest) (*timestamppb.Timestamp, error) {
+		work := storedWork(a, history)
+		work.StatementWidth = 800
+		req := &v1.PutWorkRequest{ProfileId: l.adult, Work: work}
+		if replaces != nil {
+			req.Replaces = replaces.Replaces
+		}
+		res, err := w.works.PutWork(l.ctx, req)
+		return res.GetWork().GetStoredAt(), err
+	}
+	none := &v1.PutWorkRequest{Replaces: &v1.PutWorkRequest_ReplacesNone{ReplacesNone: true}}
+	at := func(ts *timestamppb.Timestamp) *v1.PutWorkRequest {
+		return &v1.PutWorkRequest{Replaces: &v1.PutWorkRequest_ReplacesStoredAt{ReplacesStoredAt: ts}}
+	}
+	storedAt := func() *timestamppb.Timestamp {
+		res, err := w.learning.GetOpenAttempt(l.ctx, &v1.GetOpenAttemptRequest{ProfileId: l.adult, AttemptId: a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.GetAttempt().GetWorkStoredAt()
+	}
+	if got := storedAt(); got != nil {
+		t.Errorf("work_stored_at with no work kept = %v, want none", got)
+	}
+
+	tablet, err := over(`[1]`, none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := storedAt(); !proto.Equal(got, tablet) {
+		t.Errorf("work_stored_at = %v, want %v", got, tablet)
+	}
+	// The computer never saw the tablet's work: it is refused, and reads it.
+	_, err = over(`[2]`, none)
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_WORK_CHANGED)
+	got, err := w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: l.adult, AttemptId: a, Action: v1.Action_ACTION_LEARNING})
+	if err != nil || string(got.GetWork().GetHistory()) != `[1]` || got.GetWork().GetStatementWidth() != 800 {
+		t.Fatalf("GetWork after the refusal = %v, %v; want the tablet's work, 800 px wide", got, err)
+	}
+	computer, err := over(`[1, 2]`, at(tablet))
+	if err != nil {
+		t.Fatalf("PutWork of the work gone on from the tablet's = %v, want it kept", err)
+	}
+	// The tablet, which still knows its own, is refused in its turn.
+	_, err = over(`[1, 3]`, at(tablet))
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_WORK_CHANGED)
+
+	w.exec(t, `DELETE FROM works WHERE profile_id = $1`, l.adult)
+	_, err = over(`[1, 2]`, at(computer))
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_WORK_CHANGED)
+	if n := w.kept(t, l.adult); n != 0 {
+		t.Errorf("%d works kept once the work was gone, want none", n)
+	}
+	for name, malformed := range map[string]*v1.PutWorkRequest{
+		"the first of times":  at(timestamppb.New(time.Time{})),
+		"none said false":     {Replaces: &v1.PutWorkRequest_ReplacesNone{}},
+		"a time out of range": at(&timestamppb.Timestamp{Nanos: -1}),
+	} {
+		_, err := over(`[]`, malformed)
+		t.Run(name, func(t *testing.T) { refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED) })
+	}
+}
+
+// The deletion of the profile or of the account takes its works with it.
+func TestTheWorksGoWithTheProfile(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	l := w.learner(t)
 	digest := string(w.current.Digest)
 	a := w.attempt(t, l.adult, digest, "apples")
-	w.storage(t, l, l.adult, true)
-	if _, err := w.put(l, l.adult, storedWork(a, `[]`)); err != nil {
-		t.Fatal(err)
-	}
-	w.storage(t, l, l.adult, false)
-	if got, n := w.list(t, l, l.adult), w.kept(t, l.adult); len(got) != 0 || n != 0 {
-		t.Errorf("the works with the storage off = %v, %d kept; want none", got, n)
-	}
-	_, err := w.put(l, l.adult, storedWork(a, `[]`))
-	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_STORAGE_OFF)
-	w.storage(t, l, l.adult, true)
-	if got := w.list(t, l, l.adult); len(got) != 0 {
-		t.Errorf("the works with the storage on again = %v, want none", got)
-	}
+	w.asked(t, l.adult)
 	if _, err := w.put(l, l.adult, storedWork(a, `[]`)); err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +346,7 @@ func TestTheWorksGoWithTheStorageAndTheProfile(t *testing.T) {
 
 	m := w.learner(t)
 	b := w.attempt(t, m.adult, digest, "apples")
-	w.storage(t, m, m.adult, true)
+	w.asked(t, m.adult)
 	if _, err := w.put(m, m.adult, storedWork(b, `[]`)); err != nil {
 		t.Fatal(err)
 	}
@@ -330,38 +382,69 @@ func TestTheWorksOfAProfileNotTheAccountsAreNoProfile(t *testing.T) {
 				_, err := w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: profile, AttemptId: attempt, Action: adult})
 				return err
 			},
-			"DeleteWork": func() error { return w.erase(l, profile, attempt, adult) },
 		} {
 			t.Run(name, func(t *testing.T) { refusedAs(t, call(), connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE) })
 		}
 	}
 }
 
-// At a profile whose learner gave their own consent the learner decides the
-// storage, and erases a work themselves: the adult is told so.
-func TestALearnerWhoConsentsThemselvesErasesTheirWork(t *testing.T) {
+// The works of a profile are kept where the text its consent stands on names
+// them: a parent's consent, the learner's own, and, of the owner's profile, the
+// policy the owner accepted. Under a version from before, a work is refused, "not
+// in the consent", and stays the device's, until a yes to one that names them;
+// but where the storage was asked on its own before and is still consented to by
+// the same person, the works go on being kept.
+func TestTheWorksAreKeptWhereTheConsentNamesThem(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	l := w.learner(t)
 	teen := w.child(t, l, "from_consent_to_18", true)
-	w.exec(t, `UPDATE consents SET giver = 'learner', request_code = NULL, form_state = NULL WHERE profile_id = $1`, teen)
-	version := int32(1)
-	if err := pgx.BeginFunc(t.Context(), w.pool, func(tx pgx.Tx) error {
-		return store.SwitchWorkStorageOn(t.Context(), tx, teen, store.GiverLearner, &version, time.Now())
-	}); err != nil {
-		t.Fatal(err)
-	}
-	a := w.attempt(t, teen, string(w.current.Digest), "apples")
-	if _, err := w.put(l, teen, storedWork(a, `[]`)); err != nil {
-		t.Fatal(err)
-	}
-	refusedAs(t, w.erase(l, teen, a, v1.Action_ACTION_ADULT), connect.CodePermissionDenied, v1.Cause_CAUSE_LEARNER_DECIDES)
-	if err := w.erase(l, teen, a, v1.Action_ACTION_LEARNING); err != nil {
-		t.Fatalf("DeleteWork by the learner = %v, want erased", err)
-	}
-	if got := w.list(t, l, teen); len(got) != 0 {
-		t.Errorf("the works after the erasure = %v, want none", got)
+	for name, tc := range map[string]struct {
+		profile string
+		giver   string
+		// names is the first version that names the works.
+		names int
+	}{
+		"a parent's consent":       {l.child, "parent", 3},
+		"the learner's own":        {teen, "learner", 3},
+		"the policy, by the owner": {l.adult, "owner", 7},
+	} {
+		a := w.attempt(t, tc.profile, string(w.current.Digest), "apples")
+		put := func() error {
+			_, err := w.put(l, tc.profile, storedWork(a, `[]`))
+			return err
+		}
+		refuse := func(when string) {
+			t.Helper()
+			t.Log(name, when)
+			refusedAs(t, put(), connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_IN_CONSENT)
+		}
+		w.named(t, l, tc.profile, tc.names-1)
+		refuse("under a version that names no works")
+
+		// The storage of the one before the learner's own consent is not theirs.
+		other := "parent"
+		if tc.giver == other {
+			other = "learner"
+		}
+		w.exec(t, `INSERT INTO work_storage_consents (profile_id, giver, text_version, on_at) VALUES ($1, $2, 1, now())`, tc.profile, other)
+		refuse("with the storage another person consented to")
+		w.exec(t, `DELETE FROM work_storage_consents WHERE profile_id = $1`, tc.profile)
+		w.exec(t, `INSERT INTO work_storage_consents (profile_id, giver, text_version, on_at, off_at)
+			VALUES ($1, $2, 1, now(), now())`, tc.profile, tc.giver)
+		refuse("with the storage switched off")
+		w.asked(t, tc.profile)
+		if err := put(); err != nil {
+			t.Errorf("%s: with the storage consented to before PutWork = %v, want it kept", name, err)
+		}
+		w.exec(t, `UPDATE work_storage_consents SET off_at = now() WHERE profile_id = $1 AND off_at IS NULL`, tc.profile)
+		refuse("with it switched off since")
+
+		w.named(t, l, tc.profile, tc.names)
+		if err := put(); err != nil {
+			t.Errorf("%s: under a version that names them PutWork = %v, want it kept", name, err)
+		}
 	}
 }
 
@@ -383,7 +466,7 @@ func TestAWorkOfAPackageOutOfTheWindowKeepsItsKind(t *testing.T) {
 		}
 		w := worldOn(t, set, gate(t, "", config.RungFull), nil, wrap...)
 		l := w.learner(t)
-		w.storage(t, l, l.adult, true)
+		w.asked(t, l.adult)
 		a := w.attempt(t, l.adult, string(old), "apples")
 		_, err := w.put(l, l.adult, storedWork(a, `[]`))
 		if failOn != "" {
@@ -405,16 +488,15 @@ func TestTheWorksOnADatabaseThatFailsAreUnavailable(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ failOn, request string }{
-		{"SELECT package_digest", "PutWork"}, {"SELECT work_storage", "PutWork"}, {"INSERT INTO works", "PutWork"},
-		{"SELECT attempt_id, kind", "ListWorks"}, {"coalesce(c.applied, 0)", "ListWorks"}, {"SELECT kind, size_bytes", "GetWork"},
-		{"SELECT giver", "DeleteWork"}, {"SELECT EXISTS", "DeleteWork"}, {"DELETE FROM works", "DeleteWork"},
+		{"SELECT package_digest", "PutWork"}, {"work_storage_consents", "PutWork"}, {"FOR KEY SHARE", "PutWork"}, {"INSERT INTO works", "PutWork"},
+		{"SELECT w.attempt_id, w.kind", "ListWorks"}, {"coalesce(c.applied, 0)", "ListWorks"}, {"SELECT kind, size_bytes", "GetWork"},
 	} {
 		t.Run(tc.failOn, func(t *testing.T) {
 			t.Parallel()
 
 			w := newWorld(t, func(p *pgxpool.Pool) rpc.DB { return &failing{Pool: p, failOn: tc.failOn} })
 			l := w.learner(t)
-			w.storage(t, l, l.adult, true)
+			w.asked(t, l.adult)
 			a := w.attempt(t, l.adult, string(w.current.Digest), "apples")
 			requests := map[string]func() error{
 				"PutWork": func() error {
@@ -429,7 +511,6 @@ func TestTheWorksOnADatabaseThatFailsAreUnavailable(t *testing.T) {
 					_, err := w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: l.adult, AttemptId: a, Action: v1.Action_ACTION_LEARNING})
 					return err
 				},
-				"DeleteWork": func() error { return w.erase(l, l.adult, a, v1.Action_ACTION_ADULT) },
 			}
 			refusedAs(t, requests[tc.request](), connect.CodeUnavailable, v1.Cause_CAUSE_UNSPECIFIED)
 		})
@@ -444,36 +525,38 @@ func TestTheWorksOnADatabaseThatFailsAreUnavailable(t *testing.T) {
 	refusedAs(t, err, connect.CodeUnavailable, v1.Cause_CAUSE_UNSPECIFIED)
 }
 
-// The learner's ListWorks and GetWork, and DeleteWork, go while the profile
-// waits for a consent, as the learner's ExportProfile goes: app builds the
-// export by them. PutWork is still "no consent", and a profile not the
-// account's is still "no profile".
-func TestTheWorksAreReadWhileTheConsentWaits(t *testing.T) {
+// The learner's requests on the works are learning requests: while the consent
+// waits each is "no consent", and an adult reads the works for the export all
+// the same. A profile not the account's is "no profile".
+func TestTheWorksWhileTheConsentWaits(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	l := w.learner(t)
 	child := w.child(t, l, "under_13", true)
-	w.storage(t, l, child, true)
 	a := w.attempt(t, child, string(w.current.Digest), "apples")
 	if _, err := w.put(l, child, storedWork(a, `[]`)); err != nil {
 		t.Fatal(err)
 	}
 	w.exec(t, `UPDATE consents SET state = 'waiting', confirmed_at = NULL WHERE profile_id = $1`, child)
-	if got := w.list(t, l, child); len(got) != 1 || got[0] != a {
-		t.Errorf("ListWorks while the consent waits = %v, want the work kept", got)
+	list := func(profileID string, action v1.Action) (*v1.ListWorksResponse, error) {
+		return w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: profileID, Action: action})
 	}
-	got, err := w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: child, AttemptId: a, Action: v1.Action_ACTION_LEARNING})
-	if err != nil || got.GetWork().GetAttemptId() != a {
-		t.Errorf("GetWork while the consent waits = %v, %v; want the work", got, err)
+	get := func(action v1.Action) (*v1.GetWorkResponse, error) {
+		return w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: child, AttemptId: a, Action: action})
 	}
+	if got, err := list(child, v1.Action_ACTION_ADULT); err != nil || len(got.GetWorks()) != 1 {
+		t.Errorf("an adult's ListWorks while the consent waits = %v, %v; want the work kept", got, err)
+	}
+	if got, err := get(v1.Action_ACTION_ADULT); err != nil || got.GetWork().GetAttemptId() != a {
+		t.Errorf("an adult's GetWork while the consent waits = %v, %v; want the work", got, err)
+	}
+	_, err := list(child, v1.Action_ACTION_LEARNING)
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
+	_, err = get(v1.Action_ACTION_LEARNING)
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
 	_, err = w.put(l, child, storedWork(a, `[]`))
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
-	refusedAs(t, w.erase(l, child, a, v1.Action_ACTION_LEARNING), connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
-	if err := w.erase(l, child, a, v1.Action_ACTION_ADULT); err != nil || w.kept(t, child) != 0 {
-		t.Errorf("DeleteWork of the adult while the consent waits = %v, %d kept; want it erased", err, w.kept(t, child))
-	}
-	_, err = w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: "00000000-0000-0000-0000-000000000000",
-		Action: v1.Action_ACTION_LEARNING})
+	_, err = list("00000000-0000-0000-0000-000000000000", v1.Action_ACTION_LEARNING)
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
 }

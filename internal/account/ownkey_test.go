@@ -19,6 +19,7 @@ import (
 	"github.com/altnovatrail/api/internal/admission"
 	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/logging"
+	"github.com/altnovatrail/api/internal/store"
 )
 
 // keyWorld is the world whose own key's requests ask a gate at the stage rung,
@@ -313,7 +314,7 @@ func TestNoMoreThanTenChecksOfAKeyFitInAnHour(t *testing.T) {
 	}
 	// The nine others at minute 59, OpenAI's, closed with no call, among them.
 	w.clock.set(start.Add(59 * time.Minute))
-	for i := range account.MaxKeyChecks - 1 {
+	for i := range store.MaxKeyChecks - 1 {
 		provider := "anthropic"
 		if i%3 == 0 {
 			provider = "openai"
@@ -323,26 +324,26 @@ func TestNoMoreThanTenChecksOfAKeyFitInAnHour(t *testing.T) {
 		}
 	}
 	// The first check leaves the window first.
-	exhausted(check("anthropic"), start.Add(account.KeyCheckWindow))
-	exhausted(check("openai"), start.Add(account.KeyCheckWindow))
-	if n := keys.checks.Load(); n != account.MaxKeyChecks {
-		t.Fatalf("the gate checked %d keys, want %d: a check beyond the limit reached it", n, account.MaxKeyChecks)
+	exhausted(check("anthropic"), start.Add(store.KeyCheckWindow))
+	exhausted(check("openai"), start.Add(store.KeyCheckWindow))
+	if n := keys.checks.Load(); n != store.MaxKeyChecks {
+		t.Fatalf("the gate checked %d keys, want %d: a check beyond the limit reached it", n, store.MaxKeyChecks)
 	}
 	// An hour from the first, it has left the window, and one check opens.
-	w.clock.set(start.Add(account.KeyCheckWindow))
+	w.clock.set(start.Add(store.KeyCheckWindow))
 	if err := check("anthropic"); err != nil {
 		t.Fatalf("the check an hour after the first = %v", err)
 	}
-	exhausted(check("anthropic"), start.Add(59*time.Minute+account.KeyCheckWindow))
+	exhausted(check("anthropic"), start.Add(59*time.Minute+store.KeyCheckWindow))
 	// An hour from the nine, only the check of the last hour counts.
-	w.clock.set(start.Add(59*time.Minute + account.KeyCheckWindow))
-	for i := range account.MaxKeyChecks - 1 {
+	w.clock.set(start.Add(59*time.Minute + store.KeyCheckWindow))
+	for i := range store.MaxKeyChecks - 1 {
 		if err := check("anthropic"); err != nil {
 			t.Fatalf("check %d of the next hour = %v", i+1, err)
 		}
 	}
-	exhausted(check("anthropic"), start.Add(2*account.KeyCheckWindow))
-	if n, want := keys.checks.Load(), 2*account.MaxKeyChecks; n != int32(want) {
+	exhausted(check("anthropic"), start.Add(2*store.KeyCheckWindow))
+	if n, want := keys.checks.Load(), 2*store.MaxKeyChecks; n != int32(want) {
 		t.Errorf("the gate checked %d keys, want %d", n, want)
 	}
 	// The limit is the account's: another account checks as it was.
@@ -365,7 +366,7 @@ func TestTheNextCheckOfAKeyOpensByTheOldest(t *testing.T) {
 	owner := w.ownerProfile(t, ctx).GetProfileId()
 	start := w.clock.Now().UTC().Truncate(time.Microsecond)
 	checked := []time.Time{start.Add(-10 * time.Minute), start.Add(-50 * time.Minute)}
-	for range account.MaxKeyChecks - len(checked) {
+	for range store.MaxKeyChecks - len(checked) {
 		checked = append(checked, start.Add(-time.Minute))
 	}
 	if _, err := w.pool.Exec(t.Context(), `UPDATE accounts SET key_checked_at = $1`, checked); err != nil {
@@ -393,7 +394,7 @@ func TestChecksOfAKeySideBySideGiveNoEleventh(t *testing.T) {
 	owner := w.ownerProfile(t, ctx).GetProfileId()
 	var wg sync.WaitGroup
 	var refused atomic.Int32
-	for range account.MaxKeyChecks + 2 {
+	for range store.MaxKeyChecks + 2 {
 		wg.Go(func() {
 			_, err := w.client.CheckOwnKey(as(t, "uid-owner"), &v1.CheckOwnKeyRequest{ProfileId: owner,
 				OwnKey: &v1.OwnKey{Provider: "anthropic", Key: "sk-ant-synthetic"}})
@@ -406,8 +407,8 @@ func TestChecksOfAKeySideBySideGiveNoEleventh(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if n, r := keys.checks.Load(), refused.Load(); n != account.MaxKeyChecks || r != 2 {
-		t.Errorf("twelve checks at once = %d checked and %d refused, want %d and 2", n, r, account.MaxKeyChecks)
+	if n, r := keys.checks.Load(), refused.Load(); n != store.MaxKeyChecks || r != 2 {
+		t.Errorf("twelve checks at once = %d checked and %d refused, want %d and 2", n, r, store.MaxKeyChecks)
 	}
 }
 
@@ -424,7 +425,7 @@ func TestTheChecksOfAKeyOnTheStubHaveNoLimit(t *testing.T) {
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
 	owner := w.ownerProfile(t, ctx).GetProfileId()
-	for i := range account.MaxKeyChecks + 2 {
+	for i := range store.MaxKeyChecks + 2 {
 		_, err := w.client.CheckOwnKey(ctx, &v1.CheckOwnKeyRequest{ProfileId: owner,
 			OwnKey: &v1.OwnKey{Provider: "anthropic", Key: "sk-ant-synthetic"}})
 		if err != nil {

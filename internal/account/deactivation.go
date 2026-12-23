@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -72,9 +73,17 @@ func (s *Service) DeactivateProfile(ctx context.Context, req *v1.DeactivateProfi
 // ReactivateProfile returns a deactivated child's profile, by can_manage, which
 // the checks held, behind the PIN of the interface. A profile of a deactivated
 // account is "deactivated", and one not deactivated on its own — the owner's
-// among them — is the answer as it is.
+// among them — is the answer as it is. After a no to the consent asked anew it
+// is "no consent": a yes returns the profile.
 func (s *Service) ReactivateProfile(ctx context.Context, req *v1.ReactivateProfileRequest) (*v1.ReactivateProfileResponse, error) {
 	p, err := s.onChildsProfile(ctx, req.GetProfileId(), func(tx pgx.Tx, accountID string) error {
+		c, err := s.consentOf(ctx, tx, accountID, req.GetProfileId())
+		if err != nil {
+			return err
+		}
+		if _, due := s.asked(c, s.now()); due && c.Refused {
+			return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
+		}
 		return store.ReactivateProfile(ctx, tx, accountID, req.GetProfileId())
 	})
 	if err != nil {

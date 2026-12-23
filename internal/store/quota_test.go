@@ -112,8 +112,8 @@ func newQuotaWorld(t *testing.T, tariff string) quotaWorld {
 		owner bool
 	}{{&w.owner, true}, {&w.child, false}} {
 		if err := pool.QueryRow(t.Context(), `INSERT INTO profiles
-			(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-			VALUES ($1, $2, 'Owl', CASE WHEN $2 THEN 'adult' ELSE 'under_13' END, 'US', false, 'self', NOT $2) RETURNING id`,
+			(account_id, owner, pseudonym, age_category, country, voicing_enabled)
+			VALUES ($1, $2, 'Owl', CASE WHEN $2 THEN 'adult' ELSE 'under_13' END, 'US', false) RETURNING id`,
 			w.account, p.owner).Scan(p.into); err != nil {
 			t.Fatal(err)
 		}
@@ -374,8 +374,8 @@ func TestWhatWasSettledIsTheSpendingOfTheDayKept(t *testing.T) {
 	// A profile of another account of the same database, with a counter of the day.
 	var other string
 	if err := w.pool.QueryRow(t.Context(), `INSERT INTO profiles
-		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false) RETURNING id`, account(t, w.pool)).Scan(&other); err != nil {
+		(account_id, owner, pseudonym, age_category, country, voicing_enabled)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false) RETURNING id`, account(t, w.pool)).Scan(&other); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.pool.Exec(t.Context(), `INSERT INTO profile_quota (profile_id, day_start, day_end, spent_micro_usd)

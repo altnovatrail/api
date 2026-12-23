@@ -16,10 +16,10 @@ func TestAnAbilityLevelIsTheWeighedMeanRoundedHalfUp(t *testing.T) {
 	t.Parallel()
 
 	var sum levelSum
-	sum.add(learnermodel.SkillLevel{Chance: 0.2, Low: 0.1, High: 0.3}, 3)
-	sum.add(learnermodel.SkillLevel{Chance: 0.6, Low: 0.5, High: 0.7}, 1)
-	if level, low, high := sum.percents(); level != 30 || low != 20 || high != 40 {
-		t.Errorf("the level = %d [%d, %d], want 30 [20, 40], weighed three to one", level, low, high)
+	sum.add(learnermodel.SkillLevel{Chance: 0.2}, 3)
+	sum.add(learnermodel.SkillLevel{Chance: 0.6}, 1)
+	if level := sum.percent(); level != 30 {
+		t.Errorf("the level = %d, want 30, weighed three to one", level)
 	}
 	for chance, want := range map[float64]int32{0: 0, 0.125: 13, 0.124: 12, 0.995: 100, 1: 100, 0.5: 50} {
 		if got := percent(chance); got != want {

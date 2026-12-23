@@ -52,7 +52,7 @@ var toNumbers = &v1.GoalItem{Item: &v1.GoalItem_Area{Area: "numbers"}}
 func goalWorld(t *testing.T) (*world, learner, *inputs) {
 	t.Helper()
 	seen := &inputs{}
-	w := worldOf(t, gate(t, "", config.RungFull), []learning.Option{learning.WithChosen(seen.see)})
+	w := writtenWorld(t, gate(t, "", config.RungFull), []learning.Option{learning.WithChosen(seen.see)})
 	l := w.learner(t)
 	for range 6 {
 		w.solve(t, l, l.child)

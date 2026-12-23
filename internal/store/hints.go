@@ -80,11 +80,11 @@ func WriteRung(ctx context.Context, tx pgx.Tx, profileID, attemptID string, rung
 	return nil
 }
 
-// RaiseRung records that "More hint" raised the attempt's rung by one, with
-// no wrong answer.
-func RaiseRung(ctx context.Context, tx pgx.Tx, profileID, attemptID string) error {
-	if _, err := tx.Exec(ctx, `UPDATE attempts SET rungs_raised = rungs_raised + 1 WHERE profile_id = $1 AND id = $2`,
-		profileID, attemptID); err != nil {
+// RaiseRung records that "More hint" raised the attempt's rung by the number by,
+// with no wrong answer.
+func RaiseRung(ctx context.Context, tx pgx.Tx, profileID, attemptID string, by int) error {
+	if _, err := tx.Exec(ctx, `UPDATE attempts SET rungs_raised = rungs_raised + $3 WHERE profile_id = $1 AND id = $2`,
+		profileID, attemptID, by); err != nil {
 		return fmt.Errorf("store: record the rung raised: %w", err)
 	}
 	return nil
@@ -183,6 +183,20 @@ func Answers(ctx context.Context, db pgx.Tx, profileID, attemptID string) ([]Ans
 		return nil, fmt.Errorf("store: read the submissions: %w", err)
 	}
 	return out, nil
+}
+
+// AnswersByTap says whether the profile answers tasks with answer options by a
+// tap alone, as an adult set it.
+func AnswersByTap(ctx context.Context, db Querier, profileID string) (bool, error) {
+	var on bool
+	err := db.QueryRow(ctx, `SELECT answer_by_tap FROM profiles WHERE id = $1`, profileID).Scan(&on)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return false, ErrNoProfile
+	case err != nil:
+		return false, fmt.Errorf("store: read the setting of the answers: %w", err)
+	}
+	return on, nil
 }
 
 // PaperWordsOf is what the tutor's words of a task from paper read of the

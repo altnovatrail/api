@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/altnovatrail/api/internal/legal"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
 )
@@ -67,6 +68,9 @@ func (a *AttemptService) AskTutor(ctx context.Context, req *v1.AskTutorRequest) 
 	s := a.s
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.named(ctx, s.db, req.GetProfileId(), legal.OwnQuestions); err != nil {
 		return nil, err
 	}
 	if ctx, err = askedLanguage(ctx, req.GetWordsLanguage()); err != nil {

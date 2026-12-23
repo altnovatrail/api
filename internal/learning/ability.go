@@ -157,7 +157,7 @@ func (s *Service) areaLevel(ctx context.Context, tx pgx.Tx, profileID string, pk
 		}
 		tasks += a.tasks
 		if now, ok := a.current(read); ok {
-			level, _, _ := now.percents()
+			level := now.percent()
 			sum, weight = sum+int64(level)*int64(a.tasks), weight+int64(a.tasks)
 		}
 	}
@@ -274,12 +274,12 @@ func (a *ability) answer(read learnermodel.Readout, then *learnermodel.Readout) 
 	// A level rests on tasks: evidence of an attempt no count takes — one
 	// closed "unchecked" — gives none, since app weighs a level by its tasks.
 	if now, ok := a.current(read); ok {
-		level, low, high := now.percents()
-		out.Level, out.LevelLow, out.LevelHigh = &level, &low, &high
+		level := now.percent()
+		out.Level = &level
 	}
 	if then != nil && a.before > 0 {
 		if start := a.levelOf(*then); start.weight > 0 {
-			level, _, _ := start.percents()
+			level := start.percent()
 			out.WindowStartLevel = &level
 		}
 	}
@@ -311,12 +311,10 @@ func (a *ability) current(read learnermodel.Readout) (levelSum, bool) {
 	return now, now.weight > 0 && a.tasks > 0
 }
 
-// levelSum is a weighed sum of skills' chances by learner-model: the level, the
-// low end and the high end of its band, each times its weight, and the sum of
-// the weights.
+// levelSum is a weighed sum of skills' chances by learner-model: each chance
+// times its weight, and the sum of the weights.
 type levelSum struct {
-	chance, low, high float64
-	weight            float64
+	chance, weight float64
 }
 
 // levelOf is the sum of the levels of the ability's skills with evidence, as
@@ -343,14 +341,12 @@ func (a *ability) levelOf(read learnermodel.Readout) levelSum {
 func (l *levelSum) add(lv learnermodel.SkillLevel, n int64) {
 	w := float64(n)
 	l.chance += w * lv.Chance
-	l.low += w * lv.Low
-	l.high += w * lv.High
 	l.weight += w
 }
 
-// percents is the weighed means of the sum as levels from 0 to 100.
-func (l levelSum) percents() (level, low, high int32) {
-	return percent(l.chance / l.weight), percent(l.low / l.weight), percent(l.high / l.weight)
+// percent is the weighed mean of the sum as a level from 0 to 100.
+func (l levelSum) percent() int32 {
+	return percent(l.chance / l.weight)
 }
 
 // percent is a chance as a level from 0 to 100, rounded to the nearest

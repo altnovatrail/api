@@ -228,13 +228,14 @@ const (
 	StepTuples              = "tuples"
 	StepConsentRecords      = "consent_records"
 	StepProblemReports      = "problem_reports"
+	StepGoalEnds            = "goal_ends"
 	StepQuota               = "quota"
 	StepKeys                = "keys"
 	StepChangelog           = "changelog"
 )
 
 // Steps is every step of the daily job, in the order it takes them.
-var Steps = []string{StepMarks, StepIdleAccounts, StepIdleProfiles, StepDeactivatedAccounts, StepDeactivatedProfiles, StepGoneAttempts, StepGoneRuns, StepAbandonedAttempts, StepEvidence, StepAbandonedRuns, StepUsers, StepTuples, StepConsentRecords, StepProblemReports, StepQuota, StepKeys, StepChangelog}
+var Steps = []string{StepMarks, StepIdleAccounts, StepIdleProfiles, StepDeactivatedAccounts, StepDeactivatedProfiles, StepGoneAttempts, StepGoneRuns, StepAbandonedAttempts, StepEvidence, StepAbandonedRuns, StepUsers, StepTuples, StepConsentRecords, StepProblemReports, StepGoalEnds, StepQuota, StepKeys, StepChangelog}
 
 // AfterSteps is every step of the job after a rollout, in the order it takes
 // them: the deletion of the rows of the modules that left, which only the new

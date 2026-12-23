@@ -47,7 +47,8 @@ func outcomeOf(reason string, wrong int) learnermodel.Outcome {
 
 // evidence is the evidence of the attempt o, of a learner of grade, on its
 // package pkg. What it holds is the facts of the attempt, as learner-model
-// describes them: the task, the start band by the grade, the outcome, the time
+// describes them: the task, its slot a choice where the first verdict came by a
+// tap of its answer options (guessedOf), the start band by the grade, the outcome, the time
 // of the last action, the techniques given at a step and on request, whether a
 // hint asked for gave the leading question — a hint gives it only before the
 // first wrong answer, and only when asked for —, how many times "explain
@@ -78,6 +79,7 @@ func evidence(ctx context.Context, pkg *modulepackage.Package, o store.Owed, gra
 			return learnermodel.Evidence{}, fmt.Errorf("model: read a submission: %w", err)
 		}
 	}
+	guessedOf(&described, got, answers, o.Observed)
 	in, err := inLanguages(pkg, got.ID, o.Instance)
 	if err != nil {
 		return learnermodel.Evidence{}, err
@@ -96,6 +98,33 @@ func evidence(ctx context.Context, pkg *modulepackage.Package, o store.Owed, gra
 		SolutionSeenBefore:       o.SolutionSeenBefore && task.Template == nil, HasSolutionSeenFact: task.Template == nil,
 		Items: itemsOf(len(got.Items), answers), Traps: traps,
 	}, nil
+}
+
+// guessedOf describes the one answer slot of described, the task of the attempt
+// whose task or instance is got, as a choice of its answer options when the
+// learner's first verdict came by a tap of one: whoever taps one of k options
+// at random is right in one of k, whatever the slot's check, and learner-model
+// takes a guess into account by a choice's options alone. A submission with a
+// verdict that keeps no observation, on a task whose slot AI reads, is a tap. An
+// answer AI read first stays as its check is: nobody guesses what they write.
+func guessedOf(described *learnermodel.Task, got formatv0.Task, answers []*v1.SubmitWorkResponse, observed []bool) {
+	options := int32(len(packages.AnswerOptions(got)))
+	if options == 0 {
+		return
+	}
+	_, item, slot, _ := packages.OneSlot(got)
+	for i, answer := range answers {
+		if item >= len(answer.GetItems()) {
+			continue
+		}
+		switch verdict.Verdict(answer.GetItems()[item].GetVerdict()) {
+		case verdict.Correct, verdict.NotYet:
+			if i < len(observed) && !observed[i] {
+				described.Items[item].Slots[slot] = learnermodel.Slot{Check: learnermodel.CheckKindChoice, Options: options, HasOptions: true}
+			}
+			return
+		}
+	}
 }
 
 // instanceOf is the task the attempt got: the task itself, or a template's

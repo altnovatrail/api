@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
@@ -35,10 +36,32 @@ func (w *world) ownerProfile(t *testing.T, ctx context.Context) *v1.Profile {
 	return res.GetProfile()
 }
 
+// The owner's profile stands on the policy the account accepted: the first that
+// names the works kept leaves nothing closed, one before it their storage.
 func TestTheOwnersProfileIsAnAdultsWithItsConsentAndTuple(t *testing.T) {
 	t.Parallel()
 
+	for name, tc := range map[string]struct {
+		on     time.Time
+		closed []v1.ConsentScope
+	}{
+		"on a policy that names the works kept": {after, nil},
+		"on a policy before it":                 {before, []v1.ConsentScope{v1.ConsentScope_CONSENT_SCOPE_STORED_WORKS}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ownersProfile(t, tc.on, tc.closed)
+		})
+	}
+}
+
+// ownersProfile makes the owner's profile of an account made on the day, whose
+// consent leaves closed.
+func ownersProfile(t *testing.T, on time.Time, closed []v1.ConsentScope) {
+	t.Helper()
+
 	w := newWorld(t)
+	w.clock.set(on)
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
 	got := w.ownerProfile(t, ctx)
@@ -47,7 +70,8 @@ func TestTheOwnersProfileIsAnAdultsWithItsConsentAndTuple(t *testing.T) {
 		ProfileId: got.GetProfileId(), Owner: true, Pseudonym: "Owl", AgeCategory: "adult", Country: "US",
 		PresentationStyle: &v1.PresentationStyle{Voicing: &v1.Voicing{Enabled: &off, Speed: v1.VoicingSpeed_VOICING_SPEED_NORMAL}},
 		HintMode:          v1.HintMode_HINT_MODE_SHOW_WHERE,
-		Consent:           &v1.ProfileConsent{Giver: v1.ConsentGiver_CONSENT_GIVER_OWNER, Need: v1.ConsentNeed_CONSENT_NEED_NONE},
+		WorkStorage:       len(closed) == 0,
+		Consent:           &v1.ProfileConsent{Giver: v1.ConsentGiver_CONSENT_GIVER_OWNER, Need: v1.ConsentNeed_CONSENT_NEED_NONE, Closed: closed},
 	}
 	if !proto.Equal(got, want) {
 		t.Errorf("CreateOwnerProfile = %v\nwant %v", got, want)
@@ -205,6 +229,34 @@ func TestTheVoicingAloneIsSetFromATask(t *testing.T) {
 	want.PresentationStyle.Voicing.Enabled = ptr(true)
 	if !proto.Equal(res.GetProfile(), want) {
 		t.Errorf("SetVoicing = %v\nwant %v", res.GetProfile(), want)
+	}
+}
+
+// An answer by a tap alone is off on a new profile; an adult turns it on on the
+// profile's page, an owner's and a child's, and a change that does not name it
+// leaves it.
+func TestAnAdultSetsTheAnswerByATap(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.allow(t, "US")
+	ctx := w.owner(t, "uid-owner")
+	owner := w.ownerProfile(t, ctx)
+	for _, profile := range []string{owner.GetProfileId(), w.childOf(t, ctx, "key-tap", 8)} {
+		for _, step := range []struct {
+			settings *v1.ProfileSettings
+			want     bool
+		}{
+			{&v1.ProfileSettings{Avatar: ptr("fox")}, false},
+			{&v1.ProfileSettings{AnswerByTap: ptr(true)}, true},
+			{&v1.ProfileSettings{Avatar: ptr("owl")}, true},
+			{&v1.ProfileSettings{AnswerByTap: ptr(false)}, false},
+		} {
+			got, err := w.client.UpdateProfile(ctx, &v1.UpdateProfileRequest{ProfileId: profile, Settings: step.settings})
+			if err != nil || got.GetProfile().GetAnswerByTap() != step.want {
+				t.Errorf("UpdateProfile of %v = %v, %v; want the answer by a tap %v", step.settings, got, err, step.want)
+			}
+		}
 	}
 }
 

@@ -275,12 +275,11 @@ func (a *Action) cause(err error) v1.Cause {
 }
 
 // callKinds are the kinds of the contract of every kind of call of tutor,
-// tutor.Calls: a reading of handwriting, of a sheet or a page, is the
-// work read, and the words with the work or without it, after a correct answer
-// too, are the tutor's words, and the portrait's letter is the learner's summary.
+// tutor.Calls: the reading of a sheet is the work read, the words with the work
+// or without it, after a correct answer too, are the tutor's words, and the
+// portrait's letter is the learner's summary.
 var callKinds = map[tutor.Call]v1.DebugCallKind{
 	tutor.CallSheet:     v1.DebugCallKind_DEBUG_CALL_KIND_WORK_READING,
-	tutor.CallWorkbook:  v1.DebugCallKind_DEBUG_CALL_KIND_WORK_READING,
 	tutor.CallWords:     v1.DebugCallKind_DEBUG_CALL_KIND_TUTOR_WORDS,
 	tutor.CallHint:      v1.DebugCallKind_DEBUG_CALL_KIND_TUTOR_WORDS,
 	tutor.CallCorrect:   v1.DebugCallKind_DEBUG_CALL_KIND_TUTOR_WORDS,

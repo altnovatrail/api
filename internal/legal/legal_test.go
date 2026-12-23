@@ -20,10 +20,11 @@ import (
 	"github.com/altnovatrail/spec"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
-	"github.com/altnovatrail/spec/types/legalv3"
+	"github.com/altnovatrail/spec/types/legalv4"
 
 	"github.com/altnovatrail/api/internal/consentage"
 	"github.com/altnovatrail/api/internal/legal"
+	"github.com/altnovatrail/api/internal/legal/legaltest"
 )
 
 func partOf(passport []byte, files map[string]string) legal.Part {
@@ -63,7 +64,7 @@ func TestTheVectorsOfReading(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var vector legalv3.ReadingVector
+		var vector legalv4.ReadingVector
 		if err := consentage.FromYAML(data, &vector); err != nil {
 			t.Fatalf("%s: %v", entry.Name(), err)
 		}
@@ -94,7 +95,7 @@ func TestTheVectorsOfReading(t *testing.T) {
 			case refusal.Step != legal.StepSchema && !slices.Equal(refusal.Names, c.Names):
 				t.Errorf("%s: %s names %v, want %v", where, refusal.Step, refusal.Names, c.Names)
 			}
-			if c.RefusedBy != nil && *c.RefusedBy == legalv3.CaseRefusedByLegalOperator {
+			if c.RefusedBy != nil && *c.RefusedBy == legalv4.CaseRefusedByLegalOperator {
 				refusedByOperator++
 			}
 		}
@@ -184,7 +185,8 @@ func TestThePolicyOfTheTagByTheDay(t *testing.T) {
 		{"2026-11-27T00:00:00Z", 3, 5, "2026-11-28", time.Hour, "public, max-age=3600", false, true},
 		{"2026-11-27T23:30:00Z", 3, 5, "2026-11-28", 30 * time.Minute, "public, max-age=1800", false, true},
 		{"2026-11-28T00:00:00Z", 5, 6, "2026-12-17", time.Hour, "public, max-age=3600", false, false},
-		{"2026-12-17T00:00:00Z", 6, 0, "", time.Hour, "public, max-age=3600", false, false},
+		{"2026-12-17T00:00:00Z", 6, 7, "2026-12-23", time.Hour, "public, max-age=3600", false, false},
+		{"2026-12-23T00:00:00Z", 7, 0, "", time.Hour, "public, max-age=3600", false, false},
 		{"2026-11-27T01:00:00+02:00", 2, 3, "2026-11-27", time.Hour, "public, max-age=3600", true, false},
 	} {
 		now := at(t, tc.moment)
@@ -255,15 +257,15 @@ func TestARequestNamesTheCurrentVersions(t *testing.T) {
 		"an old version": {[]*v1.LegalTextRef{ref(legal.TermsOfUse, terms), ref(legal.PrivacyPolicy, policy-1)}, false},
 		"named twice":    {[]*v1.LegalTextRef{ref(legal.PrivacyPolicy, policy), ref(legal.PrivacyPolicy, policy)}, false},
 		"another text": {[]*v1.LegalTextRef{ref(legal.TermsOfUse, terms), ref(legal.PrivacyPolicy, policy),
-			ref(legal.StorageConsent, 1)}, false},
+			ref(legal.TeenConsent, 1)}, false},
 		"none": {nil, false},
 	} {
 		if got := day.Names(tc.refs, legal.PrivacyPolicy, legal.TermsOfUse); got != tc.want {
 			t.Errorf("%s: Names = %v, want %v", name, got, tc.want)
 		}
 	}
-	storage, _ := day.Current(legal.StorageConsent)
-	if !day.NamesOne(ref(legal.StorageConsent, storage), legal.StorageConsent) || day.NamesOne(nil, legal.StorageConsent) {
+	teen, _ := day.Current(legal.TeenConsent)
+	if !day.NamesOne(ref(legal.TeenConsent, teen), legal.TeenConsent) || day.NamesOne(nil, legal.TeenConsent) {
 		t.Error("NamesOne does not hold a text with a current version to it")
 	}
 	if !day.NamesOne(nil, "no-such-text") || day.NamesOne(ref("no-such-text", 1), "no-such-text") {
@@ -500,5 +502,85 @@ func TestTheTextsOfTheTagAndTheirRefs(t *testing.T) {
 	}
 	if got := legal.DayOf(at(t, "2026-11-27T01:00:00+02:00")); got != "2026-11-26" {
 		t.Errorf("DayOf = %s, want the day in UTC, 2026-11-26", got)
+	}
+}
+
+// A version that says what is new asks anew who accepted one before it, from its
+// day; one that says nothing asks nobody; and a consent covers what its own
+// version names, or everything while its text has no current version.
+func TestAVersionThatSaysWhatIsNewAsksAnew(t *testing.T) {
+	t.Parallel()
+
+	texts := legaltest.InForce(t)
+	before, after := at(t, "2026-12-22T12:00:00Z"), at(t, "2026-12-23T12:00:00Z")
+	for _, tc := range []struct {
+		id       string
+		accepted int32
+		at       time.Time
+		current  int32
+		asks     bool
+	}{
+		{legal.ParentConsent, 2, before, 2, false},
+		{legal.ParentConsent, 1, before, 2, false},
+		{legal.ParentConsent, 2, after, 3, true},
+		{legal.ParentConsent, 0, after, 3, true},
+		{legal.ParentConsent, 3, after, 3, false},
+		{legal.TeenConsent, 2, after, 3, true},
+		{"no-such-text", 1, after, 0, false},
+	} {
+		if current, asks := texts.Renewal(tc.id, tc.accepted, tc.at); current != tc.current || asks != tc.asks {
+			t.Errorf("Renewal(%s, %d) at %v = %d, %v; want %d, %v", tc.id, tc.accepted, tc.at, current, asks, tc.current, tc.asks)
+		}
+	}
+	for _, scope := range []legal.Scope{legal.PagePhotos, legal.OwnQuestions, legal.TaskLanguage, legal.StoredWorks} {
+		for version, want := range map[int32]bool{0: false, 1: false, 2: false, 3: true} {
+			if got := texts.Covers(legal.ParentConsent, version, scope, after); got != want {
+				t.Errorf("version %d covers %s: %v, want %v", version, scope, got, want)
+			}
+		}
+		if !texts.Covers(legal.ParentConsent, 0, scope, at(t, "2026-11-10T12:00:00Z")) {
+			t.Errorf("before the text's first day it does not cover %s, want it open", scope)
+		}
+	}
+}
+
+// The policy names the stored works alone, for the owner's own profile.
+func TestThePolicyNamesTheStoredWorks(t *testing.T) {
+	t.Parallel()
+
+	texts := legaltest.InForce(t)
+	after := at(t, legaltest.Since+"T12:00:00Z")
+	current, _ := texts.On(after).Current(legal.PrivacyPolicy)
+	if !texts.Covers(legal.PrivacyPolicy, current, legal.StoredWorks, after) || texts.Covers(legal.PrivacyPolicy, current-1, legal.StoredWorks, after) ||
+		texts.Covers(legal.PrivacyPolicy, current, legal.PagePhotos, after) {
+		t.Errorf("version %d of the policy does not name the stored works, and them alone", current)
+	}
+}
+
+// GetLegalTexts gives what is new in each version up to the one it gives, in the
+// language of the gist, and nothing before a version that says it is in force.
+func TestTheTextsSayWhatIsNew(t *testing.T) {
+	t.Parallel()
+
+	texts := legaltest.InForce(t)
+	give := func(day, language string) map[string]*v1.LegalText {
+		service := legal.NewService(texts, legal.WithClock(func() time.Time { return at(t, day) }))
+		res, err := service.GetLegalTexts(t.Context(), &v1.GetLegalTextsRequest{InterfaceLanguage: language})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]*v1.LegalText{}
+		for _, text := range res.GetTexts() {
+			out[text.GetId()] = text
+		}
+		return out
+	}
+	if news := give("2026-12-22T12:00:00Z", "en")[legal.ParentConsent].GetNews(); len(news) != 0 {
+		t.Errorf("before the day the news = %v, want none", news)
+	}
+	en, ru := give("2026-12-23T12:00:00Z", "en")[legal.ParentConsent].GetNews(), give("2026-12-23T12:00:00Z", "ru")[legal.ParentConsent].GetNews()
+	if len(en) == 0 || len(en) != len(ru) || en[0].GetVersion() != 3 || en[0].GetTitle() != "Works kept on our server" || ru[0].GetTitle() != "Работы хранятся на сервере" ||
+		en[0].GetText() == "" {
+		t.Errorf("the news = %v and %v, want version 3's in both languages", en, ru)
 	}
 }

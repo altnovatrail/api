@@ -26,9 +26,9 @@ func TestTheChildrenAreTheProfilesAndTheConsentsWithNoProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `INSERT INTO profiles
-		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false),
-			($1, false, 'Fox', 'under_13', 'US', true, 'by_steps', true)`, id); err != nil {
+		(account_id, owner, pseudonym, age_category, country, voicing_enabled)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false),
+			($1, false, 'Fox', 'under_13', 'US', true)`, id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `INSERT INTO consents (account_id, profile_id, subject, state, age_category, country,

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -25,7 +26,7 @@ import (
 	"github.com/altnovatrail/spec"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
-	"github.com/altnovatrail/spec/types/legalv3"
+	"github.com/altnovatrail/spec/types/legalv4"
 	"golang.org/x/text/language"
 
 	"github.com/altnovatrail/api/internal/consentage"
@@ -33,11 +34,10 @@ import (
 
 // The texts the requests of a consent name.
 const (
-	PrivacyPolicy  = "privacy-policy"
-	TermsOfUse     = "terms-of-use"
-	ParentConsent  = "parent-consent"
-	TeenConsent    = "teen-consent"
-	StorageConsent = "storage-consent"
+	PrivacyPolicy = "privacy-policy"
+	TermsOfUse    = "terms-of-use"
+	ParentConsent = "parent-consent"
+	TeenConsent   = "teen-consent"
 )
 
 // keptFor is the longest the answer of GetLegalTexts is kept, by the contract:
@@ -62,12 +62,35 @@ type Text struct {
 	// Translations is the translations of the version, by the tag of their
 	// language, other than English.
 	Translations map[string]string
+	// News is what is new in the version, by the tag of the language, each in the
+	// passport's order: a version with news asks anew who accepted one before.
+	News map[string][]News
+	// Scopes is what of the learner's data the version names.
+	Scopes []Scope
 }
+
+// News is one thing new in a version, in one language.
+type News struct {
+	Title, Text string
+}
+
+// Scope is a part of the learner's data that a version of parent-consent,
+// teen-consent or privacy-policy names, or that a profile whose consent names
+// it not does without.
+type Scope string
+
+// The scopes, by their names in the passport.
+const (
+	PagePhotos   Scope = "page_photos"
+	OwnQuestions Scope = "own_questions"
+	TaskLanguage Scope = "task_language"
+	StoredWorks  Scope = "stored_works"
+)
 
 // Texts is the versions in force of every text of a part, which a day sorts
 // into the current and the next version of each.
 type Texts struct {
-	passport legalv3.Legal
+	passport legalv4.Legal
 	// inForce is the versions in force, by the ID of their text and by number.
 	inForce map[string]map[int64]Text
 }
@@ -198,7 +221,7 @@ func newTexts(part Part, today string) (*Texts, error) {
 	for id, text := range passport.Texts {
 		versions := map[int64]Text{}
 		for _, v := range text.Versions {
-			if v.Status != legalv3.StatusStatusInForce {
+			if v.Status != legalv4.StatusStatusInForce {
 				continue
 			}
 			kept := Text{
@@ -206,6 +229,14 @@ func newTexts(part Part, today string) (*Texts, error) {
 				Body:         string(part.Files[fileOf(string(id), v.Version, "")]),
 				Summaries:    map[string]string{english: string(v.Summary.En), "ru": string(v.Summary.Ru)},
 				Translations: map[string]string{},
+				News:         map[string][]News{},
+			}
+			for _, n := range v.News {
+				kept.News[english] = append(kept.News[english], News{Title: string(n.Title.En), Text: string(n.Text.En)})
+				kept.News["ru"] = append(kept.News["ru"], News{Title: string(n.Title.Ru), Text: string(n.Text.Ru)})
+			}
+			for _, name := range v.Names {
+				kept.Scopes = append(kept.Scopes, Scope(name))
 			}
 			for _, tag := range v.Translations {
 				kept.Translations[string(tag)] = string(part.Files[fileOf(string(id), v.Version, string(tag))])
@@ -222,10 +253,10 @@ func newTexts(part Part, today string) (*Texts, error) {
 // has come, and the next the one that becomes current on the nearest day still
 // to come, the highest number among those of that day. 0 is none.
 // YYYY-MM-DD compares as text.
-func pick(versions []legalv3.TextVersion, today string) (current, next int64) {
+func pick(versions []legalv4.TextVersion, today string) (current, next int64) {
 	nearest := ""
 	for _, v := range versions {
-		if v.Status != legalv3.StatusStatusInForce {
+		if v.Status != legalv4.StatusStatusInForce {
 			continue
 		}
 		switch day := dayOf(v.InForceSince); {
@@ -243,7 +274,7 @@ func pick(versions []legalv3.TextVersion, today string) (current, next int64) {
 // Versions is the number of the current and of the next version of every text
 // of the passport that has one, by ID, on the day today, as a reader of the
 // part gives them.
-func Versions(passport legalv3.Legal, today string) (current, next map[string]int64) {
+func Versions(passport legalv4.Legal, today string) (current, next map[string]int64) {
 	current, next = map[string]int64{}, map[string]int64{}
 	for id, text := range passport.Texts {
 		c, n := pick(text.Versions, today)
@@ -275,6 +306,36 @@ func (t *Texts) On(at time.Time) Day {
 func (d Day) Current(id string) (int32, bool) {
 	c, ok := d.current[id]
 	return c.Version, ok
+}
+
+// newsOf is the versions of the text id in force after the version after and up
+// to the version upTo that say what is new, in order.
+func (t *Texts) newsOf(id string, after, upTo int32) []Text {
+	var asking []Text
+	for _, number := range slices.Sorted(maps.Keys(t.inForce[id])) {
+		if v := t.inForce[id][number]; v.Version > after && v.Version <= upTo && len(v.News[english]) > 0 {
+			asking = append(asking, v)
+		}
+	}
+	return asking
+}
+
+// Renewal is the current version of the text id at at, for one who accepted
+// its version accepted, 0 for none named, and whether it asks them anew: a
+// version after theirs, up to it, says what is new.
+func (t *Texts) Renewal(id string, accepted int32, at time.Time) (int32, bool) {
+	current, ok := t.On(at).Current(id)
+	return current, ok && len(t.newsOf(id, accepted, current)) > 0
+}
+
+// Covers says whether a consent to the version accepted of the text id, 0 for
+// none named, lets api take scope: that version names it, or the text has no
+// current version at at, so that nobody could be asked for it.
+func (t *Texts) Covers(id string, accepted int32, scope Scope, at time.Time) bool {
+	if _, ok := t.On(at).Current(id); !ok {
+		return true
+	}
+	return slices.Contains(t.inForce[id][int64(accepted)].Scopes, scope)
 }
 
 // Names says whether refs names exactly the current version of each of ids that
@@ -330,7 +391,7 @@ func (d Day) Refs(ids ...string) []*v1.LegalTextRef {
 func (d Day) KeptFor() time.Duration {
 	kept := keptFor
 	for _, text := range d.next {
-		if text.Place != string(legalv3.TextPlaceApp) {
+		if text.Place != string(legalv4.TextPlaceApp) {
 			continue
 		}
 		if from, err := time.Parse(time.DateOnly, text.InForceSince); err == nil {
@@ -358,7 +419,20 @@ func (s *Service) GetLegalTexts(ctx context.Context, req *v1.GetLegalTextsReques
 	if info, ok := connect.CallInfoForServerContext(ctx); ok {
 		info.ResponseHeader().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", day.KeptFor()/time.Second))
 	}
-	return &v1.GetLegalTextsResponse{Texts: day.List(tag), NextTexts: day.ListNext(tag)}, nil
+	return &v1.GetLegalTextsResponse{Texts: s.texts.withNews(day.List(tag)), NextTexts: s.texts.withNews(day.ListNext(tag))}, nil
+}
+
+// withNews is list with the news of each text, of every version in force up to
+// its own, in the language of its gist.
+func (t *Texts) withNews(list []*v1.LegalText) []*v1.LegalText {
+	for _, out := range list {
+		for _, v := range t.newsOf(out.GetId(), 0, out.GetVersion()) {
+			for _, n := range v.News[out.GetSummaryLanguage()] {
+				out.News = append(out.News, &v1.LegalNews{Version: v.Version, Title: n.Title, Text: n.Text})
+			}
+		}
+	}
+	return list
 }
 
 // List is the current texts of the place app in the language tag, as
@@ -373,7 +447,7 @@ func (d Day) ListNext(tag string) []*v1.LegalText { return listOf(d.next, tag) }
 func listOf(by map[string]Text, tag string) []*v1.LegalText {
 	var ids []string
 	for id, text := range by {
-		if text.Place == string(legalv3.TextPlaceApp) {
+		if text.Place == string(legalv4.TextPlaceApp) {
 			ids = append(ids, id)
 		}
 	}

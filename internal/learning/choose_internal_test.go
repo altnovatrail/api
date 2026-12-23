@@ -84,7 +84,7 @@ func TestTheResultOnASkillIsOfItsItems(t *testing.T) {
 func TestThePoolIsWhatABeginningTakes(t *testing.T) {
 	t.Parallel()
 
-	pkg := packagestest.Own(t, "choices")
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Written)
 	g := noAI(t)
 	s := &Service{admits: gateTutor{g}}
 	m, narrowed, err := s.candidates(pkg, learnermodel.Graph{}, formatv0.AgeCategoryUnder13, "", true)
@@ -126,7 +126,7 @@ func TestThePoolIsWhatABeginningTakes(t *testing.T) {
 func TestThePoolGoesByTheRoute(t *testing.T) {
 	t.Parallel()
 
-	pkg := packagestest.Own(t, "choices")
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Written)
 	for _, tc := range []struct {
 		rung     string
 		ownKey   string
@@ -148,9 +148,9 @@ func TestThePoolGoesByTheRoute(t *testing.T) {
 		if in != tc.read {
 			t.Errorf("the pool at %s by %q holds apples %v, want %v", tc.rung, tc.ownKey, in, tc.read)
 		}
-		// A workbook page, which no task is solved on, is in no pool.
+		// A number written in a zone, which AI does not read, is in no pool.
 		if slices.ContainsFunc(m.Pool, func(c engine.Candidate) bool { return c.Task.ID == "example/choices/task/table" }) {
-			t.Errorf("the pool at %s by %q holds the workbook page table", tc.rung, tc.ownKey)
+			t.Errorf("the pool at %s by %q holds table, of a zone", tc.rung, tc.ownKey)
 		}
 		if len(m.Lessons) != tc.lessons || narrowed != tc.narrowed {
 			t.Errorf("the pool at %s by %q holds %d lessons, narrowed %v; want %d, %v", tc.rung, tc.ownKey,

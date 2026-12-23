@@ -79,10 +79,9 @@ var (
 // method with a rule on a server built without its service's handler, as a
 // test builds one, answers unimplemented once its checks let it through.
 //
-// Thirteen methods take one of two rights, by who asks: the export of a profile,
-// the storage of works and the listing, reading and erasing of a stored work
-// are the learner's can_learn or the adult's can_manage, and the skill map, the
-// cognitive map, its history, the indicators, the portrait's letter, read and
+// Ten methods take one of two rights, by who asks: the listing and the reading
+// of a stored work are the learner's can_learn or the adult's can_manage, and
+// the skill map, the cognitive map, its history, the indicators, the portrait's letter, read and
 // written, the preview of the goal and the share of the quota the learner's
 // can_learn or the adult's can_view. The cognitive map, its history, the
 // indicators, the letter and the preview of the goal are asActed: the checks
@@ -94,6 +93,7 @@ var (
 var methods = map[string]rule{
 	apiv1connect.AccountServiceGetAccountProcedure:          ofAccount.deactivated(goes),
 	apiv1connect.AccountServiceCreateAccountProcedure:       makeAnew,
+	apiv1connect.AccountServiceAcceptTextsProcedure:         ofAccount,
 	apiv1connect.AccountServiceSetPinProcedure:              ofAccount,
 	apiv1connect.AccountServiceVerifyPinProcedure:           ofAccount,
 	apiv1connect.AccountServiceChangePinProcedure:           ofAccount,
@@ -106,16 +106,16 @@ var methods = map[string]rule{
 	apiv1connect.AccountServiceSetHintModeProcedure:         toLearn,
 	apiv1connect.AccountServiceDeleteProfileProcedure:       deleting.deactivated(goes),
 	apiv1connect.AccountServiceDeleteAccountProcedure:       freshly.deactivated(goes),
-	apiv1connect.AccountServiceExportProfileProcedure:       toLearn.deactivated(goes),
+	apiv1connect.AccountServiceExportProfileProcedure:       toManage.deactivated(goes),
 	apiv1connect.AccountServiceExportAccountProcedure:       ofAccount.deactivated(goes),
 	apiv1connect.AccountServiceCheckOwnKeyProcedure:         toManage,
 	apiv1connect.AccountServiceListOwnKeyProvidersProcedure: toManage,
 	apiv1connect.AccountServiceSendConsentFormProcedure:     ofAccount,
 	apiv1connect.AccountServiceCancelChildConsentProcedure:  ofAccount.deactivated(goes),
+	apiv1connect.AccountServiceRenewChildConsentProcedure:   toManage.deactivated(goesOnProfile),
 	apiv1connect.AccountServiceGiveOwnConsentProcedure:      toLearn,
 	apiv1connect.AccountServiceWithdrawOwnConsentProcedure:  toLearn.deactivated(goes),
 	apiv1connect.AccountServiceRestateAgeProcedure:          toManage,
-	apiv1connect.AccountServiceSetWorkStorageProcedure:      toLearn.deactivated(goes),
 	apiv1connect.AccountServiceGetQuotaProcedure:            toLearn,
 	apiv1connect.AccountServiceSetGoalProcedure:             toManage,
 	apiv1connect.AccountServiceDeactivateAccountProcedure:   freshly.deactivated(goes),
@@ -174,10 +174,9 @@ var methods = map[string]rule{
 	apiv1connect.LegalServiceGetLegalTextsProcedure: openView,
 
 	// The stored works.
-	apiv1connect.WorkServicePutWorkProcedure:    toLearn,
-	apiv1connect.WorkServiceListWorksProcedure:  toLearn.deactivated(goes),
-	apiv1connect.WorkServiceGetWorkProcedure:    toLearn.deactivated(goes),
-	apiv1connect.WorkServiceDeleteWorkProcedure: toLearn.deactivated(goes),
+	apiv1connect.WorkServicePutWorkProcedure:   toLearn,
+	apiv1connect.WorkServiceListWorksProcedure: toLearn.deactivated(goes),
+	apiv1connect.WorkServiceGetWorkProcedure:   toLearn.deactivated(goes),
 
 	// A task from paper.
 	apiv1connect.PaperServiceFindTasksProcedure:          toLearn,
@@ -197,4 +196,6 @@ var noLongerHeld = []string{
 	apiv1connect.AttemptServiceSubmitEssayProcedure,
 	apiv1connect.AttemptServiceDoneProcedure,
 	apiv1connect.PackageServiceGetSolvingStepsProcedure,
+	apiv1connect.AccountServiceSetWorkStorageProcedure,
+	apiv1connect.WorkServiceDeleteWorkProcedure,
 }

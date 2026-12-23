@@ -1,7 +1,8 @@
-// Package countries is what api knows of a learner's country before the DPIA:
-// its form, and the countries no deployment may take learners from until the
-// DPIA is done — those of the GDPR and of the UK GDPR. Which countries a
-// deployment takes is the operator's list in the database, closed by default.
+// Package countries is what api knows of a learner's country: its form, and the
+// countries no deployment may take learners from until the operator appoints
+// representatives there, by Article 27 of the GDPR and of the UK GDPR. Which
+// countries a deployment takes is the operator's list in the database, closed by
+// default.
 package countries
 
 import "slices"
@@ -21,7 +22,7 @@ import "slices"
 //   - "the three EEA EFTA States – Iceland, Liechtenstein and Norway"
 //     (https://www.efta.int/eea/eea-agreement, read 2026-11-09);
 //   - the United Kingdom, under the UK GDPR;
-//   - closed by caution, until the DPIA: the Åland Islands, a part of Finland
+//   - closed by caution, as long: the Åland Islands, a part of Finland
 //     with a code of its own, and the codes that name one of these countries
 //     otherwise — UK for GB, EL for GR, IC for the Canary Islands, EA for Ceuta
 //     and Melilla.
@@ -34,7 +35,8 @@ var Closed = []string{
 	"AX", "UK", "EL", "IC", "EA",
 }
 
-// IsClosed says whether country may not be opened before the DPIA.
+// IsClosed says whether country may not be opened: no representative of the
+// operator is appointed there.
 func IsClosed(country string) bool { return slices.Contains(Closed, country) }
 
 // Valid says whether country has the form of ISO 3166-1 alpha-2: two capital

@@ -229,14 +229,15 @@ type SheetTask struct {
 // BeginPaperAttempts begins the attempts of a page, one for each of tasks, its
 // task of a module on the sheet or none, and gives their IDs in that order. It
 // first closes "left" the profile's open attempts of tasks from paper on
-// another page than pageID. With renews, the attempt of the profile from paper
+// another page than pageID, and those that replaces names; an ID of replaces
+// that is no such attempt closes nothing. With renews, the attempt of the profile from paper
 // that the one attempt of tasks begins anew, the new attempt is of the task
 // the renewed one was of; an ID that is no such attempt is ErrNotFound. An
 // attempt of paper gives no evidence, so the close settles none. Its caller
 // holds the account's row FOR NO KEY UPDATE (HoldAccount), so that two
 // beginnings of one profile go one after the other and the second sees the
 // first's attempts.
-func BeginPaperAttempts(ctx context.Context, tx pgx.Tx, profileID, pageID string, tasks []SheetTask, renews string, at time.Time) ([]string, error) {
+func BeginPaperAttempts(ctx context.Context, tx pgx.Tx, profileID, pageID string, tasks []SheetTask, renews string, replaces []string, at time.Time) ([]string, error) {
 	if renews != "" {
 		var was SheetTask
 		err := tx.QueryRow(ctx, `SELECT coalesce(sheet_module, ''), coalesce(sheet_task, '') FROM attempts
@@ -250,9 +251,10 @@ func BeginPaperAttempts(ctx context.Context, tx pgx.Tx, profileID, pageID string
 		tasks = []SheetTask{was}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE attempts SET close_reason = 'left', closed_at = $2
-		WHERE profile_id = $1 AND closed_at IS NULL AND kind = 'paper' AND paper_page IS DISTINCT FROM $3`,
-		profileID, at, pageID); err != nil {
-		return nil, fmt.Errorf("store: close the attempts of the page before: %w", err)
+		WHERE profile_id = $1 AND closed_at IS NULL AND kind = 'paper'
+			AND (paper_page IS DISTINCT FROM $3 OR id::text = ANY($4))`,
+		profileID, at, pageID, replaces); err != nil {
+		return nil, fmt.Errorf("store: close the attempts of the page before and those replaced: %w", err)
 	}
 	modules, ids := make([]string, len(tasks)), make([]string, len(tasks))
 	for i, t := range tasks {
@@ -334,13 +336,15 @@ func CloseAttempt(ctx context.Context, tx pgx.Tx, profileID, attemptID, reason s
 
 // Submit records a submission with a verdict of the attempt, by its answer and
 // the observation of its work, as the attempt's next, and counts it a wrong
-// answer when wrong: the attempt's last action is at. It gives the submission's
-// ID.
-func Submit(ctx context.Context, tx pgx.Tx, profileID, attemptID string, answer, observation []byte, wrong bool, at time.Time) (string, error) {
+// answer when wrong: the attempt's last action is at. language is the text
+// language the learner read the task in, which the observation's options and units
+// are written in: empty on a task from paper, which has none. It gives the
+// submission's ID.
+func Submit(ctx context.Context, tx pgx.Tx, profileID, attemptID string, answer, observation []byte, language string, wrong bool, at time.Time) (string, error) {
 	var id string
-	err := tx.QueryRow(ctx, `INSERT INTO submissions (profile_id, attempt_id, number, submitted_at, answer, observation)
-		SELECT $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5 FROM submissions WHERE profile_id = $1 AND attempt_id = $2
-		RETURNING id`, profileID, attemptID, at, answer, observation).Scan(&id)
+	err := tx.QueryRow(ctx, `INSERT INTO submissions (profile_id, attempt_id, number, submitted_at, answer, observation, text_language)
+		SELECT $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5, nullif($6, '') FROM submissions WHERE profile_id = $1 AND attempt_id = $2
+		RETURNING id`, profileID, attemptID, at, answer, observation, language).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("store: record the submission: %w", err)
 	}

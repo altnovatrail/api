@@ -275,7 +275,7 @@ For CI on the shared image of the devcontainer; Д45 closed. The time of each jo
 - **The Go caches** hit only where `go.sum` did not change: their key is `go-<os>-<arch>-<check>-<hash of the Dockerfile>-<hash of go.sum>`, with no `restore-keys` (`go.yml` of `.github` v0.1.31 and v0.1.32). Of the two warm runs, one changed Go code but no dependency and the other only documents; the five other runs moved `tutor`, `learner-model` or `spec` and found no entry ("Cache not found for input keys"). Warm, "Go / test" is 166–211 s against 319 s on `main` before the move to `spec` v0.18.4, `ci-lint` 2–3 s against 98 s; missed, they are as cold as before. In `api` a task moves a library more often than not, so the gain of the Go caches holds in two of the seven runs after the cold one. The key is `.github`'s: row В83.
 - **The release** of a version (Release 43975333910, 43984576297, 43999913140, 44006899539, 44020786062, 44118079218) took 269–340 s, median 274 s, against 351 s after the move to `spec` v0.18.4 and 552 s before it: "Work out the version" 23–39 s, "Build the files" 140–221 s, the signatures 26–38 s. The two warm runs, which put out no release, took 40 and 38 s.
 - **Withdrawals** ran on `toolchain-core` from the cache: 58 s against 241 s, the image restored in 8 s by the key `toolchain-core-…` and the check 35 s.
-- **One PostgreSQL a package** (Д43): a run of `TestADatabaseIsMigratedOrEmpty` alone — the supervisor's build from the cache, `initdb`, the start and the migrated template — took 4.3–5.4 s in the devcontainer, three runs; twelve packages start one each. One server for the run would save at most about 55 s of the packages' time, of some 315 s they add up to in the warm run 44024756573, and less of `ci-test`'s 109–355 s, since `go test` runs the packages in parallel.
+- **One PostgreSQL a package**: a run of `TestADatabaseIsMigratedOrEmpty` alone — the supervisor's build from the cache, `initdb`, the start and the migrated template — took 4.3–5.4 s in the devcontainer, three runs; twelve packages start one each. One server for the run would save at most about 55 s of the packages' time, of some 315 s they add up to in the warm run 44024756573, and less of `ci-test`'s 109–355 s, since `go test` runs the packages in parallel.
 
 ## 14. A re-sign-in by a popup on the dev project, 2026-11-12
 
@@ -329,3 +329,17 @@ For the profile of abilities: whether it reads anew at each request or takes a c
 
 - **The replay** of the window's start costs under 10 ms of the read on this log, and half its memory; the rest is the attempts read whole — `store.ClosedAttempts` with their evidence and `store.PracticeOf` — and each attempt's evidence decoded once.
 - **Not measured:** the database on Neon, and a log of more than 1,000 attempts.
+
+## 19. The starts of PostgreSQL in `ci-test` with warm Go caches, 2026-12-22
+
+For whether one PostgreSQL a run would shorten "Go / test" beside one a package. Four runs of CI on `main` whose Go caches were restored: the time of the job and of its step `ci-test` from the jobs of the GitHub API, the time of each package from the job's log, read 2026-12-22. "A start" is the time of the package `internal/store/storetest`, whose tests do little but start the server, so it is an upper value; twelve packages start one each, and one server for the run would save eleven.
+
+| Run | What `go.mod` moved | Job | `ci-test` | The packages' sum | A start | Eleven starts, of the sum |
+|---|---|---|---|---|---|---|
+| 49470657354 | `x/crypto`, `x/text` and `google.golang.org/api`, which few packages import | 272 s | 209 s | 383 s | 5.2 s | 57 s, 15% |
+| 50748185759 | `spec`, its contracts and `module-kit` | 254 s | 187 s | 410 s | 5.9 s | 64 s, 16% |
+| 50123050846 | nothing | 309 s | 233 s | 541 s | 5.8 s | 64 s, 12% |
+| 49696502229 | nothing | 302 s | 243 s | 548 s | 6.9 s | 76 s, 14% |
+
+- **The gain** is less than the share of the sum: the packages run side by side, their sum 1.8–2.3 times `ci-test`, so eleven starts are some 28–34 s of it at most, about a tenth of the job. `internal/learning` alone takes 101–168 s and keeps its start whichever way.
+- **What it follows:** a server a package stays; the time of "Go / test" is the tests' of `internal/learning`, `internal/account` and `internal/store`, more than half of the sum in every run.

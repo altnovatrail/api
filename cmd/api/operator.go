@@ -22,10 +22,22 @@ const reportsUsage = `Usage: api reports list | review <id>
 The problem reports of adults on the replies of the tutor, which the operator
 reviews within 3 days: list those not reviewed, with what each says, or mark one
 reviewed, which keeps it a year more.
+
+` + escalationPath
+
+// escalationPath is what the operator does with a report that cannot wait for
+// its review; the list names it beside the reports it gives.
+const escalationPath = `What does not wait for the review:
+- a child's life is at risk: tell the emergency services of the child's country
+  at once, with what they need to avert it;
+- a report shows sexual abuse material of a child, or the trafficking or the
+  enticement of a child, as 18 U.S.C. 2258A names them: report it to the
+  CyberTipline of NCMEC, https://report.cybertip.org, as soon as you know of it.
 `
 
 // reviewReports is the operator's reading of the problem reports: it lists
-// those not reviewed, with what each says, or marks one reviewed.
+// those not reviewed, with what each says, and on stderr what does not wait for
+// a review, or marks one reviewed.
 func reviewReports(ctx context.Context, args, environ []string, stdout, stderr io.Writer) error {
 	action, id, err := operatorArgs("reports", reportsUsage, args, stderr, func(rest []string) (string, string, error) {
 		switch {
@@ -59,6 +71,9 @@ func reviewReports(ctx context.Context, args, environ []string, stdout, stderr i
 			fmt.Fprintf(stdout, "%s\tcame %s, review by %s\t%s%s\t%s\n\twords: %q\n\ttext: %q\n", r.ID,
 				r.CreatedAt.UTC().Format(time.RFC3339), r.ReviewBy.UTC().Format(time.RFC3339), r.Reply, rung, r.Kind,
 				r.Words, r.Text)
+		}
+		if len(reports) > 0 {
+			fmt.Fprint(stderr, escalationPath)
 		}
 		return nil
 	}

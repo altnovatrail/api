@@ -92,8 +92,8 @@ func newLearner(t testing.TB, pool *pgxpool.Pool, grade any) learner {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-		voicing_enabled, default_mode, ask_before_showing, active_on, grade)
-		VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false, now(), $2) RETURNING id`, account, grade).Scan(&profile); err != nil {
+		voicing_enabled, active_on, grade)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false, now(), $2) RETURNING id`, account, grade).Scan(&profile); err != nil {
 		t.Fatal(err)
 	}
 	return learner{pool: pool, profile: profile}
@@ -363,6 +363,50 @@ func TestTheEvidenceHoldsTheAttemptsFacts(t *testing.T) {
 	if g := journal[template]; !g.Task.Template || g.Task.ID != "example/choices/task/greater" ||
 		g.Task.KeyProvenance != learnermodel.ProvenanceSolver || g.HasSolutionSeenFact {
 		t.Errorf("the template's evidence = %+v", g)
+	}
+}
+
+// A task whose slot AI reads is evidence of a choice of its options when the
+// first verdict came by a tap, a submission with no observation, and of its own
+// check when AI read the first answer with a verdict; an attempt with no verdict
+// is of its own check too.
+func TestATapIsEvidenceOfAChoiceOfItsOptions(t *testing.T) {
+	t.Parallel()
+
+	m := base(t)
+	l := newLearner(t, storetest.DB(t), 2)
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	blank, wrong, right := answer(0, []slot{{"unreadable", "blank", ""}}), answer(1, []slot{{"not_yet", "", "3"}}), answer(1, []slot{{"correct", "", "7"}})
+	number := learnermodel.Slot{Check: learnermodel.CheckKindNumber}
+	choice := learnermodel.Slot{Check: learnermodel.CheckKindChoice, Options: 3, HasOptions: true}
+	want := map[string]learnermodel.Slot{}
+	for i, tc := range []struct {
+		reason   string
+		answers  [][]byte
+		observed []int
+		want     learnermodel.Slot
+	}{
+		{"correct", [][]byte{wrong, right}, nil, choice},
+		{"correct", [][]byte{blank, wrong, right}, []int{1}, choice},
+		{"correct", [][]byte{wrong, right}, []int{1}, number},
+		{"correct", [][]byte{blank, wrong, right}, []int{1, 2}, number},
+		{"unchecked", [][]byte{blank}, nil, number},
+		{"left", [][]byte{answer(1), wrong}, []int{2}, number},
+	} {
+		id := l.attempt(t, closed{pkg: current, task: "apples", reason: tc.reason, wrong: 1, at: at.Add(time.Duration(i) * time.Minute), answers: tc.answers})
+		for _, n := range tc.observed {
+			if _, err := l.pool.Exec(t.Context(), `UPDATE submissions SET observation = '\x00' WHERE attempt_id = $1 AND number = $2`, id, n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want[id] = tc.want
+	}
+	l.settle(t, m)
+	journal, _ := l.journal(t)
+	for id, slot := range want {
+		if got := journal[id].Task.Items[0].Slots[0]; got != slot {
+			t.Errorf("the slot = %+v, want %+v", got, slot)
+		}
 	}
 }
 

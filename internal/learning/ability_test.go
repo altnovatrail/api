@@ -66,7 +66,7 @@ func retiring(path string, data []byte) []byte {
 // areasWorld is the world of the module choices with two areas, current.
 func areasWorld(t *testing.T) *world {
 	t.Helper()
-	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", twoAreas)
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Then(packagestest.Written, twoAreas))
 	if pkg.View.SkillAreas["comparing"] != "logic" || pkg.View.SkillAreas["adding"] != "numbers" {
 		t.Fatalf("the areas of the module = %v, want comparing in logic and adding in numbers", pkg.View.SkillAreas)
 	}
@@ -78,10 +78,9 @@ func areasWorld(t *testing.T) *world {
 
 // level is the levels of the skills of the module, by full ID, that read
 // gives a level, weighed by their evidence, as the contract counts an
-// ability's: the level and the ends of its band, and whether any skill has
-// one.
-func level(read learnermodel.Readout, skills ...string) (level, low, high int32, ok bool) {
-	var sum, lo, hi, weight float64
+// ability's, and whether any skill has one.
+func level(read learnermodel.Readout, skills ...string) (level int32, ok bool) {
+	var sum, weight float64
 	for _, m := range read.Modules {
 		for _, sk := range m.Skills {
 			lv, has := read.SkillLevel(module, sk.Skill)
@@ -89,14 +88,13 @@ func level(read learnermodel.Readout, skills ...string) (level, low, high int32,
 				continue
 			}
 			w := float64(sk.EvidenceCount)
-			sum, lo, hi, weight = sum+w*lv.Chance, lo+w*lv.Low, hi+w*lv.High, weight+w
+			sum, weight = sum+w*lv.Chance, weight+w
 		}
 	}
 	if weight == 0 {
-		return 0, 0, 0, false
+		return 0, false
 	}
-	round := func(x float64) int32 { return int32(math.Floor(100*x/weight + 0.5)) }
-	return round(sum), round(lo), round(hi), true
+	return int32(math.Floor(100*sum/weight + 0.5)), true
 }
 
 // The levels of an ability, comparing and adding.
@@ -109,7 +107,7 @@ const (
 // module of the map, by the area's code: none with a level before its
 // practice. Then each counts the tasks where a skill of its area is primary,
 // those right at the first try and those that needed a hint; its level is
-// learner-model's level of its skill, with the band of uncertainty around it;
+// learner-model's level of its skill, with no band around it, which no one reads;
 // the hardest skill is the one with more than half its tasks missed, with the
 // trap found in them, and the strongest a skill of three tasks that is not the
 // hardest. The learner and the adult see the same.
@@ -133,7 +131,7 @@ func TestTheAbilityProfileIsEachAreaInEachModule(t *testing.T) {
 		t.Fatalf("the abilities = %v, want logic and numbers of the module", keys)
 	}
 	for key, a := range before {
-		if a.GetSkillCount() != 1 || a.GetTaskCount() != 0 || a.Level != nil || a.LevelLow != nil || a.LevelHigh != nil ||
+		if a.GetSkillCount() != 1 || a.GetTaskCount() != 0 || a.Level != nil ||
 			a.GetPackageDigest() != string(w.current.Digest) || a.GetStrongestSkill() != "" || a.GetHardestSkill() != "" {
 			t.Errorf("%s before practice = %v, want one skill, no task and no level", key, a)
 		}
@@ -162,13 +160,10 @@ func TestTheAbilityProfileIsEachAreaInEachModule(t *testing.T) {
 		a     *v1.ModuleAbility
 		skill string
 	}{{logic, comparing}, {numbers, adding}} {
-		want, low, high, ok := level(read, c.skill)
-		if !ok || c.a.Level == nil || c.a.GetLevel() != want || c.a.GetLevelLow() != low || c.a.GetLevelHigh() != high {
-			t.Errorf("%s's level = %v [%v, %v], want %d [%d, %d] of learner-model", c.a.GetArea(), c.a.Level, c.a.LevelLow,
-				c.a.LevelHigh, want, low, high)
-		}
-		if !(low <= want && want <= high) || low == high {
-			t.Errorf("%s's band of uncertainty = [%d, %d] around %d", c.a.GetArea(), low, high, want)
+		want, ok := level(read, c.skill)
+		if !ok || c.a.Level == nil || c.a.GetLevel() != want || c.a.LevelLow != nil || c.a.LevelHigh != nil {
+			t.Errorf("%s's level = %v [%v, %v], want %d of learner-model and no band", c.a.GetArea(), c.a.Level, c.a.LevelLow,
+				c.a.LevelHigh, want)
 		}
 		if c.a.WindowStartLevel != nil || c.a.GetWindowStartTaskCount() != 0 {
 			t.Errorf("%s of a profile created today has the start of the window %v, %d tasks", c.a.GetArea(),
@@ -239,10 +234,8 @@ func TestAnAbilityLevelWeighsItsSkillsByTheirEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, low, high, _ := level(read, comparing, adding)
-	if numbers.GetLevel() != want || numbers.GetLevelLow() != low || numbers.GetLevelHigh() != high {
-		t.Errorf("the level = %d [%d, %d], want %d [%d, %d], weighed by the evidence", numbers.GetLevel(), numbers.GetLevelLow(),
-			numbers.GetLevelHigh(), want, low, high)
+	if want, _ := level(read, comparing, adding); numbers.GetLevel() != want {
+		t.Errorf("the level = %d, want %d, weighed by the evidence", numbers.GetLevel(), want)
 	}
 	if numbers.GetSkillCount() != 2 || numbers.GetTaskCount() != 4 || numbers.GetFirstTryTasks() != 3 || numbers.GetHintedTasks() != 1 {
 		t.Errorf("numbers = %v, want two skills and four tasks, three at the first try and one hinted", numbers)
@@ -273,7 +266,7 @@ func TestAnAbilityAtTheWindowStartIsTheLogReplayed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _, _, _ := level(then, comparing)
+	want, _ := level(then, comparing)
 	if logic.WindowStartLevel == nil || logic.GetWindowStartLevel() != want || logic.GetWindowStartTaskCount() != 3 ||
 		logic.GetTaskCount() != 4 {
 		t.Errorf("logic at the window's start = %v, %d tasks of %d; want %d, three of four", logic.WindowStartLevel,
@@ -442,11 +435,11 @@ func TestAnAbilityWithNoTaskHasNoLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, ok := level(read, adding); !ok {
+	if _, ok := level(read, adding); !ok {
 		t.Fatal("the attempt closed unchecked gives adding no evidence")
 	}
 	numbers := w.abilitiesOf(t, l, l.child)["numbers "+module]
-	if numbers.GetTaskCount() != 0 || numbers.Level != nil || numbers.LevelLow != nil || numbers.LevelHigh != nil ||
+	if numbers.GetTaskCount() != 0 || numbers.Level != nil ||
 		numbers.WindowStartLevel != nil || numbers.GetWindowStartTaskCount() != 0 {
 		t.Errorf("numbers with no task = %v, want no level", numbers)
 	}

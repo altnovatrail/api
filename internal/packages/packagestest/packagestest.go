@@ -119,7 +119,7 @@ func Translated(t testing.TB, name string, version ...string) *modulepackage.Pac
 	}
 	files := edited(t, module, func(path string, data []byte) []byte {
 		if path == "manifest.yaml" {
-			data = formatLine.ReplaceAllLiteral(data, []byte(`module_format_version: "0.10"`))
+			data = formatLine.ReplaceAllLiteral(data, []byte(`module_format_version: "0.11"`))
 			data = explanationLine.ReplaceAll(data, []byte("$0\n  translations: ["+strings.Join(tags, ", ")+"]"))
 		}
 		return data
@@ -197,6 +197,19 @@ func Fixed(path string, data []byte) []byte {
 	}
 	return data
 }
+
+// Written is an edit for OwnEdited: the task apples of the module choices names
+// no trap value, so it has no answer options, and only AI that reads the sheet
+// checks its answer.
+func Written(path string, data []byte) []byte {
+	if path == "tasks/apples.yaml" {
+		data = trapValues.ReplaceAllLiteral(data, nil)
+	}
+	return data
+}
+
+// trapValues is the trap values of an answer slot's check.
+var trapValues = regexp.MustCompile(`(?m)^ {10}trap_values:\n(?: {12,}.*\n)+`)
 
 // The line of a task that makes it a template, and that of a manifest that
 // names its selection.

@@ -64,6 +64,16 @@ func (f tellerFunc) TellWords(ctx context.Context, w tutor.WordsRequest, _ strin
 	return f(ctx, w)
 }
 
+// WithHintAlone is WithWords where the words with the work are admitted for no
+// one: the hint without it alone.
+func WithHintAlone(tell func(ctx context.Context, w tutor.WordsRequest) tutor.WordsAnswer) Option {
+	return func(s *Service) { s.teller = hintAlone{tellerFunc(tell)} }
+}
+
+type hintAlone struct{ tellerFunc }
+
+func (hintAlone) Words(withWork bool, _ formatv0.AgeCategory, _ string) bool { return !withWork }
+
 // WithPaperWords is what words "explain differently" on a task from paper, in
 // place of tutor: a test's own, admitted for every learner and route.
 func WithPaperWords(tell func(ctx context.Context, w tutor.PaperWordsRequest) tutor.WordsAnswer) Option {

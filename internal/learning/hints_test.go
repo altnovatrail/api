@@ -26,7 +26,7 @@ const (
 	trapAdvice  = "Look at both numbers before you choose."
 	firstRung   = "Which step of your work gave you this answer?"
 	secondRung  = "Read the task again slowly. Is there anything it says that your work does not use yet?"
-	simplerCase = "Which is more, two tens or one ten?"
+	simplerCase = "First try a similar, easier task: Which is more, two tens or one ten?"
 	question    = "What do you get when you put the first two numbers together?"
 )
 
@@ -181,7 +181,7 @@ func TestAHintBeforeTheFirstWrongAnswerGivesTheTechniquesAndTheQuestion(t *testi
 // The fallback text of a rung follows the chain of the format, on the first
 // answer slot "not_yet" of the submission that gave the rung: the text of the
 // trap value, the advice of its trap, the template of the rung, and at the
-// third rung the simpler case; from the fourth wrong answer on, the third.
+// third rung the simpler case behind its lead-in; from the fourth wrong answer on, the third.
 func TestTheFallbackTextFollowsTheChainOfTheFormat(t *testing.T) {
 	t.Parallel()
 
@@ -301,9 +301,13 @@ func TestTheWordsOfARungWithNoModelAdmittedAreItsFallbackText(t *testing.T) {
 		refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 	}
 
-	// From the fourth wrong answer no rung is new.
+	// From the fourth wrong answer no rung is new: it gets the last rung's words
+	// once.
 	plain := []*v1.TappedChoice{tap(1, 1, "21"), tap(2, 1, "13")}
 	w.wrongs(t, l, l.child, a, plain, plain, plain)
+	if last, err := w.rungWords(l, l.child, a, 4); err != nil || last.GetRung() != 3 || last.GetWords() != secondRung {
+		t.Errorf("the words of the fourth wrong answer = %v (%v), want the last rung's", last, err)
+	}
 	_, err = w.rungWords(l, l.child, a, 4)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 

@@ -42,9 +42,21 @@ func ladderLast(c *paperv1.Check) int {
 	return lastRung
 }
 
+// lastRungOf is the last rung of the ladder of the attempt row, which its
+// answers name to app: lastRung, or on a task from paper that of the ladder its
+// latest Check gave (ladderLast).
+func lastRungOf(row store.Attempt) (int32, error) {
+	if !row.Paper {
+		return lastRung, nil
+	}
+	check, err := keptCheck(row)
+	return int32(ladderLast(check)), err
+}
+
 // noNewRung says whether the last wrong answer of the attempt row raised no
 // rung: the rung before it, of the wrong answers before and the rungs raised,
-// was lastRung already.
+// was lastRung already. Its words are given all the same while the attempt has
+// not given that rung's.
 func noNewRung(row store.Attempt) bool {
 	return row.WrongAnswers > 0 && row.WrongAnswers-1+row.RungsRaised >= lastRung
 }
@@ -73,7 +85,12 @@ type spot struct {
 // the rung's (slotWrong), the first slot "not_yet", whose trap is found again by
 // module-kit's verdict of the value it holds, in that language.
 func spotOf(ctx context.Context, tx pgx.Tx, profileID string, h held, rung int) (spot, error) {
-	wrong := slotWrong(h.row, rung)
+	return spotOfWrong(ctx, tx, profileID, h, slotWrong(h.row, rung))
+}
+
+// spotOfWrong is the answer slot the wrong answer of the attempt h with the
+// count wrong was given in, as spotOf finds the rung's.
+func spotOfWrong(ctx context.Context, tx pgx.Tx, profileID string, h held, wrong int) (spot, error) {
 	answers, err := store.Answers(ctx, tx, profileID, h.row.ID)
 	if err != nil {
 		return spot{}, err
@@ -164,13 +181,14 @@ func spotAt(ctx context.Context, task formatv0.Task, s *v1.AnswerSlotVerdict) (s
 // fallback is the rung's fallback text on the answer slot at, by the chain of
 // the format: at rungs 1 and 2, the text of the trap value the wrong value
 // matched, then the advice of its trap, then the module's template of the rung;
-// at rung 3, the simpler case of the slot's item, then what rung 2 gives. view
-// is the package's view in the language of task, whose traps and templates the
-// chain reads.
-func fallback(view formatv0.CanonicalView, task formatv0.Task, rung int, at spot) string {
+// at rung 3, the simpler case of the slot's item behind its lead-in, then what
+// rung 2 gives. spoken is the package's view in the language of task, whose
+// traps and templates the chain reads.
+func fallback(spoken packages.Spoken, task formatv0.Task, rung int, at spot) string {
+	view := spoken.View
 	if rung == lastRung {
 		if c := simplerCase(task, at); c != nil {
-			return string(*c)
+			return ledIn(spoken.Language, string(*c))
 		}
 		rung = 2
 	}
@@ -189,6 +207,24 @@ func fallback(view formatv0.CanonicalView, task formatv0.Task, rung int, at spot
 	}
 	// A module with an item with a verdict has its templates (manifest.rung-templates).
 	return ""
+}
+
+// leadIns are the platform's words before a simpler case, by the first subtag of
+// the text language: without them a case about the task's own things with other
+// numbers reads as a wrong description of its picture.
+var leadIns = map[string]string{
+	"en": "First try a similar, easier task:",
+	"ru": "Сначала попробуй похожую задачу попроще:",
+}
+
+// ledIn is simpler, a simpler case in language, behind its lead-in, in one text
+// that app shows and voices whole; alone in a language with no lead-in, since
+// one voice reads the text in one language.
+func ledIn(language formatv0.LanguageTag, simpler string) string {
+	if lead, ok := leadIns[baseLanguage(string(language))]; ok {
+		return lead + " " + simpler
+	}
+	return simpler
 }
 
 func simplerCase(task formatv0.Task, at spot) *formatv0.Text {

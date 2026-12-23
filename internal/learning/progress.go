@@ -283,7 +283,7 @@ func anchorState(a learnermodel.AnchorReadout, offered []string) *v1.AnchorSkill
 // time, and, on the first page, the traps that repeat in its closed attempts
 // and the adult's last correction of the level of each module that has one.
 // Each attempt has when the engine chose its task, or its run's lesson, and why
-// — but one begun again. The titles and the traps are in the text language
+// — but one begun again —, and whether grown-up mode acted on it. The titles and the traps are in the text language
 // that the request's screen finds among the languages of the package each
 // comes from.
 func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRequest) (*v1.GetProgressResponse, error) {
@@ -365,7 +365,7 @@ func attemptRecord(ctx context.Context, r store.Record, pkg *modulepackage.Packa
 	}
 	out := &v1.AttemptRecord{
 		Task: model.TaskID(formatv0.ModuleID(r.ModuleID), formatv0.TaskID(r.TaskID)), ModuleVersion: r.ModuleVersion,
-		WrongAnswers: int32(r.WrongAnswers), BegunAt: timestamppb.New(r.StartedAt),
+		WrongAnswers: int32(r.WrongAnswers), BegunAt: timestamppb.New(r.StartedAt), GrownUp: r.GrownUp,
 	}
 	if r.LessonID != nil {
 		out.Lesson = *r.LessonID

@@ -23,10 +23,11 @@ comment:
   layout: "condensed_header, diff, files"
   require_changes: true
 
-# The test helpers of the database and of the packages run the tests' environment: the
+# The test helpers of the database, of the packages and of the legal texts run the tests' environment: the
 # branches they do not cover are failures of that environment — no go to build the supervisor
-# with, a PostgreSQL that does not start, a vector of spec that does not build — which no test can
+# with, a PostgreSQL that does not start, a vector or a text of spec that does not build — which no test can
 # cause. What they do is covered by the tests that use them.
 ignore:
   - "internal/store/storetest/**"
   - "internal/packages/packagestest/**"
+  - "internal/legal/legaltest/**"

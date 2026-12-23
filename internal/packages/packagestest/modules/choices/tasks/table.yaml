@@ -1,16 +1,15 @@
 id: table
 statement:
-  - text: Write the missing number.
+  - text: "3 + ? = 7. Write the missing number in the box."
 canvas:
-  kind: workbook
+  kind: handwriting_sheet
 items:
-  - line:
-      - text: "3 +"
-      - binding: box
+  - answer_slots:
+      - binding: zone
+        zone: {left: 300, top: 1100, width: 400, height: 200}
         check: {kind: number, key: "4"}
-      - text: "= 7"
 solution:
   - text: "7 − 3 = 4."
 skills: {primary: [adding]}
 band: grades-1-2
-difficulty: 1
+difficulty: 3

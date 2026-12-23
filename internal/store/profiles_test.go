@@ -94,13 +94,13 @@ func TestTheOwnersProfileIsOneWithItsConsent(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE accounts SET adult_stated_at = now() WHERE id = $1`, other); err != nil {
 		t.Fatal(err)
 	}
-	p.HintMode = "questions_only"
+	p.HintMode, p.AnswerByTap = "questions_only", true
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		created, err = store.CreateOwnerProfile(ctx, tx, other, p)
 		return err
 	})
-	if err != nil || created.HintMode != "questions_only" {
-		t.Errorf("a profile made with Questions only = %q, %v; want it kept", created.HintMode, err)
+	if err != nil || created.HintMode != "questions_only" || !created.AnswerByTap {
+		t.Errorf("a profile made with Questions only and an answer by a tap = %+v, %v; want both kept", created, err)
 	}
 }
 
@@ -112,8 +112,8 @@ func TestAProfileIsChangedOnlyByItsAccount(t *testing.T) {
 	ctx := t.Context()
 	var profileID string
 	if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-			voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, false, 'Fox', 'under_13', 'US', true, 'by_steps', true) RETURNING id`, id).Scan(&profileID); err != nil {
+			voicing_enabled)
+		VALUES ($1, false, 'Fox', 'under_13', 'US', true) RETURNING id`, id).Scan(&profileID); err != nil {
 		t.Fatal(err)
 	}
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
@@ -156,8 +156,8 @@ func TestTheDateOfAProfilesActivityIsWrittenOnceADay(t *testing.T) {
 	ctx := t.Context()
 	var profileID string
 	if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-			voicing_enabled, default_mode, ask_before_showing, active_on)
-		VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false, DATE '2026-01-01') RETURNING id`, id).Scan(&profileID); err != nil {
+			voicing_enabled, active_on)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false, DATE '2026-01-01') RETURNING id`, id).Scan(&profileID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.TouchProfile(ctx, pool, profileID); err != nil {

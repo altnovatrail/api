@@ -120,6 +120,9 @@ func TestATaskFromPaperClimbsTheLadderOfItsCheck(t *testing.T) {
 		t.Errorf("the words of rung 3 = %v, %v; want the third", rung, err)
 	}
 	w.submitPaper(t, l, a, wrongWork)
+	if rung, err := w.paperRungWords(t, l, l.adult, a, 4); err != nil || rung.GetWords() != stubThirdQuestion {
+		t.Errorf("the words of the fourth wrong answer = %v, %v; want the last rung of the new ladder", rung, err)
+	}
 	_, err = w.paperRungWords(t, l, l.adult, a, 4)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 }

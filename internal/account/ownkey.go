@@ -3,8 +3,6 @@ package account
 import (
 	"context"
 	"errors"
-	"slices"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
@@ -110,52 +108,29 @@ func (s *Service) CheckOwnKey(ctx context.Context, req *v1.CheckOwnKeyRequest) (
 	return out, nil
 }
 
-// The limit of the checks of a key: no more than MaxKeyChecks on the account in
-// any KeyCheckWindow, across the edge of a window too, so that CheckOwnKey is
-// no way to try keys one after another.
-const (
-	MaxKeyChecks   = 10
-	KeyCheckWindow = time.Hour
-)
-
 // countKeyCheck counts a check of a key on the account, in a transaction that
 // holds its row, and commits before the check, so that a check beside it waits
-// and counts it: a check that MaxKeyChecks of the last KeyCheckWindow leave no
-// room for is resource_exhausted with CAUSE_KEY_CHECKS_EXHAUSTED and when the
-// next check opens — when the oldest of the checks that leave no room leaves
-// the window —, and is counted not. Every check that reaches the gate counts,
-// a provider closed with no call too, so that trying providers does not get
-// round the limit.
+// and counts it: a check that store.TakeKeyCheck has no room for is
+// resource_exhausted with CAUSE_KEY_CHECKS_EXHAUSTED and when the next check
+// opens, and is counted not. Every check that reaches the gate counts, a
+// provider closed with no call too, so that trying providers does not get round
+// the limit; so do the calls of AI on an own key that its provider refused, which
+// learning counts.
 func (s *Service) countKeyCheck(ctx context.Context, accountID string) error {
 	if s.unlimitedChecks {
 		return nil
 	}
 	err := store.WriteUnderAccount(ctx, s.db, accountID, func(tx pgx.Tx) error {
-		checked, err := store.HoldKeyChecks(ctx, tx, accountID)
-		if err != nil {
-			return err
-		}
-		// The time once the row is held: a check that waited for another is
-		// counted after it, and the times stay in the order they were counted.
-		now := s.now().UTC().Truncate(time.Microsecond)
-		recent := checked[:0:0]
-		for _, at := range checked {
-			if now.Before(at.Add(KeyCheckWindow)) {
-				recent = append(recent, at)
-			}
-		}
-		if len(recent) >= MaxKeyChecks {
-			// The clocks of two instances may differ: the times are sorted
-			// before the oldest of those that leave no room is read.
-			slices.SortFunc(recent, time.Time.Compare)
-			next := recent[len(recent)-MaxKeyChecks].Add(KeyCheckWindow)
-			return rpc.Refuse(ctx, connect.CodeResourceExhausted, v1.Cause_CAUSE_KEY_CHECKS_EXHAUSTED, func(r *v1.Refusal) {
-				r.Data = &v1.Refusal_NextKeyCheck{NextKeyCheck: timestamppb.New(next)}
-			})
-		}
-		return store.WriteKeyChecks(ctx, tx, accountID, append(recent, now))
+		_, err := store.TakeKeyCheck(ctx, tx, accountID, s.now)
+		return err
 	})
-	if err != nil {
+	var exhausted *store.KeyChecksError
+	switch {
+	case errors.As(err, &exhausted):
+		return rpc.Refuse(ctx, connect.CodeResourceExhausted, v1.Cause_CAUSE_KEY_CHECKS_EXHAUSTED, func(r *v1.Refusal) {
+			r.Data = &v1.Refusal_NextKeyCheck{NextKeyCheck: timestamppb.New(exhausted.Next)}
+		})
+	case err != nil:
 		return refusedProfile(ctx, err)
 	}
 	return nil

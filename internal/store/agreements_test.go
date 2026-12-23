@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altnovatrail/spec/types/exportv13"
+	"github.com/altnovatrail/spec/types/exportv14"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -68,8 +68,8 @@ func newRich(t *testing.T) rich {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version, module_format_version,
-			module_kit_version, task_id, seed, instance, choice_id, wrong_answers, step_techniques_at, requested_techniques_at, leading_question_at)
-		VALUES ($1, $2, 'example/m', '0.1.0', '0.4', 'v0.3.0', 't1', 7, 0, $3, 1, now(), now(), now()) RETURNING id`,
+			module_kit_version, task_id, seed, instance, choice_id, wrong_answers, requested_techniques_at, leading_question_at)
+		VALUES ($1, $2, 'example/m', '0.1.0', '0.4', 'v0.3.0', 't1', 7, 0, $3, 1, now(), now()) RETURNING id`,
 		r.profile, digest, choice).Scan(&r.attempt); err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +89,7 @@ func newRich(t *testing.T) rich {
 		t.Fatal(err)
 	}
 	exec(`INSERT INTO work_storage_consents (profile_id, giver, text_version, on_at, off_at) VALUES ($1, 'owner', 1, now(), now())`, r.profile)
+	exec(`UPDATE profiles SET answer_by_tap = true WHERE id = $1`, r.profile)
 	exec(`INSERT INTO account_quota (account_id, day_start, day_end, spent_micro_usd, reserved_micro_usd)
 		VALUES ($1, '2026-11-12T05:00:00Z', '2026-11-13T05:00:00Z', 21000, 9343)`, r.account)
 	exec(`INSERT INTO profile_quota (profile_id, day_start, day_end, spent_micro_usd) VALUES ($1, '2026-11-12T05:00:00Z', '2026-11-13T05:00:00Z', 21000)`,
@@ -122,7 +123,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	var e store.ExportedProfile
-	var a exportv13.Account
+	var a exportv14.Account
 	err := pgx.BeginFunc(t.Context(), r.pool, func(tx pgx.Tx) error {
 		var err error
 		if e, err = store.ExportProfile(t.Context(), tx, r.account, r.profile); err != nil {
@@ -135,8 +136,8 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := e.Profile
-	if p.Format != store.ExportFormat || p.ProfileID != exportv13.FileID(r.profile) || !p.Owner || p.Grade == nil || *p.Grade != 4 ||
-		p.Consent.Giver != exportv13.ConsentGiverOwner || len(p.Consent.Texts) != 2 {
+	if p.Format != store.ExportFormat || p.ProfileID != exportv14.FileID(r.profile) || !p.Owner || !p.AnswerByTap || p.Grade == nil || *p.Grade != 4 ||
+		p.Consent.Giver != exportv14.ConsentGiverOwner || len(p.Consent.Texts) != 2 {
 		t.Errorf("the profile = %+v", p)
 	}
 	if len(p.ConnectedModules) != 1 || len(p.LessonRuns) != 1 || p.LessonRuns[0].EndReason == nil || len(p.StorageConsents) != 1 ||
@@ -147,7 +148,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 	if p.PortraitLetter != nil {
 		t.Errorf("the letter of a profile with none = %+v", p.PortraitLetter)
 	}
-	if len(p.Choices) != 1 || p.Choices[0].ReasonCode != exportv13.ChoiceReasonCodeRotation || p.Choices[0].Task == nil ||
+	if len(p.Choices) != 1 || p.Choices[0].ReasonCode != exportv14.ChoiceReasonCodeRotation || p.Choices[0].Task == nil ||
 		*p.Choices[0].Task != "example/m/task/t1" || len(p.Choices[0].PackageDigests) != 2 || !p.Choices[0].PackageDigests[0].EngineModule ||
 		p.Choices[0].Grade == nil || !p.Choices[0].PoolWithoutAi || p.Choices[0].Skill == nil {
 		t.Errorf("the choices = %+v", p.Choices)
@@ -156,9 +157,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatalf("attempts = %+v", e.Attempts)
 	}
 	at := e.Attempts[0]
-	// A technique given at a step, which no screen gives any more, is not
-	// exported: the attempt names none.
-	if at.Task != "example/m/task/t1" || at.Instance == nil || at.SolutionShownAt == nil || at.StepTechniquesAt != nil ||
+	if at.Task != "example/m/task/t1" || at.Instance == nil || at.ClosedAt == nil || at.GrownUpAt != nil ||
 		!at.LeadingQuestionGiven || len(at.Rungs) != 1 || !at.Rungs[0].ExplainedDifferently || len(at.Submissions) != 2 ||
 		len(at.Owed.Answers) != 2 || !at.Owed.RequestedTechniques || at.Owed.CloseReason != "solution_shown" {
 		t.Errorf("the attempt = %+v", at)
@@ -167,12 +166,12 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatalf("attempts of paper = %+v", e.PaperAttempts)
 	}
 	pa := e.PaperAttempts[0]
-	if pa.Attempt.AttemptID != exportv13.ID(paper) || pa.Attempt.WrongAnswers != 1 ||
+	if pa.Attempt.AttemptID != exportv14.ID(paper) || pa.Attempt.WrongAnswers != 1 ||
 		pa.Attempt.BegunAt == "" || len(pa.Attempt.Rungs) != 1 || len(pa.Attempt.Submissions) != 1 || len(pa.Answers) != 1 ||
 		string(pa.Answers[0]) != "\x08" || len(e.Observations[paper]) != 1 {
 		t.Errorf("the attempt of paper = %+v, its observations %v", pa, e.Observations[paper])
 	}
-	if len(p.Works) != 1 || p.Works[0].AttemptID != exportv13.FileID(r.attempt) || p.Works[0].Kind != exportv13.WorkKindHandwriting ||
+	if len(p.Works) != 1 || p.Works[0].AttemptID != exportv14.FileID(r.attempt) || p.Works[0].Kind != exportv14.WorkKindHandwriting ||
 		p.Works[0].StoredAt == "" || p.Works[0].SizeBytes != 3 {
 		t.Errorf("the works = %+v", p.Works)
 	}
@@ -180,7 +179,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		p.State.LastSeq != 1 || p.State.LearnerModelVersion != "v0.1.4" {
 		t.Errorf("the records of protobuf = %d observations, %d evidence, state %q, %+v", len(e.Observations[r.attempt]), len(e.Evidence), e.State, p.State)
 	}
-	if a.AccountID != exportv13.ID(r.account) || a.Tariff != "closed_slice" || a.UtcOffsetMinutes == nil || a.DayEndsAt == nil ||
+	if a.AccountID != exportv14.ID(r.account) || a.Tariff != "closed_slice" || a.UtcOffsetMinutes == nil || a.DayEndsAt == nil ||
 		len(a.ProfileIds) != 1 || len(a.Consents) != 3 || len(a.QuotaCounters) != 1 || a.QuotaCounters[0].DayStart != "2026-11-12T05:00:00Z" ||
 		a.QuotaCounters[0].SpentMicroUsd != 21000 || a.QuotaCounters[0].ReservedMicroUsd != 9343 || len(p.QuotaCounters) != 1 ||
 		p.QuotaCounters[0].SpentMicroUsd != 21000 {
@@ -189,10 +188,10 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 	var parent, learner bool
 	for _, c := range a.Consents {
 		switch {
-		case c.Giver == exportv13.ConsentGiverParent && c.Method != nil && *c.Method == "owner_statement" && c.ConfirmedAt != nil &&
+		case c.Giver == exportv14.ConsentGiverParent && c.Method != nil && *c.Method == "owner_statement" && c.ConfirmedAt != nil &&
 			len(c.Texts) == 1 && c.Texts[0].ID == "parent-consent" && c.Texts[0].Version == 2:
 			parent = true
-		case c.Giver == exportv13.ConsentGiverLearner && c.Method == nil && len(c.Texts) == 1 && c.Texts[0].ID == "teen-consent":
+		case c.Giver == exportv14.ConsentGiverLearner && c.Method == nil && len(c.Texts) == 1 && c.Texts[0].ID == "teen-consent":
 			learner = true
 		}
 	}
@@ -221,7 +220,7 @@ func TestAFailedStatementOfTheExportIsAFailure(t *testing.T) {
 	for _, failOn := range []string{"FROM accounts WHERE id", "SELECT id FROM profiles WHERE account_id", "FROM consents c",
 		"FROM account_texts", "SELECT active_on", "FROM connected_modules", "FROM lesson_runs WHERE", "FROM engine_choices WHERE",
 		"FROM work_storage_consents", "FROM problem_reports", "FROM portrait_letters", "FROM attempts WHERE", "kind = 'paper' AND closed_at IS NULL ORDER BY", "sheet_module IS NOT NULL ORDER BY",
-		"FROM attempt_rungs", "FROM submissions", "FROM evidence", "FROM skill_states", "FROM works WHERE"} {
+		"FROM attempt_rungs", "FROM submissions", "FROM evidence", "FROM skill_states", "FROM works w JOIN"} {
 		err := pgx.BeginFunc(t.Context(), &flaky{Pool: r.pool, failOn: failOn}, func(tx pgx.Tx) error {
 			if _, err := store.ExportProfile(t.Context(), tx, r.account, r.profile); err != nil {
 				return err
@@ -237,7 +236,7 @@ func TestAFailedStatementOfTheExportIsAFailure(t *testing.T) {
 
 // The consents of the contract of consent in the store: a parent's given at once
 // by the owner's mark, the learner's own consent, the age given again, the
-// storage of works and a problem report.
+// text the works are kept by and a problem report.
 func TestTheAgreementsInTheStore(t *testing.T) {
 	t.Parallel()
 
@@ -347,20 +346,11 @@ func TestTheAgreementsInTheStore(t *testing.T) {
 		if cancelled, err := store.CancelChildConsent(ctx, tx, r.account, c.ID); err != nil || cancelled {
 			t.Errorf("CancelChildConsent of a profile's = %v, %v; want nothing taken back", cancelled, err)
 		}
-		if _, on, err := store.WorkStorageOn(ctx, tx, r.profile); err != nil || on {
-			t.Errorf("WorkStorageOn = %v, %v; want off", on, err)
+		if by, err := store.KeepingBasisOf(ctx, tx, learner.ProfileID); err != nil || by != (store.KeepingBasis{Text: store.TextRef{ID: "teen-consent", Version: 2}}) {
+			t.Errorf("KeepingBasisOf the learner's own = %+v, %v; want teen-consent 2", by, err)
 		}
-		if err := store.SwitchWorkStorageOn(ctx, tx, r.profile, store.GiverOwner, nil, time.Now()); err != nil {
-			return err
-		}
-		if giver, on, err := store.WorkStorageOn(ctx, tx, r.profile); err != nil || !on || giver != store.GiverOwner {
-			t.Errorf("WorkStorageOn = %s %v, %v; want on by the owner", giver, on, err)
-		}
-		if err := store.SwitchWorkStorageOff(ctx, tx, r.profile, time.Now()); err != nil {
-			return err
-		}
-		if there, err := store.AttemptOfProfile(ctx, tx, r.profile, r.attempt); err != nil || !there {
-			t.Errorf("AttemptOfProfile = %v, %v", there, err)
+		if by, err := store.KeepingBasisOf(ctx, tx, r.account); err != nil || by != (store.KeepingBasis{}) {
+			t.Errorf("KeepingBasisOf no profile = %+v, %v; want none", by, err)
 		}
 		_, err = store.WriteReport(ctx, tx, r.account, r.profile, store.Report{AttemptID: r.attempt, Reply: "correct_answer",
 			Words: "w", Kind: "other", CreatedAt: time.Now()})
@@ -436,30 +426,14 @@ func TestAFailedStatementOfTheAgreementsIsAFailure(t *testing.T) {
 			return store.RestateAge(ctx, tx, c, store.Restated{AgeCategory: "adult", Country: "US", Giver: store.GiverLearner})
 		}},
 		{"FROM work_storage_consents", func(tx pgx.Tx) error {
-			_, _, err := store.WorkStorageOn(ctx, tx, r.profile)
+			_, err := store.KeepingBasisOf(ctx, tx, r.profile)
 			return err
 		}},
-		{"UPDATE work_storage_consents", func(tx pgx.Tx) error {
-			return store.SwitchWorkStorageOn(ctx, tx, r.profile, store.GiverOwner, nil, time.Now())
-		}},
-		{"INSERT INTO work_storage_consents", func(tx pgx.Tx) error {
-			return store.SwitchWorkStorageOn(ctx, tx, r.profile, store.GiverOwner, nil, time.Now())
-		}},
-		{"SET work_storage = true", func(tx pgx.Tx) error {
-			return store.SwitchWorkStorageOn(ctx, tx, r.profile, store.GiverOwner, nil, time.Now())
-		}},
-		{"UPDATE work_storage_consents", func(tx pgx.Tx) error { return store.SwitchWorkStorageOff(ctx, tx, r.profile, time.Now()) }},
-		{"SET work_storage = false", func(tx pgx.Tx) error { return store.SwitchWorkStorageOff(ctx, tx, r.profile, time.Now()) }},
-		{"DELETE FROM works", func(tx pgx.Tx) error { return store.SwitchWorkStorageOff(ctx, tx, r.profile, time.Now()) }},
 		{"INSERT INTO account_texts", func(tx pgx.Tx) error {
 			return store.AcceptTexts(ctx, tx, r.account, []store.TextRef{{ID: "x", Version: 1}}, time.Now())
 		}},
 		{"INSERT INTO problem_reports", func(tx pgx.Tx) error {
 			_, err := store.WriteReport(ctx, tx, r.account, r.profile, store.Report{})
-			return err
-		}},
-		{"FROM attempts WHERE", func(tx pgx.Tx) error {
-			_, err := store.AttemptOfProfile(ctx, tx, r.profile, r.attempt)
 			return err
 		}},
 		{"FROM problem_reports", func(tx pgx.Tx) error {

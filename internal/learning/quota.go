@@ -22,7 +22,8 @@ import (
 // and its account before the call, in its first transaction, and settles it by
 // what the call cost after it, in a transaction of its own. A reserve that does
 // not fit makes no call: the answer's outcome is the quota, with when the next
-// family day begins. An own key spends no quota.
+// family day begins. An own key spends no quota, and a call on one is counted as
+// a check of the key until its outcome is known (keyChecked).
 
 // settleTimeout bounds the transaction that settles a reserve after its call:
 // it goes on a context the request's end does not cut short, so that a call
@@ -45,10 +46,14 @@ func (s *Service) familyDay(ctx context.Context, tx pgx.Tx, route tutor.Route, o
 
 // reserve is what a request took of the quota before its call of AI: the
 // charge, when it reserved one, or the outcome of the call that does not go,
-// when the quota does not hold it. The zero reserve is a call on an own key,
-// which takes none.
+// when the quota does not hold it. A call on an own key takes none of the quota,
+// but a check of the key.
 type reserve struct {
 	charge store.Charge
+	// keyCheck is when the call on an own key was counted as a check of the key,
+	// until its outcome says that the provider did not refuse it: the zero time for
+	// a call that counts none.
+	keyCheck time.Time
 	// taken says the charge is reserved, and is settled after the call.
 	taken bool
 	// refused is the outcome of the call that does not go.
@@ -62,10 +67,11 @@ type reserve struct {
 // quota of the profile or the account that does not hold it refuses it with the
 // outcome "quota" and when the next family day begins; an account whose tariff
 // has no caps, with "not admitted": platform AI is closed to it by default.
-// Either is noted in the request's log, with the cap and no ID.
+// Either is noted in the request's log, with the cap and no ID. A call on an own
+// key takes a check of the key instead (keyChecked).
 func (s *Service) reserveFor(ctx context.Context, tx pgx.Tx, profileID string, route tutor.Route, call tutor.Call, day quota.Day) (reserve, error) {
 	if route.AI != admissionv0.AiRoutePlatformAi {
-		return reserve{}, nil
+		return s.keyChecked(ctx, tx)
 	}
 	return s.reserveOf(ctx, tx, profileID, quota.Reserve(call, s.price(call, route)), day)
 }
@@ -77,7 +83,9 @@ func (s *Service) reserveFor(ctx context.Context, tx pgx.Tx, profileID string, r
 // (release). A refusal is the first's.
 func (s *Service) reservePair(ctx context.Context, tx pgx.Tx, profileID string, route tutor.Route, first, second tutor.Call, day quota.Day) (reserve, reserve, error) {
 	if route.AI != admissionv0.AiRoutePlatformAi {
-		return reserve{}, reserve{}, nil
+		// Both calls go on one key: the first tells whether its provider takes it.
+		one, err := s.keyChecked(ctx, tx)
+		return one, reserve{}, err
 	}
 	one := quota.Reserve(first, s.price(first, route))
 	two := quota.Reserve(second, s.price(second, route))
@@ -88,6 +96,25 @@ func (s *Service) reservePair(ctx context.Context, tx pgx.Tx, profileID string, 
 	a, b := both, both
 	a.charge.Amount, b.charge.Amount = one, two
 	return a, b, nil
+}
+
+// keyChecked counts a call on the request's own key as a check of the key, in tx,
+// before it goes, and afterCall counts it no more unless the provider refused
+// the key: a refusal tells as much of a key as CheckOwnKey does, and counted only
+// after the calls, many at once would go past the limit. Beyond the checks an
+// account has, the call does not go, with the outcome that says when the next
+// may.
+func (s *Service) keyChecked(ctx context.Context, tx pgx.Tx) (reserve, error) {
+	if s.unlimitedChecks {
+		return reserve{}, nil
+	}
+	caller, _ := rpc.CallerFrom(ctx)
+	at, err := store.TakeKeyCheck(ctx, tx, caller.AccountID, s.now)
+	var exhausted *store.KeyChecksError
+	if errors.As(err, &exhausted) {
+		return reserve{refused: &v1.Outcome{Cause: v1.Cause_CAUSE_KEY_CHECKS_EXHAUSTED, NextKeyCheck: timestamppb.New(exhausted.Next)}}, nil
+	}
+	return reserve{keyCheck: at}, err
 }
 
 // reserveOf is reserveFor of the amount on platform AI.
@@ -118,15 +145,20 @@ func quotaOutcome(spent quota.Spent, day quota.Day) *v1.Outcome {
 	return &v1.Outcome{Cause: v1.Cause_CAUSE_QUOTA, NextFamilyDay: timestamppb.New(day.End)}
 }
 
-// closedRefusal is the refusal of a request that platform AI is closed to, as
-// the outcome o says: "quota", resource_exhausted, with when the next family
-// day begins; "platform limit", resource_exhausted; "not admitted",
-// failed_precondition.
+// closedRefusal is the refusal of a request that the AI of its route is closed
+// to, as the outcome o says: "key checks exhausted", resource_exhausted, with
+// when the next call on an own key may go; "quota", resource_exhausted, with
+// when the next family day begins; "platform limit", resource_exhausted; "not
+// admitted", failed_precondition.
 func closedRefusal(ctx context.Context, o *v1.Outcome) error {
 	switch o.GetCause() {
 	case v1.Cause_CAUSE_QUOTA:
 		return rpc.Refuse(ctx, connect.CodeResourceExhausted, v1.Cause_CAUSE_QUOTA, func(r *v1.Refusal) {
 			r.Data = &v1.Refusal_NextFamilyDay{NextFamilyDay: o.GetNextFamilyDay()}
+		})
+	case v1.Cause_CAUSE_KEY_CHECKS_EXHAUSTED:
+		return rpc.Refuse(ctx, connect.CodeResourceExhausted, v1.Cause_CAUSE_KEY_CHECKS_EXHAUSTED, func(r *v1.Refusal) {
+			r.Data = &v1.Refusal_NextKeyCheck{NextKeyCheck: o.GetNextKeyCheck()}
 		})
 	case v1.Cause_CAUSE_PLATFORM_LIMIT:
 		return rpc.Refuse(ctx, connect.CodeResourceExhausted, v1.Cause_CAUSE_PLATFORM_LIMIT)
@@ -144,13 +176,21 @@ func refusal(ctx context.Context, o *v1.Outcome) error { return rpc.Keep(closedR
 // that fails leaves the reserve spent on its day, as a process that fell does,
 // and the request's line names the failure. A refusal of the provider by its
 // limit on the platform's key closes platform AI to all, until the operator
-// opens it again, and the first such refusal is a line of the log.
+// opens it again, and the first such refusal is a line of the log. A call on an
+// own key that its provider did not refuse is a check of the key no more; one
+// whose drop fails counts until its hour is over.
 func (s *Service) afterCall(ctx context.Context, r reserve, o tutor.Outcome) {
+	done, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
+	if !r.keyCheck.IsZero() && o.Kind != tutor.KeyRefused {
+		caller, _ := rpc.CallerFrom(ctx)
+		if err := store.DropKeyCheck(done, s.db, caller.AccountID, r.keyCheck); err != nil {
+			rpc.NoteFailure(ctx, err)
+		}
+	}
 	if !r.taken {
 		return
 	}
-	done, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
-	defer cancel()
 	settled := store.SettleQuota(done, s.db, r.charge, cost(r.charge.Amount, o))
 	var closed error
 	if o.Kind == tutor.LimitReached {

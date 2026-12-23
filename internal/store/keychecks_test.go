@@ -82,3 +82,50 @@ func TestAFailedStatementOfTheChecksOfAKeyIsAFailure(t *testing.T) {
 		t.Errorf("HoldKeyChecks of no account = %v, want ErrNoAccount", err)
 	}
 }
+
+// TakeKeyCheck keeps a check by the clock's time, two at once by one, until MaxKeyChecks of the window leave no room, with when the
+// next fits; DropKeyCheck makes room by one check of the time it names.
+func TestACheckOfAKeyIsTakenAndDropped(t *testing.T) {
+	t.Parallel()
+
+	pool := storetest.DB(t)
+	id := account(t, pool)
+	at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	take := func(now time.Time) (kept time.Time, err error) {
+		err = pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+			kept, err = store.TakeKeyCheck(t.Context(), tx, id, func() time.Time { return now })
+			return err
+		})
+		return kept, err
+	}
+	for i := range store.MaxKeyChecks {
+		one, err := take(at)
+		if err != nil || !one.Equal(at) {
+			t.Fatalf("check %d = %v (%v), want the clock's time", i+1, one, err)
+		}
+	}
+	var full *store.KeyChecksError
+	if _, err := take(at.Add(time.Minute)); !errors.As(err, &full) || !full.Next.Equal(at.Add(store.KeyCheckWindow)) || full.Error() == "" {
+		t.Fatalf("the check past the limit = %v, want when the first leaves the window", err)
+	}
+	if err := store.DropKeyCheck(t.Context(), pool, id, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DropKeyCheck(t.Context(), pool, id, at.Add(-time.Minute)); err != nil {
+		t.Errorf("a drop of a check not kept = %v", err)
+	}
+	if _, err := take(at.Add(time.Minute)); err != nil {
+		t.Errorf("a check after one was dropped = %v", err)
+	}
+	if _, err := take(at.Add(time.Minute)); !errors.As(err, &full) {
+		t.Errorf("one more = %v, want no room: one check alone was dropped", err)
+	}
+	if _, err := take(at.Add(store.KeyCheckWindow)); err != nil {
+		t.Errorf("a check once the first left the window = %v", err)
+	}
+	if err := pgx.BeginFunc(t.Context(), &flaky{Pool: pool, failOn: "array_position"}, func(tx pgx.Tx) error {
+		return store.DropKeyCheck(t.Context(), tx, id, at)
+	}); !errors.Is(err, errDown) {
+		t.Errorf("a drop that fails = %v, want the failure", err)
+	}
+}

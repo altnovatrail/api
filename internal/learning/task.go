@@ -188,13 +188,9 @@ func placeKey(p *observationv1.AnswerSlotPlace) string {
 	return fmt.Sprintf("%d.%d", p.GetItem(), p.GetSlot())
 }
 
-// sheetRead says whether tutor reads the task as a sheet: a handwriting sheet
-// with one answer slot bound anywhere, which AI reads, and the others bound
+// sheetRead says whether tutor reads the task's sheet: one with one answer slot bound anywhere, which AI reads, and the others bound
 // choice (tutor's ReadSheet). A zone it does not read.
 func sheetRead(task formatv0.Task) bool {
-	if task.Canvas.Kind != formatv0.CanvasKindHandwritingSheet {
-		return false
-	}
 	anywhere := 0
 	for _, item := range task.Items {
 		for _, slot := range verdict.AnswerSlots(item) {

@@ -229,18 +229,18 @@ func TestTheViewIsTheAccountItsProfilesAndItsWaitingConsents(t *testing.T) {
 	// gives first; and a profile of another account, which it never gives.
 	var child, owner string
 	if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, avatar, age_category, country,
-			voicing_enabled, voicing_speed, default_mode, interface_language, grade, ask_before_showing, created_at)
-		VALUES ($1, false, 'Fox', 'fox', 'under_13', 'US', true, 'slow', 'by_steps', 'en-US', 3, true, now() - interval '1 day')
+			voicing_enabled, voicing_speed, interface_language, grade, created_at)
+		VALUES ($1, false, 'Fox', 'fox', 'under_13', 'US', true, 'slow', 'en-US', 3, now() - interval '1 day')
 		RETURNING id`, id).Scan(&child); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country,
-			voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, true, 'Owl', 'adult', 'CA', false, 'self', false) RETURNING id`, id).Scan(&owner); err != nil {
+			voicing_enabled)
+		VALUES ($1, true, 'Owl', 'adult', 'CA', false) RETURNING id`, id).Scan(&owner); err != nil {
 		t.Fatal(err)
 	}
-	exec(`INSERT INTO profiles (account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, true, 'Elk', 'adult', 'US', false, 'self', false)`, other)
+	exec(`INSERT INTO profiles (account_id, owner, pseudonym, age_category, country, voicing_enabled)
+		VALUES ($1, true, 'Elk', 'adult', 'US', false)`, other)
 	// The owner's own consent and the child's of its profile are no consents
 	// that wait; one asked for, and one confirmed with no profile yet, are.
 	exec(`INSERT INTO consents (account_id, profile_id, subject, state, age_category, country, confirmed_at)

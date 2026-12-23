@@ -152,18 +152,15 @@ func (s *Service) CreateAccount(ctx context.Context, req *v1.CreateAccountReques
 	if !req.GetAdultStated() || !ok {
 		return nil, s.malformed(ctx, caller.UID, req.GetAdultStated())
 	}
-	if !s.texts.On(s.now()).Names(req.GetAcceptedTexts(), legal.PrivacyPolicy, legal.TermsOfUse) {
-		return nil, textNotCurrent(ctx)
-	}
-	var texts []store.TextRef
-	for _, ref := range req.GetAcceptedTexts() {
-		texts = append(texts, store.TextRef{ID: ref.GetId(), Version: ref.GetVersion()})
+	texts, err := s.ownersTexts(ctx, req.GetAcceptedTexts())
+	if err != nil {
+		return nil, err
 	}
 	id, err := store.CreateAccount(ctx, s.db, caller.UID, code[:], texts)
 	if err != nil {
 		return nil, refused(ctx, err)
 	}
-	return &v1.CreateAccountResponse{Account: &v1.Account{AccountId: id}}, nil
+	return &v1.CreateAccountResponse{Account: &v1.Account{AccountId: id, AcceptedTexts: req.GetAcceptedTexts()}}, nil
 }
 
 // malformed refuses a request whose statement or code will not do. An account
@@ -212,6 +209,16 @@ func codeNotAccepted(ctx context.Context) error {
 // account is the view in the contract's words.
 func (s *Service) account(view store.View) *v1.Account {
 	out := &v1.Account{AccountId: view.ID, PinSet: view.PinSet, Deactivation: deactivationOf(view.Deactivation)}
+	accepted := map[string]int32{}
+	for _, t := range view.Accepted {
+		accepted[t.ID] = t.Version
+		out.AcceptedTexts = append(out.AcceptedTexts, &v1.LegalTextRef{Id: t.ID, Version: t.Version})
+	}
+	for _, id := range ownersTexts {
+		if current, asks := s.texts.Renewal(id, accepted[id], s.now()); asks {
+			out.TextsToAccept = append(out.TextsToAccept, &v1.LegalTextRef{Id: id, Version: current})
+		}
+	}
 	for _, p := range view.Profiles {
 		out.Profiles = append(out.Profiles, s.profile(p))
 	}
@@ -243,8 +250,8 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 			Speed:   voicingSpeeds[p.VoicingSpeed],
 		}},
 		InterfaceLanguage: p.InterfaceLanguage,
-		WorkStorage:       p.WorkStorage,
 		HintMode:          hintModes[p.HintMode],
+		AnswerByTap:       p.AnswerByTap,
 		Deactivation:      deactivationOf(p.Deactivation),
 	}
 	if g := p.Goal; g != nil && s.now().Before(g.Until) {
@@ -272,6 +279,16 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 	if p.Consent.Giver != "" {
 		out.Consent = &v1.ProfileConsent{Giver: givers[p.Consent.Giver], Need: s.need(p.Consent, now),
 			Method: methodOf(p.Consent.ChildConsent)}
+		s.renewal(p.Consent, now, out.Consent)
+		// The works are the server's to keep, or the consent does not name them; a
+		// build from before the scope reads work_storage alone.
+		if p.Consent.State == store.ConsentConfirmed {
+			by := p.Keeping()
+			out.WorkStorage = by.Earlier || s.texts.Covers(by.Text.ID, by.Text.Version, legal.StoredWorks, now)
+			if !out.WorkStorage {
+				out.Consent.Closed = append(out.Consent.Closed, v1.ConsentScope_CONSENT_SCOPE_STORED_WORKS)
+			}
+		}
 	}
 	// The category of a child is refined a year after its age was given; the
 	// owner's is their statement.

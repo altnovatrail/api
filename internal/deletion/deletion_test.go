@@ -57,12 +57,12 @@ func newFamily(t *testing.T) *family {
 		VALUES ($1, now(), '$argon2id$synthetic', 'closed_slice', current_date) RETURNING id`, f.uid)
 	f.code = row(`INSERT INTO invite_codes (code_sha256, tariff, redeemed_at, account_id)
 		VALUES (sha256('synthetic'), 'closed_slice', now(), $1) RETURNING encode(code_sha256, 'hex')`, f.account)
-	f.owner = row(`INSERT INTO profiles (account_id, owner, pseudonym, age_category, country, voicing_enabled,
-		default_mode, ask_before_showing) VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false) RETURNING id`, f.account)
+	f.owner = row(`INSERT INTO profiles (account_id, owner, pseudonym, age_category, country, voicing_enabled)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false) RETURNING id`, f.account)
 	row(`INSERT INTO consents (account_id, profile_id, subject, state, age_category, country, method, confirmed_at)
 		VALUES ($1, $2, 'adult', 'confirmed', 'adult', 'US', 'owner_statement', now()) RETURNING id`, f.account, f.owner)
-	f.child = row(`INSERT INTO profiles (account_id, owner, pseudonym, age_category, country, voicing_enabled,
-		default_mode, ask_before_showing) VALUES ($1, false, 'Fox', 'under_13', 'US', true, 'by_steps', true) RETURNING id`, f.account)
+	f.child = row(`INSERT INTO profiles (account_id, owner, pseudonym, age_category, country, voicing_enabled)
+		VALUES ($1, false, 'Fox', 'under_13', 'US', true) RETURNING id`, f.account)
 	f.childConsent = row(`INSERT INTO consents (account_id, profile_id, subject, state, age_category, country, method, confirmed_at)
 		VALUES ($1, $2, 'child', 'confirmed', 'under_13', 'US', 'signed_form', now()) RETURNING id`, f.account, f.child)
 	row(`INSERT INTO consents (account_id, subject, state, age_category, country)

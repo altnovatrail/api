@@ -325,6 +325,12 @@ func TestThePagesAttemptsGoBesideTheModulesAttempt(t *testing.T) {
 		w.closeOf(t, before.GetAttemptIds()[0]) != "" {
 		t.Errorf("a Start again on the page = %v, and closed %q of it", err, w.closeOf(t, before.GetAttemptIds()[0]))
 	}
+	// A task framed anew: the Start names the attempt it replaces, and that one alone closes.
+	if _, err := w.paper.BeginPaperAttempts(l.ctx, &v1.BeginPaperAttemptsRequest{PageId: page, ProfileId: l.adult, IdempotencyKey: uuid.NewString(), Tasks: 1,
+		Replaces: []string{before.GetAttemptIds()[0], next, uuid.NewString()}}); err != nil ||
+		w.closeOf(t, before.GetAttemptIds()[0]) != "left" || w.closeOf(t, next) != "" {
+		t.Errorf("a Start that replaces = %v, closed %q and the module's %q; want left and open", err, w.closeOf(t, before.GetAttemptIds()[0]), w.closeOf(t, next))
+	}
 	for _, n := range []int32{0, 21, -1} {
 		_, err := w.paper.BeginPaperAttempts(l.ctx, &v1.BeginPaperAttemptsRequest{PageId: uuid.NewString(), ProfileId: l.adult, IdempotencyKey: uuid.NewString(), Tasks: n})
 		if connect.CodeOf(err) != connect.CodeInvalidArgument {
@@ -389,6 +395,7 @@ func TestAnAttemptOfPaperTakesNoRequestOfAModule(t *testing.T) {
 
 	w, _ := newStubWorld(t)
 	l := w.learner(t)
+	w.asked(t, l.adult)
 	a := w.beginPage(t, l, l.adult, 1)[0]
 	for name, call := range map[string]func() error{
 		"GetOpenAttempt": func() error {

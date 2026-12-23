@@ -6,10 +6,27 @@ import (
 
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	observationv1 "github.com/altnovatrail/spec/contracts/novatrail/observation/v1"
+	"github.com/altnovatrail/spec/types/formatv0"
 
 	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/store"
 )
+
+// The lead-in of a simpler case goes by the first subtag of its language, and a
+// language with none reads its case alone, in one language.
+func TestTheLeadInGoesByTheLanguageOfTheCase(t *testing.T) {
+	t.Parallel()
+
+	for language, want := range map[formatv0.LanguageTag]string{
+		"en": "First try a similar, easier task: 1 + 1 = ?", "en-GB": "First try a similar, easier task: 1 + 1 = ?",
+		"ru": "Сначала попробуй похожую задачу попроще: 1 + 1 = ?", "RU-ru": "Сначала попробуй похожую задачу попроще: 1 + 1 = ?",
+		"de": "1 + 1 = ?",
+	} {
+		if got := ledIn(language, "1 + 1 = ?"); got != want {
+			t.Errorf("a simpler case in %s = %q, want %q", language, got, want)
+		}
+	}
+}
 
 // A value AI read keeps the units of the language the learner read the task in,
 // which api does not keep: on a request in another language its trap value is

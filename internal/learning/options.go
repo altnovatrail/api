@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"slices"
 
+	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/module-kit/observation"
 	"github.com/altnovatrail/module-kit/verdict"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
@@ -13,16 +14,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
 )
 
-// fewestOptions and mostOptions bound the answer options: fewer than two are
-// no choice, and the key with four wrong values are all that is shown.
-const (
-	fewestOptions = 2
-	mostOptions   = 5
-)
+// fewestOptions is the fewest options left on the last answer: one is no
+// choice.
+const fewestOptions = 2
 
 // optionsStream keeps the shuffle of the answer options apart from the other
 // uses of an attempt's seed, so that the order says nothing of the instance;
@@ -34,29 +33,10 @@ const (
 )
 
 // answerOptions is the options of the answer of task, an instance, in the order
-// the attempt of seed shows them, the same at every read: none unless the task
-// has exactly one answer slot. A slot bound choice, or a check choice with
-// options, has its options; any other check its key and its trap values not
-// equal to it, the first four distinct ones in the module's order: the module
-// writes every wrong value shown, and the program adds none. Each value is as
-// the module writes it; fewer than two are none.
+// the attempt of seed shows them, the same at every read: those of
+// packages.AnswerOptions, none on a task that has none.
 func answerOptions(task formatv0.Task, seed uint64) []string {
-	slot, _, ok := oneSlot(task)
-	if !ok {
-		return nil
-	}
-	var out []string
-	if slot.Binding == string(formatv0.AnswerSlotBindingChoice) ||
-		(slot.Check.Kind == formatv0.CheckKindChoice && len(slot.Check.Options) > 0) {
-		for _, o := range slot.ChoiceOptions() {
-			out = append(out, string(o))
-		}
-	} else {
-		out = keyAndWrong(slot)
-	}
-	if len(out) < fewestOptions {
-		return nil
-	}
+	out := packages.AnswerOptions(task)
 	r := rand.New(rand.NewPCG(seed, optionsStream))
 	r.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out
@@ -65,35 +45,55 @@ func answerOptions(task formatv0.Task, seed uint64) []string {
 // oneSlot is the one answer slot of task and its place, when it has exactly
 // one.
 func oneSlot(task formatv0.Task) (verdict.AnswerSlot, *observationv1.AnswerSlotPlace, bool) {
-	var slot verdict.AnswerSlot
-	var place *observationv1.AnswerSlotPlace
-	n := 0
-	for i, item := range task.Items {
-		for j, s := range verdict.AnswerSlots(item) {
-			slot, place = s, placeOf(i, j)
-			n++
-		}
+	slot, item, at, ok := packages.OneSlot(task)
+	if !ok {
+		return verdict.AnswerSlot{}, nil, false
 	}
-	return slot, place, n == 1
+	return slot, placeOf(item, at), true
 }
 
-// keyAndWrong is the key of slot's check and its wrong values, distinct as the
-// check compares them, the key first: none without a key.
-func keyAndWrong(slot verdict.AnswerSlot) []string {
-	if slot.Check.Key == nil {
-		return nil
+// tapped says whether the learner answers the task of pkg by a tap with no AI:
+// its every slot is bound choice (byTap), or it is one sheet tutor reads whose
+// every attempt shows answer options, which a program judges by the key. What
+// the package says of a task never changes, so it is worked out once.
+func (s *Service) tapped(pkg *modulepackage.Package, task formatv0.Task) bool {
+	if byTap(task) {
+		return true
 	}
-	key := *slot.Check.Key
-	out := []string{key}
-	add := func(v string) {
-		if len(out) < mostOptions && !slices.ContainsFunc(out, func(o string) bool { return verdict.Same(slot, o, v) }) {
-			out = append(out, v)
-		}
+	if !sheetRead(task) {
+		return false
 	}
-	for _, t := range slot.Check.TrapValues {
-		add(t.Value)
+	if s.optioned == nil {
+		return packages.HasAnswerOptions(pkg.View, task.ID)
 	}
-	return out
+	key := optionedTask{pkg.Digest, task.ID}
+	if known, ok := s.optioned.Load(key); ok {
+		return known.(bool)
+	}
+	has := packages.HasAnswerOptions(pkg.View, task.ID)
+	s.optioned.Store(key, has)
+	return has
+}
+
+// optionedTask names a task of a package.
+type optionedTask struct {
+	digest formatv0.Digest
+	task   formatv0.TaskID
+}
+
+// tapAlone says whether the answer of an attempt on task goes by a tap of its
+// answer options alone, on a task that has them and whose slot AI reads: AI
+// cannot read its sheet now, as readable tells, or the profile's setting says
+// so. It is worked out at every read, and nothing keeps it.
+func tapAlone(ctx context.Context, tx pgx.Tx, profileID string, task formatv0.Task, readable func() (bool, error)) (bool, error) {
+	if byTap(task) || len(packages.AnswerOptions(task)) == 0 {
+		return false, nil
+	}
+	if on, err := store.AnswersByTap(ctx, tx, profileID); err != nil || on {
+		return on, err
+	}
+	reads, err := readable()
+	return !reads && err == nil, err
 }
 
 // optionTapped is the value req taps of the answer options of the attempt h:

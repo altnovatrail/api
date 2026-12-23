@@ -129,8 +129,8 @@ func (w *world) account(t *testing.T, uid string, on time.Time) string {
 func (w *world) profile(t *testing.T, accountID string, on time.Time, owner bool) string {
 	t.Helper()
 	category := map[bool]string{true: "adult", false: "under_13"}[owner]
-	id := w.id(t, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country, voicing_enabled,
-		default_mode, ask_before_showing, active_on) VALUES ($1, $3, 'Owl', $4, 'US', false, 'self', NOT $3, $2)
+	id := w.id(t, `INSERT INTO profiles (account_id, owner, pseudonym, age_category, country, voicing_enabled, active_on)
+		VALUES ($1, $3, 'Owl', $4, 'US', false, $2)
 		RETURNING id`, accountID, on, owner, category)
 	if err := w.rights.WriteOwner(t.Context(), accountID, id); err != nil {
 		t.Fatal(err)

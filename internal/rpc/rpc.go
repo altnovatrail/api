@@ -6,6 +6,7 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -183,8 +184,19 @@ func noteOf(ctx context.Context) *note {
 	return &note{}
 }
 
+// left says whether err, a request's answer, is the end of a request its caller
+// cancelled — a page closed or reloaded, a connection lost — and no failure: the
+// request is cancelled and that is what its answer comes of, since a dependency
+// may fail on a request that is then cancelled. ctx is the one outside the time
+// limit, whose end is a deadline.
+func left(ctx context.Context, err error) bool {
+	return errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled)
+}
+
 // logged writes the request's line: its method, code, cause, token class, time
-// and the kind of its failure — nothing of the request itself.
+// and the kind of its failure — nothing of the request itself. A request its
+// caller cancelled is "canceled", whatever code it was answered with, and no
+// error.
 func logged(log *slog.Logger) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
@@ -204,6 +216,10 @@ func logged(log *slog.Logger) connect.ServerInterceptor {
 			code := "ok"
 			if err != nil {
 				code = connect.CodeOf(err).String()
+			}
+			gone := left(ctx, err)
+			if gone {
+				code = connect.CodeCanceled.String()
 			}
 			attrs := []any{
 				logging.FieldMethod, spec.Procedure,
@@ -253,6 +269,8 @@ func logged(log *slog.Logger) connect.ServerInterceptor {
 			}
 			level := slog.LevelInfo
 			switch {
+			case gone:
+				attrs = append(attrs, logging.FieldErrorKind, logging.ErrorKind(err))
 			case n.failure != nil:
 				attrs = append(attrs, logging.FieldErrorKind, logging.ErrorKind(n.failure))
 				level = slog.LevelError

@@ -1,6 +1,7 @@
 package learning
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"unicode/utf8"
@@ -34,6 +35,7 @@ var (
 		v1.TutorReply_TUTOR_REPLY_CORRECT_ANSWER:        "correct_answer",
 		v1.TutorReply_TUTOR_REPLY_OPENING:               "opening",
 		v1.TutorReply_TUTOR_REPLY_ANSWER:                "answer",
+		v1.TutorReply_TUTOR_REPLY_CHECK:                 "check",
 		v1.TutorReply_TUTOR_REPLY_PORTRAIT_LETTER:       "portrait_letter",
 	}
 	kinds = map[v1.ProblemKind]string{
@@ -53,10 +55,10 @@ var (
 // the work or the letter beyond them, and outlives the deletion of the profile
 // and the account to its term, without their IDs. Neither a consent that waits
 // nor an age to give again refuses it. A repeat under its key is the same
-// report. The replies "opening" and "answer" are of a task from paper alone: on
+// report. The replies "opening", "answer" and "check" are of a task from paper alone: on
 // an attempt of a module they are invalid_argument. A report of the letter
-// names no attempt, and an attempt it names is invalid_argument; who reports it
-// is letterReporter's.
+// names no attempt, and an attempt it names is invalid_argument; at a profile
+// with no letter it is not found; who reports it is letterReporter's.
 func (a *AttemptService) ReportProblem(ctx context.Context, req *v1.ReportProblemRequest) (*v1.ReportProblemResponse, error) {
 	reply, ok := replies[req.GetReply()]
 	if !ok {
@@ -101,11 +103,16 @@ func (a *AttemptService) ReportProblem(ctx context.Context, req *v1.ReportProble
 				if err := letterReporter(ctx, tx, req.GetAction(), profileID); err != nil {
 					return nil, store.KeyTarget{}, err
 				}
+				// A report names words that were read, and a profile with no letter has none.
+				if _, has, err := store.LetterOf(ctx, tx, profileID); err != nil || !has {
+					return nil, store.KeyTarget{}, cmp.Or(err, error(store.ErrNotFound))
+				}
 			} else {
-				// The opening question and the answer to a question are a task from paper's alone.
+				// The opening question, the answer to a question and a Check's words are a task
+				// from paper's alone.
 				_, _, err := store.AttemptTask(ctx, tx, profileID, req.GetAttemptId())
 				switch {
-				case err == nil && (reply == "opening" || reply == "answer"):
+				case err == nil && (reply == "opening" || reply == "answer" || reply == "check"):
 					return nil, store.KeyTarget{}, rpc.Malformed("reply")
 				case err != nil && !errors.Is(err, store.ErrPaper):
 					return nil, store.KeyTarget{}, err

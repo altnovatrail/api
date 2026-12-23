@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/learning"
 	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/rpc"
@@ -38,7 +39,7 @@ func modulesOf(m *v1.GetCognitiveMapResponse) []string {
 func TestTheCognitiveMapIsTheSkillMapOfEveryModule(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := writtenWorld(t, gate(t, "", config.RungFull), nil)
 	l := w.learner(t)
 	// One moment for both maps: the retention is read at the request.
 	w.clock.set(time.Now())

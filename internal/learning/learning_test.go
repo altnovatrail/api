@@ -43,6 +43,7 @@ import (
 	"github.com/altnovatrail/api/internal/invite"
 	"github.com/altnovatrail/api/internal/learning"
 	"github.com/altnovatrail/api/internal/legal"
+	"github.com/altnovatrail/api/internal/legal/legaltest"
 	"github.com/altnovatrail/api/internal/logging"
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/packages/packagestest"
@@ -66,13 +67,17 @@ const unknown = "sha256:00000000000000000000000000000000000000000000000000000000
 var (
 	builtOnce        sync.Once
 	current, earlier *modulepackage.Package
+	// written is current with no answer options at the task apples.
+	written *modulepackage.Package
 )
 
-// built builds the packages of the module choices, current and earlier, once.
+// built builds the packages of the module choices, current, earlier and written,
+// once.
 func built(t *testing.T) {
 	t.Helper()
 	builtOnce.Do(func() {
 		current, earlier = packagestest.Own(t, "choices"), packagestest.Own(t, "choices", "0.9.0")
+		written = packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Written)
 	})
 }
 
@@ -211,14 +216,27 @@ func newGatedWorld(t *testing.T, g *admission.Gate, wrap ...func(*pgxpool.Pool) 
 // each learner connects it.
 func worldOf(t *testing.T, g *admission.Gate, opts []learning.Option, wrap ...func(*pgxpool.Pool) rpc.DB) *world {
 	t.Helper()
-
 	built(t)
+	return worldAt(t, current, g, opts, wrap...)
+}
+
+// writtenWorld is worldOf of the module whose task apples has no answer
+// options, so that nothing but AI checks it.
+func writtenWorld(t *testing.T, g *admission.Gate, opts []learning.Option) *world {
+	t.Helper()
+	built(t)
+	return worldAt(t, written, g, opts)
+}
+
+// worldAt is the world of the module choices at the package now.
+func worldAt(t *testing.T, now *modulepackage.Package, g *admission.Gate, opts []learning.Option, wrap ...func(*pgxpool.Pool) rpc.DB) *world {
+	t.Helper()
 	set := packagestest.Set(t,
-		packagestest.Entry{Pkg: current, Release: "v0.2.0"},
+		packagestest.Entry{Pkg: now, Release: "v0.2.0"},
 		packagestest.Entry{Pkg: earlier, Release: "v0.1.0", Withdrawn: "wrong_key"},
 	)
 	w := worldOn(t, set, g, opts, wrap...)
-	w.current, w.earlier, w.connected = current, earlier, []string{module}
+	w.current, w.earlier, w.connected = now, earlier, []string{module}
 	return w
 }
 
@@ -262,7 +280,7 @@ func (w *world) serve(t *testing.T, set *packages.Set, g *admission.Gate, opts [
 	}
 	// The record going lives as long as the server lets a request run, as serve sets it.
 	s, err := learning.New(set, g, append([]learning.Option{learning.WithClock(w.clock.now),
-		learning.WithRequestTimeout(10 * time.Second)}, opts...)...)
+		learning.WithRequestTimeout(10 * time.Second), learning.WithTexts(legaltest.InForce(t))}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,16 +357,17 @@ func (w *world) learner(t *testing.T) learner {
 
 // child is a child's profile of the account, of category, with its consent
 // confirmed or with none, written straight to the database: the learner's own
-// from the age of digital consent, a parent's below it.
+// from the age of digital consent, a parent's below it, either to the version of
+// its text that names all a learner may send.
 func (w *world) child(t *testing.T, l learner, category string, confirmed bool) string {
 	t.Helper()
 	id := w.id(t, `INSERT INTO profiles
-		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, false, 'Fox', $2, 'US', true, 'by_steps', true) RETURNING id`, l.accountID, category)
+		(account_id, owner, pseudonym, age_category, country, voicing_enabled)
+		VALUES ($1, false, 'Fox', $2, 'US', true) RETURNING id`, l.accountID, category)
 	if confirmed {
-		w.exec(t, `INSERT INTO consents (account_id, profile_id, subject, state, age_category, country, confirmed_at, giver)
+		w.exec(t, `INSERT INTO consents (account_id, profile_id, subject, state, age_category, country, confirmed_at, giver, text_version)
 			VALUES ($1, $2, 'child', 'confirmed', $3, 'US', now(),
-				CASE WHEN $3 = 'from_consent_to_18' THEN 'learner' ELSE 'parent' END)`, l.accountID, id, category)
+				CASE WHEN $3 = 'from_consent_to_18' THEN 'learner' ELSE 'parent' END, 3)`, l.accountID, id, category)
 	}
 	if err := w.rights.WriteOwner(t.Context(), l.accountID, id); err != nil {
 		t.Fatal(err)
@@ -602,7 +621,7 @@ func TestANewAttemptLeavesTheOpenOneAndATemplateGetsItsInstance(t *testing.T) {
 func TestABeginningIsRefusedWhenItCannotBegin(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := writtenWorld(t, gate(t, "", config.RungFull), nil)
 	l := w.learner(t)
 	teen := w.child(t, l, "from_13_to_consent", true)
 	waiting := w.child(t, l, "under_13", false)
@@ -802,7 +821,7 @@ func TestASubmissionThatTheTaskDoesNotTakeIsRefused(t *testing.T) {
 		"a crop that is no PNG":         {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples, Work: sheet([]byte{1})}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
 		"a crop wider than tutor reads": {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples, Work: sheet(pngOf(t, 4097, 1))}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
 		"a crop cut short":              {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples, Work: sheet(crop(t)[:60])}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
-		"a workbook page on a sheet": {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples,
+		"the work of a workbook": {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples,
 			Work: &v1.Work{Surface: &v1.Work_Workbook{Workbook: &v1.WorkbookWork{}}}}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
 	} {
 		if name != "no key" {
@@ -1178,8 +1197,8 @@ const adultFacts = `anthropic:
 // A task of handwriting begins only where the gate admits its reading: by the
 // facts of the deployment, its stage and the learner's age category, or by the
 // own key of a provider whose models are admitted, and only in a form tutor
-// reads by a kind of call the gate admits: one answer slot bound anywhere on a
-// handwriting sheet. A workbook page, which no task is solved on, never begins.
+// reads by a kind of call the gate admits: one answer slot bound anywhere on the
+// sheet. A number written in a zone never begins.
 func TestATaskOfHandwritingAsksTheGate(t *testing.T) {
 	t.Parallel()
 
@@ -1206,19 +1225,19 @@ func TestATaskOfHandwritingAsksTheGate(t *testing.T) {
 			"an own key of Anthropic": {false, "apples", "anthropic", refused},
 		}},
 		"facts for an adult, the stage author": {adultFacts, config.RungAuthor, map[string]beginning{
-			"an adult":   {false, "apples", "", admitted},
-			"a child":    {true, "apples", "", refused},
-			"a zone":     {false, "parity", "", refused},
-			"a workbook": {false, "table", "", refused},
+			"an adult":           {false, "apples", "", admitted},
+			"a child":            {true, "apples", "", refused},
+			"a zone":             {false, "parity", "", refused},
+			"a number in a zone": {false, "table", "", refused},
 		}},
 		"facts for an adult, the stage full": {adultFacts, config.RungFull, map[string]beginning{
-			"an adult":   {false, "apples", "", refused},
-			"a workbook": {false, "table", "", refused},
+			"an adult":           {false, "apples", "", refused},
+			"a number in a zone": {false, "table", "", refused},
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			w := newGatedWorld(t, gate(t, tc.facts, tc.rung))
+			w := writtenWorld(t, gate(t, tc.facts, tc.rung), nil)
 			l := w.learner(t)
 			for name, b := range tc.cases {
 				profile := l.adult

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
@@ -46,9 +47,11 @@ type canner interface {
 	Can(ctx context.Context, accountID string, right authz.Right, profileID string) (bool, error)
 }
 
-// WorkService is the stored works of the profiles: each work of a profile as
-// the device holds it, which api keeps while the storage of the profile's works
-// is on, reads no more of than its form, and gives to no AI provider. Each
+// WorkService is the stored works of the profiles: each work of a module's task
+// as the device holds it, which api keeps where the profile's consent names
+// stored works, reads no more of than its form, and gives to no AI provider. No
+// request erases one work: DeleteWork is "unimplemented", and the works go with
+// the profile. Each
 // request repeats by the state of the profile's works, with no idempotency key.
 type WorkService struct {
 	apiv1connect.UnimplementedWorkServiceHandler
@@ -62,8 +65,9 @@ func (s *Service) Works(db rpc.DB, rights canner) *WorkService {
 }
 
 // PutWork keeps the work of an attempt of the profile, in the place of the one
-// kept of it before, while the storage of the profile's works is on: a learning
-// request. The work is checked before anything is read of the attempt — its
+// the request names, where the profile's consent names stored works
+// (keepsWorks): a learning request. Another work kept by then, or none, is refused: the device reads it
+// and loses neither. The work is checked before anything is read of the attempt — its
 // size, then its form, which every stored work must have to go into the export
 // —, and kept as a StoredWork of the fields the contract names alone: a field
 // it does not name, which binary protobuf carries, is neither kept nor counted.
@@ -73,6 +77,12 @@ func (w *WorkService) PutWork(ctx context.Context, req *v1.PutWorkRequest) (*v1.
 	profileID := req.GetProfileId()
 	if _, err := s.learner(ctx, profileID); err != nil {
 		return nil, err
+	}
+	switch keeps, err := s.keepsWorks(ctx, profileID); {
+	case err != nil:
+		return nil, refused(ctx, err)
+	case !keeps:
+		return nil, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_IN_CONSENT)
 	}
 	work := req.GetWork()
 	if !store.CanonicalID(work.GetAttemptId()) {
@@ -85,19 +95,24 @@ func (w *WorkService) PutWork(ctx context.Context, req *v1.PutWorkRequest) (*v1.
 	if field := WorkMalformed(work); field != "" {
 		return nil, rpc.Malformed(field)
 	}
+	replaced, field := replacedOf(req)
+	if field != "" {
+		return nil, rpc.Malformed(field)
+	}
 	kind, err := s.workKind(ctx, profileID, work.GetAttemptId())
 	if err != nil {
 		return nil, refusedWork(ctx, err)
 	}
 	data, err := proto.Marshal(&v1.StoredWork{AttemptId: work.GetAttemptId(), History: work.GetHistory(),
-		Submissions: keptSubmissions(work.GetSubmissions()), Picture: work.GetPicture()})
+		Submissions: keptSubmissions(work.GetSubmissions()), Picture: work.GetPicture(), StatementWidth: work.GetStatementWidth()})
 	if err != nil {
 		return nil, rpc.Failed(ctx, err)
 	}
 	stored := store.Work{AttemptID: work.GetAttemptId(), Kind: kind, SizeBytes: size, StoredAt: s.clock(), Bytes: data}
 	caller, _ := rpc.CallerFrom(ctx)
-	err = store.WriteUnderAccount(ctx, s.db, caller.AccountID, func(tx pgx.Tx) error {
-		return store.PutWork(ctx, tx, caller.AccountID, profileID, stored)
+	err = store.WriteUnderAccount(ctx, s.db, caller.AccountID, func(tx pgx.Tx) (err error) {
+		stored.StoredAt, err = store.PutWork(ctx, tx, caller.AccountID, profileID, stored, replaced)
+		return err
 	})
 	if err != nil {
 		return nil, refusedWork(ctx, err)
@@ -105,9 +120,8 @@ func (w *WorkService) PutWork(ctx context.Context, req *v1.PutWorkRequest) (*v1.
 	return &v1.PutWorkResponse{Work: workInfo(stored)}, nil
 }
 
-// ListWorks is the profile's stored works, newest first, without their bytes:
-// a learning request, or an adult's action by can_manage. While the storage is
-// off there are none: switching it off erased them.
+// ListWorks is the profile's stored works, newest first, without their bytes: a
+// learning request, or an adult's action by can_manage.
 func (w *WorkService) ListWorks(ctx context.Context, req *v1.ListWorksRequest) (*v1.ListWorksResponse, error) {
 	if err := w.reader(ctx, req.GetProfileId(), req.GetAction()); err != nil {
 		return nil, err
@@ -150,62 +164,14 @@ func (w *WorkService) GetWork(ctx context.Context, req *v1.GetWorkRequest) (*v1.
 	return &v1.GetWorkResponse{Work: &work}, nil
 }
 
-// DeleteWork erases one stored work of the profile, by whoever decides the
-// storage of its works, as SetWorkStorage: an adult's action by can_manage, and
-// at a profile whose learner gave their own consent, the learner's learning
-// request, which is checked as every learning request is. Who decides is read
-// without a lock. The answer is "erased", of an attempt of the profile with no
-// work kept too; the work on the device stays.
-func (w *WorkService) DeleteWork(ctx context.Context, req *v1.DeleteWorkRequest) (*v1.DeleteWorkResponse, error) {
-	s := w.s
-	profileID := req.GetProfileId()
-	action := req.GetAction()
-	if err := w.reader(ctx, profileID, action); err != nil {
-		return nil, err
-	}
-	caller, _ := rpc.CallerFrom(ctx)
-	giver, err := store.WorkDecider(ctx, s.db, caller.AccountID, profileID)
-	if err != nil {
-		return nil, refusedWork(ctx, err)
-	}
-	switch learnerDecides := giver == store.GiverLearner; {
-	case learnerDecides && action == v1.Action_ACTION_ADULT:
-		return nil, rpc.Refuse(ctx, connect.CodePermissionDenied, v1.Cause_CAUSE_LEARNER_DECIDES)
-	case !learnerDecides && action == v1.Action_ACTION_LEARNING:
-		return nil, rpc.Refuse(ctx, connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
-	}
-	if !store.CanonicalID(req.GetAttemptId()) {
-		return nil, refused(ctx, store.ErrNotFound)
-	}
-	err = store.WriteUnderAccount(ctx, s.db, caller.AccountID, func(tx pgx.Tx) error {
-		there, err := store.AttemptOfProfile(ctx, tx, profileID, req.GetAttemptId())
-		switch {
-		case err != nil:
-			return err
-		case !there:
-			return store.ErrNotFound
-		}
-		return store.DeleteWork(ctx, tx, profileID, req.GetAttemptId())
-	})
-	if err != nil {
-		return nil, refusedWork(ctx, err)
-	}
-	return &v1.DeleteWorkResponse{}, nil
-}
-
 // reader checks the action of a request on the profile's works: a learning
-// request as every one is, but for the consent and the age — ListWorks, GetWork
-// and DeleteWork go while the profile waits for its consent or its age, as the
-// learner's ExportProfile goes, since app builds the export by them —, and an
-// adult's by can_manage, which the checks before it do not hold.
+// request as every one is, and an adult's by can_manage, which the checks
+// before it do not hold.
 func (w *WorkService) reader(ctx context.Context, profileID string, action v1.Action) error {
 	switch action {
 	case v1.Action_ACTION_LEARNING:
-		caller, _ := rpc.CallerFrom(ctx)
-		if _, err := store.LearnerOf(ctx, w.s.db, caller.AccountID, profileID); err != nil {
-			return refused(ctx, err)
-		}
-		return nil
+		_, err := w.s.learner(ctx, profileID)
+		return err
 	case v1.Action_ACTION_ADULT:
 		caller, _ := rpc.CallerFrom(ctx)
 		can, err := w.rights.Can(ctx, caller.AccountID, authz.CanManage, profileID)
@@ -270,8 +236,8 @@ func workSize(work *v1.StoredWork) int64 {
 // WorkMalformed is the field of the work whose form the contract refuses, or
 // none: its history a JSON array and each context a JSON object, in UTF-8, so
 // that the export writes them as the JSON they are; each count of the history's
-// events not below zero, as the export's schema asks; and its picture a PNG by
-// its signature. Nothing more is read of them.
+// events not below zero, as the export's schema asks; its picture a PNG by its
+// signature; and the width of its statement not below zero. Nothing more is read of them.
 func WorkMalformed(work *v1.StoredWork) string {
 	if !jsonOf(work.GetHistory(), '[') {
 		return "history"
@@ -286,6 +252,9 @@ func WorkMalformed(work *v1.StoredWork) string {
 	}
 	if !bytes.HasPrefix(work.GetPicture(), pngSignature) {
 		return "picture"
+	}
+	if work.GetStatementWidth() < 0 {
+		return "statement_width"
 	}
 	return ""
 }
@@ -312,13 +281,35 @@ func workInfo(work store.Work) *v1.StoredWorkInfo {
 		SizeBytes: work.SizeBytes}
 }
 
-// refusedWork answers what a request on the works met: the storage off, a work
-// whose kind cannot be told — its version out of the window, with no work kept
-// of it before —, or what every request on an attempt meets.
+// replacedOf is the work the request takes the place of, nil when it names none
+// and none's absence either, as a build from before the field does; and the
+// field that is malformed, or none.
+func replacedOf(req *v1.PutWorkRequest) (*store.Replaced, string) {
+	switch by := req.GetReplaces().(type) {
+	case *v1.PutWorkRequest_ReplacesStoredAt:
+		at := by.ReplacesStoredAt
+		if at.CheckValid() != nil || at.AsTime().IsZero() {
+			return nil, "replaces_stored_at"
+		}
+		// The database keeps microseconds, and so did what a build before this
+		// rule gave in nanoseconds.
+		return &store.Replaced{StoredAt: at.AsTime().Truncate(time.Microsecond)}, ""
+	case *v1.PutWorkRequest_ReplacesNone:
+		if !by.ReplacesNone {
+			return nil, "replaces_none"
+		}
+		return &store.Replaced{}, ""
+	}
+	return nil, ""
+}
+
+// refusedWork answers what a request on the works met: another work kept than
+// the one it takes the place of, a work whose kind cannot be told — its version
+// out of the window, with no work kept of it before —, or what every request on an attempt meets.
 func refusedWork(ctx context.Context, err error) error {
 	switch {
-	case errors.Is(err, store.ErrStorageOff):
-		return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_STORAGE_OFF)
+	case errors.Is(err, store.ErrWorkChanged):
+		return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_WORK_CHANGED)
 	case errors.Is(err, errNoKind):
 		return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_VERSION_NOT_GIVEN)
 	}

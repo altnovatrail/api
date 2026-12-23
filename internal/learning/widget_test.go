@@ -110,3 +110,37 @@ func TestTheOpenViewOfAnInteractiveLessonClosesTheKeysOfItsScenes(t *testing.T) 
 		t.Errorf("the open view of the lesson holds the key of its scene: %s", view)
 	}
 }
+
+// A lesson by stages is listed with the stages its learner counts: with no run,
+// how many alone; with its run open, the one it goes on at too.
+func TestALessonByStagesIsListedWithThem(t *testing.T) {
+	t.Parallel()
+
+	const id = "example/with-lessons"
+	w := widgetWorld(t, id, &packagestest.Entry{Pkg: packagestest.Example(t, "with-lessons"), Release: "v0.2.0"})
+	l := w.learner(t)
+	listed := func() (*v1.ModuleLesson, []*v1.ModuleLesson) {
+		t.Helper()
+		res, err := w.learning.ListLessons(l.ctx, &v1.ListLessonsRequest{ProfileId: l.child, ModuleId: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range res.GetLessons() {
+			if m.GetLesson() == id+"/lesson/posts-on-a-fence" {
+				return m, res.GetLessons()
+			}
+		}
+		t.Fatalf("the lessons = %v, want posts-on-a-fence among them", res.GetLessons())
+		return nil, nil
+	}
+	before, all := listed()
+	if before.GetStages() == 0 || before.GetStage() != 0 {
+		t.Errorf("before a run: stage %d of %d, want its stages and none open; the lessons %v", before.GetStage(), before.GetStages(), all)
+	}
+	if _, err := w.learning.OpenLesson(l.ctx, &v1.OpenLessonRequest{ProfileId: l.child, ChoiceId: w.lessonChoiceOf(t, l.child, id, "posts-on-a-fence")}); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := listed(); after.GetStage() != 1 || after.GetStages() != before.GetStages() {
+		t.Errorf("in its run: stage %d of %d, want the first of %d", after.GetStage(), after.GetStages(), before.GetStages())
+	}
+}

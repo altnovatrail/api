@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/altnovatrail/api/internal/debug"
+	"github.com/altnovatrail/api/internal/legal"
 	"github.com/altnovatrail/api/internal/quota"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
@@ -272,7 +273,15 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, profileID string, categ
 	if observed != nil {
 		kept, _ = proto.Marshal(observed)
 	}
-	id, err := store.Submit(ctx, tx, profileID, h.row.ID, written, kept, wrong, now)
+	// The language of the task is kept only where the consent names it.
+	language := string(h.spoken.Language)
+	switch ok, err := s.covers(ctx, tx, profileID, legal.TaskLanguage); {
+	case err != nil:
+		return nil, store.KeyTarget{}, err
+	case !ok:
+		language = ""
+	}
+	id, err := store.Submit(ctx, tx, profileID, h.row.ID, written, kept, language, wrong, now)
 	if err != nil {
 		return nil, store.KeyTarget{}, err
 	}
@@ -337,8 +346,7 @@ type sending struct {
 
 // sent checks the submission's form on the attempt h, before anything is
 // called: the work goes when AI reads a
-// slot, and only then, as the crop of a sheet in PNG — the boxes of a workbook
-// page, which no task is solved on, are refused —; and every tap must be of a
+// slot, and only then, as the crop of a sheet in PNG; and every tap must be of a
 // slot bound choice, in order and once, but the one option of the answer
 // options tapped with no work, which goes alone. On the last answer, last, a
 // tap of the task's one slot takes only one of the options left. act is the

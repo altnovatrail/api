@@ -183,8 +183,8 @@ func (w *world) person(t *testing.T, uid string) person {
 		t.Fatal(err)
 	}
 	err := w.pool.QueryRow(t.Context(), `INSERT INTO profiles
-		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false) RETURNING id`, p.accountID).Scan(&p.profileID)
+		(account_id, owner, pseudonym, age_category, country, voicing_enabled)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false) RETURNING id`, p.accountID).Scan(&p.profileID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,8 +373,8 @@ func TestADeactivatedAccountOrProfileGoesOnlyWhereOpen(t *testing.T) {
 	p := w.person(t, "uid-paused")
 	var child string
 	if err := w.pool.QueryRow(t.Context(), `INSERT INTO profiles
-		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing, deactivated_at)
-		VALUES ($1, false, 'Fox', 'under_13', 'US', false, 'self', false, now()) RETURNING id`, p.accountID).Scan(&child); err != nil {
+		(account_id, owner, pseudonym, age_category, country, voicing_enabled, deactivated_at)
+		VALUES ($1, false, 'Fox', 'under_13', 'US', false, now()) RETURNING id`, p.accountID).Scan(&child); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.rights.WriteOwner(t.Context(), p.accountID, child); err != nil {
@@ -643,7 +643,7 @@ func TestALearningRequestNeedsItsConsent(t *testing.T) {
 	}
 	// A learner who consents themselves in a country whose age rose above the one
 	// the category was given by gives the age again first.
-	if _, err := w.pool.Exec(t.Context(), `UPDATE profiles SET age_category = 'from_consent_to_18', country = 'AT', owner = false, ask_before_showing = true
+	if _, err := w.pool.Exec(t.Context(), `UPDATE profiles SET age_category = 'from_consent_to_18', country = 'AT', owner = false
 		WHERE id = $1`, p.profileID); err != nil {
 		t.Fatal(err)
 	}

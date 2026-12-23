@@ -10,7 +10,6 @@ import (
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/altnovatrail/api/internal/authz"
 	"github.com/altnovatrail/api/internal/consentage"
 	"github.com/altnovatrail/api/internal/legal"
 	"github.com/altnovatrail/api/internal/rpc"
@@ -167,7 +166,8 @@ func (s *Service) CancelChildConsent(ctx context.Context, req *v1.CancelChildCon
 // current version of teen-consent, and at a profile whose parent's consent
 // awaits it, in that consent's place: a profile below the age of digital
 // consent, whose consent an adult gives, is CAUSE_ADULT_NEEDED. A consent given
-// already is the answer, as a repeat's.
+// already is the answer, as a repeat's, unless a later version of the text asks
+// it anew: it is then given to the current one, in the place of the one before.
 func (s *Service) GiveOwnConsent(ctx context.Context, req *v1.GiveOwnConsentRequest) (*v1.GiveOwnConsentResponse, error) {
 	caller, _ := rpc.CallerFrom(ctx)
 	var p store.Profile
@@ -177,13 +177,20 @@ func (s *Service) GiveOwnConsent(ctx context.Context, req *v1.GiveOwnConsentRequ
 			return err
 		}
 		asked := c.Giver == store.GiverLearner && c.State == store.ConsentWaiting || c.AwaitsOwn()
+		current, anew := s.asked(c, s.now())
+		// A repeat of the consent given to the version before is that consent.
+		anew = anew && c.Giver == store.GiverLearner && req.GetText().GetVersion() != c.TextVersion
 		switch {
 		case c.Giver != store.GiverLearner && !c.AwaitsOwn():
 			return adultNeeded(ctx)
-		case asked && !s.texts.On(s.now()).NamesOne(req.GetText(), legal.TeenConsent):
+		case (asked || anew) && !s.texts.On(s.now()).NamesOne(req.GetText(), legal.TeenConsent):
 			return textNotCurrent(ctx)
 		case asked:
 			if _, err := store.GiveOwnConsent(ctx, tx, c, textVersion(req.GetText())); err != nil {
+				return err
+			}
+		case anew:
+			if err := store.RenewConsent(ctx, tx, c, current); err != nil {
 				return err
 			}
 		}
@@ -290,85 +297,9 @@ func (s *Service) RestateAge(ctx context.Context, req *v1.RestateAgeRequest) (*v
 		})
 }
 
-// SetWorkStorage switches the storage of the learner's works on the server on
-// or off: an adult with can_manage, as the action ADULT, or, at a profile whose
-// learner consents themselves, the learner alone, as the action LEARNING — the
-// other is CAUSE_LEARNER_DECIDES or CAUSE_ADULT_NEEDED. Switching on names the
-// current version of storage-consent and needs the profile's consent; switching
-// off records when, even while it waits. A learner who switches on what an
-// adult did gives their own consent in its place. A state that holds already is
-// the answer, as a repeat's.
-func (s *Service) SetWorkStorage(ctx context.Context, req *v1.SetWorkStorageRequest) (*v1.SetWorkStorageResponse, error) {
-	action := req.GetAction()
-	if action != v1.Action_ACTION_ADULT && action != v1.Action_ACTION_LEARNING {
-		return nil, rpc.Malformed("action")
-	}
-	caller, _ := rpc.CallerFrom(ctx)
-	if action == v1.Action_ACTION_ADULT {
-		can, err := s.rights.Can(ctx, caller.AccountID, authz.CanManage, req.GetProfileId())
-		switch {
-		case err != nil:
-			return nil, rpc.Failed(ctx, err)
-		case !can:
-			return nil, rpc.Refuse(ctx, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
-		}
-	}
-	var p store.Profile
-	err := store.WriteUnderAccount(ctx, s.db, caller.AccountID, func(tx pgx.Tx) error {
-		c, err := s.consentOf(ctx, tx, caller.AccountID, req.GetProfileId())
-		if err != nil {
-			return err
-		}
-		learnerDecides := c.Giver == store.GiverLearner
-		switch {
-		case learnerDecides && action == v1.Action_ACTION_ADULT:
-			return rpc.Refuse(ctx, connect.CodePermissionDenied, v1.Cause_CAUSE_LEARNER_DECIDES)
-		case !learnerDecides && action == v1.Action_ACTION_LEARNING:
-			return adultNeeded(ctx)
-		}
-		// Switching it off is a consent's withdrawal, open to a deactivated
-		// profile; switching it on is not.
-		if req.GetEnabled() {
-			switch off, err := store.Deactivated(ctx, tx, caller.AccountID, c.ProfileID); {
-			case err != nil:
-				return err
-			case off:
-				return store.ErrDeactivated
-			}
-		}
-		giver, on, err := store.WorkStorageOn(ctx, tx, c.ProfileID)
-		if err != nil {
-			return err
-		}
-		now := s.now().UTC().Truncate(time.Microsecond)
-		switch {
-		case !req.GetEnabled() && on:
-			err = store.SwitchWorkStorageOff(ctx, tx, c.ProfileID, now)
-		case !req.GetEnabled():
-		case s.need(c, now) != v1.ConsentNeed_CONSENT_NEED_NONE:
-			return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
-		case on && giver == c.Giver:
-		case !s.texts.On(now).NamesOne(req.GetText(), legal.StorageConsent):
-			return textNotCurrent(ctx)
-		default:
-			err = store.SwitchWorkStorageOn(ctx, tx, c.ProfileID, c.Giver, textVersion(req.GetText()), now)
-		}
-		if err != nil {
-			return err
-		}
-		p, err = store.ProfileWithConsent(ctx, tx, caller.AccountID, c.ProfileID)
-		return err
-	})
-	if err != nil {
-		return nil, refusedProfile(ctx, err)
-	}
-	return &v1.SetWorkStorageResponse{Profile: s.profile(p)}, nil
-}
-
 // consentOf is the consent of the account's profile, held, or ErrNoProfile: a
 // profile has a consent always. The profile is held first, as its deletion
-// holds it, since SetWorkStorage and RestateAge change the profile after the
-// consent.
+// holds it, since RestateAge changes the profile after the consent.
 func (s *Service) consentOf(ctx context.Context, tx pgx.Tx, accountID, profileID string) (store.Consent, error) {
 	if !store.CanonicalID(profileID) {
 		return store.Consent{}, store.ErrNoProfile

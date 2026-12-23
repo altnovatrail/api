@@ -187,6 +187,63 @@ func sameSet(got []string, want ...string) bool {
 	return len(got) == len(want) && !slices.ContainsFunc(want, func(v string) bool { return !slices.Contains(got, v) })
 }
 
+// Without AI the third rung is the simpler case behind the platform's lead-in,
+// both in the text language of each request, whichever way the words are
+// asked; the third rung of an item with no simpler case has no lead-in.
+func TestTheSimplerCaseIsLedInInTheTextLanguage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		russian = "Сначала попробуй похожую задачу попроще: Что больше, два десятка или один десяток?"
+		lead    = "Сначала попробуй"
+	)
+	w := translatedWorldOf(t, gate(t, "", config.RungFull), nil)
+	l := w.learner(t)
+	submit := func(attempt string, first, second string) {
+		t.Helper()
+		if _, err := w.attempts.SubmitWork(l.ctx, &v1.SubmitWorkRequest{ProfileId: l.child, AttemptId: attempt, IdempotencyKey: uuid.NewString(),
+			TappedChoices: []*v1.TappedChoice{tap(1, 1, first), tap(2, 1, second)}, TextLanguage: "ru"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := w.beginOn(t, l, l.child, "pairs", "ru").GetAttemptId()
+	for range 3 {
+		submit(a, "12", "30")
+	}
+	// Each submission keeps the language the task was read in.
+	var languages []string
+	if err := w.pool.QueryRow(t.Context(), `SELECT array_agg(text_language) FROM submissions WHERE attempt_id = $1`, a).Scan(&languages); err != nil ||
+		!slices.Equal(languages, []string{"ru", "ru", "ru"}) {
+		t.Errorf("the languages of the submissions = %q, %v; want Russian three times", languages, err)
+	}
+	wrong := int32(3)
+	words, err := w.attempts.GetRungWords(l.ctx, &v1.GetRungWordsRequest{ProfileId: l.child, AttemptId: a,
+		IdempotencyKey: uuid.NewString(), WrongAnswers: &wrong, TextLanguage: "ru"})
+	if err != nil || words.GetRung() != 3 || words.GetWords() != russian {
+		t.Errorf("the third rung's words in Russian = %v, %v; want %q", words, err, russian)
+	}
+	// The attempt keeps them in Russian; each request reads them in its own language.
+	for language, want := range map[string]string{"ru": russian, "en": simplerCase} {
+		hint, err := w.attempts.GetHint(l.ctx, &v1.GetHintRequest{ProfileId: l.child, AttemptId: a, TextLanguage: language})
+		if err != nil || hint.GetRung().GetWords() != want {
+			t.Errorf("the hint in %s = %v, %v; want %q", language, hint, err, want)
+		}
+		open, err := w.learning.GetOpenAttempt(l.ctx, &v1.GetOpenAttemptRequest{ProfileId: l.child, AttemptId: a, ScreenLanguage: language})
+		if err != nil || open.GetAttempt().GetRung().GetWords() != want {
+			t.Errorf("the open attempt's rung in %s = %v, %v; want %q", language, open.GetAttempt().GetRung(), err, want)
+		}
+	}
+
+	b := w.beginOn(t, l, l.child, "pairs", "ru").GetAttemptId()
+	for range 3 {
+		submit(b, "21", "13")
+	}
+	hint, err := w.attempts.GetHint(l.ctx, &v1.GetHintRequest{ProfileId: l.child, AttemptId: b, TextLanguage: "ru"})
+	if err != nil || !cyrillic(hint.GetRung().GetWords()) || strings.Contains(hint.GetRung().GetWords(), lead) {
+		t.Errorf("the third rung of an item with no simpler case = %v, %v; want the second's text with no lead-in", hint, err)
+	}
+}
+
 // The leading question a hint gives comes in the text language of the request,
 // and so do the lessons: their titles in the list, and the open view of the
 // lesson a run leads.

@@ -6,8 +6,6 @@ import (
 
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
-
-	"github.com/altnovatrail/api/internal/legal"
 )
 
 // deactivatedOn is the day the tests deactivate on, and dueOn the day 12 months
@@ -87,25 +85,17 @@ func TestAnAccountIsDeactivatedAndReturned(t *testing.T) {
 			_, err := w.client.ReactivateProfile(ctx, &v1.ReactivateProfileRequest{ProfileId: child})
 			return err
 		},
-		"switching the storage of works on": func() error {
-			_, err := w.client.SetWorkStorage(ctx, &v1.SetWorkStorageRequest{ProfileId: owner, Action: v1.Action_ACTION_ADULT,
-				Enabled: true, Text: w.texts.On(time.Now()).Refs(legal.StorageConsent)[0]})
-			return err
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			refusedAs(t, call(), connect.CodeFailedPrecondition, v1.Cause_CAUSE_DEACTIVATED)
 		})
 	}
-	// Open: the export, and switching the storage off.
+	// Open: the export.
 	if _, err := w.client.ExportAccount(ctx, &v1.ExportAccountRequest{}); err != nil {
 		t.Errorf("ExportAccount = %v, want it open", err)
 	}
 	if _, err := w.client.ExportProfile(ctx, &v1.ExportProfileRequest{ProfileId: child}); err != nil {
 		t.Errorf("ExportProfile = %v, want it open", err)
-	}
-	if _, err := w.client.SetWorkStorage(ctx, &v1.SetWorkStorageRequest{ProfileId: owner, Action: v1.Action_ACTION_ADULT}); err != nil {
-		t.Errorf("switching the storage off = %v, want it open", err)
 	}
 
 	_, err = w.client.ReactivateAccount(w.stale(t, "uid-owner"), &v1.ReactivateAccountRequest{})

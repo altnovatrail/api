@@ -1,6 +1,7 @@
 package learning
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/altnovatrail/api/internal/debug"
+	"github.com/altnovatrail/api/internal/legal"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
 )
@@ -95,7 +97,8 @@ func (s *Service) holdPaper(ctx context.Context, tx pgx.Tx, profileID, attemptID
 	return s.paperOpen(ctx, tx, profileID, row, now)
 }
 
-// paperOpen is row, held in tx, checked as holdPaper checks it.
+// paperOpen is row, held in tx, checked as holdPaper checks it: with a page of
+// the learner's own, a photo, only while the profile's consent names it.
 func (s *Service) paperOpen(ctx context.Context, tx pgx.Tx, profileID string, row store.Attempt, now time.Time) (store.Attempt, error) {
 	switch {
 	case row.CloseReason != nil:
@@ -107,6 +110,12 @@ func (s *Service) paperOpen(ctx context.Context, tx pgx.Tx, profileID string, ro
 			return store.Attempt{}, err
 		}
 		return store.Attempt{}, rpc.Keep(refused(ctx, &closedError{reason: closeAbandoned}))
+	}
+	switch sheet, err := store.OnSheet(ctx, tx, profileID, row.ID); {
+	case err != nil:
+		return store.Attempt{}, err
+	case !sheet:
+		return row, s.named(ctx, tx, profileID, legal.PagePhotos)
 	}
 	return row, nil
 }
@@ -188,7 +197,7 @@ func (a *AttemptService) submitPaper(ctx context.Context, req *v1.SubmitWorkRequ
 			}
 			// An answer of the contract always marshals.
 			written, _ := proto.Marshal(answer)
-			id, err := store.Submit(ctx, tx, profileID, row.ID, written, nil, answer.GetWrongAnswers() > int32(row.WrongAnswers), now)
+			id, err := store.Submit(ctx, tx, profileID, row.ID, written, nil, "", answer.GetWrongAnswers() > int32(row.WrongAnswers), now)
 			if err != nil {
 				return nil, store.KeyTarget{}, err
 			}
@@ -361,7 +370,7 @@ func checkOf(checked tutor.PaperChecked) *paperv1.Check {
 	c := &paperv1.Check{TutorWords: checked.TutorWords, Hints: checked.Hints}
 	for _, s := range checked.Slots {
 		slot := &paperv1.SlotCheck{Task: int32(s.Task), Verdict: s.Verdict, Confidence: s.Confidence, Read: s.Read, ReadBox: s.ReadBox,
-			Assumptions: s.Assumptions, Solution: s.Solution, Answer: s.Answer}
+			Assumptions: s.Assumptions, Solution: s.Solution, Answer: s.Answer, Reason: s.Reason, Printed: s.Printed}
 		for _, e := range s.Errors {
 			slot.Errors = append(slot.Errors, &paperv1.CheckError{Box: e.Box, Where: e.Where, Kind: e.Kind, Note: e.Note})
 		}
@@ -426,7 +435,8 @@ func blank(slots []tutor.SlotChecked) bool {
 
 // slotVerdict is the verdict of the answer slot of the task of s, by the
 // Check's verdict of it: "correct" is correct and "incorrect" not yet, each with
-// the value read; "unreadable" is unreadable, illegible; and with no answer yet
+// the value read; "unreadable" is unreadable, by the Check's reason, illegible
+// when it gave none; and with no answer yet
 // a mistake is not yet, at the first mistake, a solution read with none is so
 // far correct, and nothing read is unreadable, blank, with no box. The slot
 // stands at the box of what was read.
@@ -438,7 +448,7 @@ func slotVerdict(s tutor.SlotChecked) *v1.AnswerSlotVerdict {
 	case s.Verdict == checkIncorrect:
 		v.Verdict = string(verdict.NotYet)
 	case s.Verdict == checkUnreadable:
-		v.Verdict, v.Reason = string(verdict.Unreadable), string(verdict.Illegible)
+		v.Verdict, v.Reason = string(verdict.Unreadable), cmp.Or(s.Reason, string(verdict.Illegible))
 	case len(s.Errors) > 0:
 		v.Verdict = string(verdict.NotYet)
 		if box := s.Errors[0].Box; box != nil {

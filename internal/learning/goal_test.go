@@ -143,6 +143,9 @@ func TestAnAdultSetsReplacesAndRemovesTheGoal(t *testing.T) {
 
 	w := areasWorld(t)
 	l := w.learner(t)
+	// The clock stands at a second's last millisecond: every time of a request is its whole second,
+	// and no request falls into the next.
+	w.clock.set(time.Now().Truncate(time.Second).Add(999 * time.Millisecond))
 	if got := w.profileIn(t, l, l.child); got.GetGoal() != nil || got.GetGoalEnds() != nil {
 		t.Fatalf("a new profile's goal = %v and ends %v, want none", got.GetGoal(), got.GetGoalEnds())
 	}
@@ -171,16 +174,15 @@ func TestAnAdultSetsReplacesAndRemovesTheGoal(t *testing.T) {
 	appended := 0
 	for _, step := range steps {
 		w.clock.move(time.Minute)
-		before := w.clock.now().Unix()
+		at := w.clock.now()
 		if step.name == "removed" {
-			removedAt = w.clock.now()
+			removedAt = at
 		}
 		got, err := w.setGoal(l, l.child, step.items...)
 		if err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
-		after := w.clock.now().Unix()
-		want := step.goal(time.Unix(before, 0))
+		want := step.goal(at)
 		var ends []string
 		if step.ends != nil {
 			ends = step.ends()
@@ -196,8 +198,8 @@ func TestAnAdultSetsReplacesAndRemovesTheGoal(t *testing.T) {
 			t.Fatalf("%s: the log holds %d goal sets, want %d", step.name, len(sets), step.sets)
 		}
 		// A goal set appended is at the request's time, in whole seconds.
-		if at := sets[len(sets)-1].PracticeTime; len(sets) > appended && (at < before || at > after) {
-			t.Errorf("%s: the goal set at %d, want between %d and %d", step.name, at, before, after)
+		if set := sets[len(sets)-1].PracticeTime; len(sets) > appended && set != at.Unix() {
+			t.Errorf("%s: the goal set at %d, want %d", step.name, set, at.Unix())
 		}
 		appended = len(sets)
 		if now := w.goalNow(t, l.child); !slices.Equal(now, step.want) {

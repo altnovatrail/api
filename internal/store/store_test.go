@@ -45,8 +45,8 @@ func mark(t *testing.T, pool *pgxpool.Pool, id string) {
 // profile writes the owner's profile of an account in tx.
 func profile(ctx context.Context, tx pgx.Tx, accountID string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO profiles
-		(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-		VALUES ($1, true, 'Owl', 'adult', 'US', false, 'self', false)`, accountID)
+		(account_id, owner, pseudonym, age_category, country, voicing_enabled)
+		VALUES ($1, true, 'Owl', 'adult', 'US', false)`, accountID)
 	return err
 }
 
@@ -263,27 +263,16 @@ func TestTheSchemaRefuses(t *testing.T) {
 			_, err := pool.Exec(ctx, `UPDATE accounts SET utc_offset_minutes = 855 WHERE id = $1`, id)
 			return err
 		}, "23514"},
-		{"an adult that asks before showing", func(ctx context.Context, pool *pgxpool.Pool, id string) error {
-			_, err := pool.Exec(ctx, `INSERT INTO profiles
-				(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-				VALUES ($1, false, 'Owl', 'adult', 'US', false, 'self', true)`, id)
-			return err
-		}, "23514"},
 		{"an owner who is a child", func(ctx context.Context, pool *pgxpool.Pool, id string) error {
 			_, err := pool.Exec(ctx, `INSERT INTO profiles
-				(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-				VALUES ($1, true, 'Owl', 'under_13', 'US', true, 'by_steps', true)`, id)
+				(account_id, owner, pseudonym, age_category, country, voicing_enabled)
+				VALUES ($1, true, 'Owl', 'under_13', 'US', true)`, id)
 			return err
 		}, "23514"},
 		{"a country that is no code", func(ctx context.Context, pool *pgxpool.Pool, id string) error {
 			_, err := pool.Exec(ctx, `INSERT INTO profiles
-				(account_id, owner, pseudonym, age_category, country, voicing_enabled, default_mode, ask_before_showing)
-				VALUES ($1, true, 'Owl', 'adult', 'usa', false, 'self', false)`, id)
-			return err
-		}, "23514"},
-		{"a learner's consent with the code of a parent's request", func(ctx context.Context, pool *pgxpool.Pool, id string) error {
-			_, err := pool.Exec(ctx, `INSERT INTO consents (account_id, subject, state, age_category, country, giver, request_code)
-				VALUES ($1, 'child', 'waiting', 'from_consent_to_18', 'US', 'learner', 'ABCDE-FGHJK')`, id)
+				(account_id, owner, pseudonym, age_category, country, voicing_enabled)
+				VALUES ($1, true, 'Owl', 'adult', 'usa', false)`, id)
 			return err
 		}, "23514"},
 		{"a module of no ID", func(ctx context.Context, pool *pgxpool.Pool, id string) error {
