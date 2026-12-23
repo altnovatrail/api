@@ -150,6 +150,8 @@ func (s *Service) moduleLesson(ctx context.Context, tx pgx.Tx, profileID string,
 	id := lessonID(pkg.View.Manifest.ID, lesson.ID)
 	m := &v1.ModuleLesson{Lesson: id, Title: string(spoken.View.Lessons[lesson.ID].Title), Segments: int32(len(lesson.Segments)), State: v1.LessonState_LESSON_STATE_NEW,
 		Tier: lessonTier(pkg.View.SkillTiers, lesson.Skills)}
+	stages := stagesOf(lesson)
+	m.Stages = int32(stages.count)
 	if lesson.Technique != nil {
 		m.Technique = string(*lesson.Technique)
 	}
@@ -164,6 +166,8 @@ func (s *Service) moduleLesson(ctx context.Context, tx pgx.Tx, profileID string,
 	if runPkg, ok := s.set.Packages[formatv0.Digest(r.PackageDigest)]; ok {
 		if runLesson, ok := lessonOf(runPkg, id); ok {
 			m.Segments = int32(len(runLesson.Segments))
+			stages = stagesOf(runLesson)
+			m.Stages = int32(stages.count)
 		}
 	}
 	ended, err := store.EndedSegments(ctx, tx, profileID, r.ID)
@@ -171,7 +175,69 @@ func (s *Service) moduleLesson(ctx context.Context, tx pgx.Tx, profileID string,
 		return nil, err
 	}
 	m.EndedSegments = places(ended)
+	m.Stage = int32(stages.after(ended))
 	return m, nil
+}
+
+// stages is the stages of a lesson that goes by them: how many it has, and the
+// stage, from 1, each of its segments begins at. Of a lesson that goes by its
+// segments, the zero stages.
+type stages struct {
+	count  int
+	begins []int
+}
+
+// stagesOf is the stages of lesson as app shows them: those of the steps of its
+// interactive segments and, for its tasks, the stage of practice, each counted
+// where it first comes. A lesson with no interactive segment, or with an
+// explanation or a worked example, goes by its segments.
+func stagesOf(lesson formatv0.Lesson) stages {
+	const practice formatv0.WalkthroughStepStage = "practice"
+	var seen []formatv0.WalkthroughStepStage
+	place := func(stage formatv0.WalkthroughStepStage) int {
+		if !slices.Contains(seen, stage) {
+			seen = append(seen, stage)
+		}
+		return slices.Index(seen, stage) + 1
+	}
+	var s stages
+	walks := false
+	for _, segment := range lesson.Segments {
+		switch {
+		case segment.Interactive != nil:
+			walks = true
+			begins := 0
+			for _, step := range segment.Interactive.Walkthrough.Steps {
+				if at := place(step.Stage); begins == 0 {
+					begins = at
+				}
+			}
+			s.begins = append(s.begins, begins)
+		case segment.Task != nil:
+			s.begins = append(s.begins, place(practice))
+		default:
+			return stages{}
+		}
+	}
+	if !walks {
+		return stages{}
+	}
+	s.count = len(seen)
+	return s
+}
+
+// after is the stage a run goes on at once the segments at places ended have
+// ended: the stage the segment after the last of them begins at, the last stage
+// when none is after it; 0 for a lesson that goes by its segments.
+func (s stages) after(ended []int) int {
+	next := 0
+	for _, p := range ended {
+		next = max(next, p)
+	}
+	if next >= len(s.begins) {
+		return s.count
+	}
+	return s.begins[next]
 }
 
 // lessonTier is the least of the tiers of skills, so that a lesson stands at the
