@@ -578,7 +578,7 @@ func TestTheTextsSayWhatIsNew(t *testing.T) {
 		t.Errorf("before the day the news = %v, want none", news)
 	}
 	en, ru := give("2026-12-18T12:00:00Z", "en")[legal.ParentConsent].GetNews(), give("2026-12-18T12:00:00Z", "ru")[legal.ParentConsent].GetNews()
-	if len(en) == 0 || len(en) != len(ru) || en[0].GetVersion() != 3 || en[0].GetTitle() != "Photos of pages" || ru[0].GetTitle() != "Фото страниц" ||
+	if len(en) == 0 || len(en) != len(ru) || en[0].GetVersion() != 3 || en[0].GetTitle() != "Works kept on our server" || ru[0].GetTitle() != "Работы хранятся на сервере" ||
 		en[0].GetText() == "" {
 		t.Errorf("the news = %v and %v, want version 3's in both languages", en, ru)
 	}

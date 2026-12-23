@@ -79,9 +79,9 @@ var (
 // method with a rule on a server built without its service's handler, as a
 // test builds one, answers unimplemented once its checks let it through.
 //
-// Eleven methods take one of two rights, by who asks: the export of a profile
-// and the listing and reading of a stored work are the learner's can_learn or the adult's can_manage, and the skill map, the
-// cognitive map, its history, the indicators, the portrait's letter, read and
+// Ten methods take one of two rights, by who asks: the listing and the reading
+// of a stored work are the learner's can_learn or the adult's can_manage, and
+// the skill map, the cognitive map, its history, the indicators, the portrait's letter, read and
 // written, the preview of the goal and the share of the quota the learner's
 // can_learn or the adult's can_view. The cognitive map, its history, the
 // indicators, the letter and the preview of the goal are asActed: the checks
@@ -106,7 +106,7 @@ var methods = map[string]rule{
 	apiv1connect.AccountServiceSetHintModeProcedure:         toLearn,
 	apiv1connect.AccountServiceDeleteProfileProcedure:       deleting.deactivated(goes),
 	apiv1connect.AccountServiceDeleteAccountProcedure:       freshly.deactivated(goes),
-	apiv1connect.AccountServiceExportProfileProcedure:       toLearn.deactivated(goes),
+	apiv1connect.AccountServiceExportProfileProcedure:       toManage.deactivated(goes),
 	apiv1connect.AccountServiceExportAccountProcedure:       ofAccount.deactivated(goes),
 	apiv1connect.AccountServiceCheckOwnKeyProcedure:         toManage,
 	apiv1connect.AccountServiceListOwnKeyProvidersProcedure: toManage,

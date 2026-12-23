@@ -376,11 +376,6 @@ func TestAParentsConsentStandsUntilTheLearnerWhoReachedTheAgeGivesTheirOwn(t *te
 			p.GetConsent().GetMethod() == v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT
 	}
 	child := w.childProfile(t, ctx, w.askChild(t, ctx, "k-child", 12, "US").GetConsentId())
-	exportOwn := func(profileID string) error {
-		_, err := w.client.ExportProfile(ctx, &v1.ExportProfileRequest{ProfileId: profileID, Action: v1.Action_ACTION_LEARNING})
-		return err
-	}
-	refusedAs(t, exportOwn(child.GetProfileId()), connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
 	// The storage of works, asked on its own before, which the parent consented to.
 	if _, err := w.pool.Exec(ctx, `INSERT INTO work_storage_consents (profile_id, giver, text_version, on_at) VALUES ($1, 'parent', 1, now())`,
 		child.GetProfileId()); err != nil {
@@ -396,9 +391,16 @@ func TestAParentsConsentStandsUntilTheLearnerWhoReachedTheAgeGivesTheirOwn(t *te
 	if n := w.count(t, "child_consent_records"); n != 0 {
 		t.Errorf("minimal records = %d, want none: the parent's consent stands", n)
 	}
-	// Before they decide, the learner may take their data with them.
-	if err := exportOwn(child.GetProfileId()); err != nil {
-		t.Errorf("the export of a learner whose own consent is awaited = %v", err)
+	// Before they decide, an adult may save a copy, and the learner exports nothing.
+	for action, want := range map[v1.Action]v1.Cause{v1.Action_ACTION_ADULT: v1.Cause_CAUSE_UNSPECIFIED, v1.Action_ACTION_LEARNING: v1.Cause_CAUSE_ADULT_NEEDED} {
+		_, err := w.client.ExportProfile(ctx, &v1.ExportProfileRequest{ProfileId: child.GetProfileId(), Action: action})
+		if want == v1.Cause_CAUSE_UNSPECIFIED {
+			if err != nil {
+				t.Errorf("an adult's export of a learner whose own consent is awaited = %v", err)
+			}
+			continue
+		}
+		refusedAs(t, err, connect.CodePermissionDenied, want)
 	}
 	if p, err := restate("k-2", child.GetProfileId(), 17); err != nil || !awaits(p) {
 		t.Errorf("RestateAge to 17 = %v, %v; want the learner's own still awaited", p, err)
@@ -602,8 +604,8 @@ func TestAConsentsWriteWaitsForTheDeletionOfItsProfile(t *testing.T) {
 }
 
 // The export gives api.zip of a profile and of the account, by the version of
-// the part, and a learner's own only at a profile whose learner consents
-// themselves.
+// the part, to an adult alone, at a profile whose learner consents themselves
+// too.
 func TestTheExportIsGiven(t *testing.T) {
 	t.Parallel()
 
@@ -635,11 +637,13 @@ func TestTheExportIsGiven(t *testing.T) {
 	if err != nil || !names(account.GetPart())["account.json"] {
 		t.Errorf("ExportAccount = %v, %v; want the account's file", account, err)
 	}
-	_, err = w.client.ExportProfile(ctx, &v1.ExportProfileRequest{ProfileId: owner.GetProfileId(), Action: v1.Action_ACTION_LEARNING})
-	refusedAs(t, err, connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
 	teen := w.childProfile(t, ctx, w.askChild(t, ctx, "k-teen", 15, "US").GetConsentId())
-	if _, err := w.client.ExportProfile(ctx, &v1.ExportProfileRequest{ProfileId: teen.GetProfileId(), Action: v1.Action_ACTION_LEARNING}); err != nil {
-		t.Errorf("the learner's own export = %v", err)
+	if _, err := w.client.ExportProfile(ctx, &v1.ExportProfileRequest{ProfileId: teen.GetProfileId(), Action: v1.Action_ACTION_ADULT}); err != nil {
+		t.Errorf("an adult's export of a learner who consents themselves = %v", err)
+	}
+	for _, id := range []string{owner.GetProfileId(), teen.GetProfileId()} {
+		_, err = w.client.ExportProfile(ctx, &v1.ExportProfileRequest{ProfileId: id, Action: v1.Action_ACTION_LEARNING})
+		refusedAs(t, err, connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
 	}
 	_, err = w.client.ExportProfile(ctx, &v1.ExportProfileRequest{ProfileId: "00000000-0000-0000-0000-000000000000"})
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)

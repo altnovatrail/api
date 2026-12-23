@@ -165,18 +165,13 @@ func (w *WorkService) GetWork(ctx context.Context, req *v1.GetWorkRequest) (*v1.
 }
 
 // reader checks the action of a request on the profile's works: a learning
-// request as every one is, but for the consent and the age — ListWorks and
-// GetWork go while the profile waits for its consent or its age, as the
-// learner's ExportProfile goes, since app builds the export by them —, and an
-// adult's by can_manage, which the checks before it do not hold.
+// request as every one is, and an adult's by can_manage, which the checks
+// before it do not hold.
 func (w *WorkService) reader(ctx context.Context, profileID string, action v1.Action) error {
 	switch action {
 	case v1.Action_ACTION_LEARNING:
-		caller, _ := rpc.CallerFrom(ctx)
-		if _, err := store.LearnerOf(ctx, w.s.db, caller.AccountID, profileID); err != nil {
-			return refused(ctx, err)
-		}
-		return nil
+		_, err := w.s.learner(ctx, profileID)
+		return err
 	case v1.Action_ACTION_ADULT:
 		caller, _ := rpc.CallerFrom(ctx)
 		can, err := w.rights.Can(ctx, caller.AccountID, authz.CanManage, profileID)

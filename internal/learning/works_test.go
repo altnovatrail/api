@@ -232,8 +232,9 @@ func TestAWorkIsRefusedBySizeFormAndState(t *testing.T) {
 	waiting := w.child(t, l, "under_13", false)
 	_, err = w.put(l, waiting, storedWork(a, `[]`))
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
-	if got := w.list(t, l, waiting); len(got) != 0 {
-		t.Errorf("ListWorks of the profile that waits = %v, want none", got)
+	kept, err := w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: waiting, Action: v1.Action_ACTION_ADULT})
+	if err != nil || len(kept.GetWorks()) != 0 {
+		t.Errorf("ListWorks of the profile that waits = %v, %v; want none", kept, err)
 	}
 }
 
@@ -522,10 +523,10 @@ func TestTheWorksOnADatabaseThatFailsAreUnavailable(t *testing.T) {
 	refusedAs(t, err, connect.CodeUnavailable, v1.Cause_CAUSE_UNSPECIFIED)
 }
 
-// The learner's ListWorks and GetWork go while the profile waits for a consent, as the learner's ExportProfile goes: app builds the
-// export by them. PutWork is still "no consent", and a profile not the
-// account's is still "no profile".
-func TestTheWorksAreReadWhileTheConsentWaits(t *testing.T) {
+// The learner's requests on the works are learning requests: while the consent
+// waits each is "no consent", and an adult reads the works for the export all
+// the same. A profile not the account's is "no profile".
+func TestTheWorksWhileTheConsentWaits(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
@@ -536,16 +537,24 @@ func TestTheWorksAreReadWhileTheConsentWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.exec(t, `UPDATE consents SET state = 'waiting', confirmed_at = NULL WHERE profile_id = $1`, child)
-	if got := w.list(t, l, child); len(got) != 1 || got[0] != a {
-		t.Errorf("ListWorks while the consent waits = %v, want the work kept", got)
+	list := func(profileID string, action v1.Action) (*v1.ListWorksResponse, error) {
+		return w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: profileID, Action: action})
 	}
-	got, err := w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: child, AttemptId: a, Action: v1.Action_ACTION_LEARNING})
-	if err != nil || got.GetWork().GetAttemptId() != a {
-		t.Errorf("GetWork while the consent waits = %v, %v; want the work", got, err)
+	get := func(action v1.Action) (*v1.GetWorkResponse, error) {
+		return w.works.GetWork(l.ctx, &v1.GetWorkRequest{ProfileId: child, AttemptId: a, Action: action})
 	}
+	if got, err := list(child, v1.Action_ACTION_ADULT); err != nil || len(got.GetWorks()) != 1 {
+		t.Errorf("an adult's ListWorks while the consent waits = %v, %v; want the work kept", got, err)
+	}
+	if got, err := get(v1.Action_ACTION_ADULT); err != nil || got.GetWork().GetAttemptId() != a {
+		t.Errorf("an adult's GetWork while the consent waits = %v, %v; want the work", got, err)
+	}
+	_, err := list(child, v1.Action_ACTION_LEARNING)
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
+	_, err = get(v1.Action_ACTION_LEARNING)
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
 	_, err = w.put(l, child, storedWork(a, `[]`))
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CONSENT)
-	_, err = w.works.ListWorks(l.ctx, &v1.ListWorksRequest{ProfileId: "00000000-0000-0000-0000-000000000000",
-		Action: v1.Action_ACTION_LEARNING})
+	_, err = list("00000000-0000-0000-0000-000000000000", v1.Action_ACTION_LEARNING)
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)
 }
