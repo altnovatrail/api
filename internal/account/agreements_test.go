@@ -375,12 +375,26 @@ func TestAParentsConsentStandsUntilTheLearnerWhoReachedTheAgeGivesTheirOwn(t *te
 			p.GetConsent().GetMethod() == v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT
 	}
 	child := w.childProfile(t, ctx, w.askChild(t, ctx, "k-child", 12, "US").GetConsentId())
+	exportOwn := func(profileID string) error {
+		_, err := w.client.ExportProfile(ctx, &v1.ExportProfileRequest{ProfileId: profileID, Action: v1.Action_ACTION_LEARNING})
+		return err
+	}
+	refusedAs(t, exportOwn(child.GetProfileId()), connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
+	if on, err := w.client.SetWorkStorage(ctx, &v1.SetWorkStorageRequest{ProfileId: child.GetProfileId(), Action: v1.Action_ACTION_ADULT,
+		Enabled: true, Text: text(legal.StorageConsent)}); err != nil ||
+		on.GetProfile().GetWorkStorageGiver() != v1.ConsentGiver_CONSENT_GIVER_PARENT {
+		t.Fatalf("SetWorkStorage by the parent = %v, %v; want it on, by the parent", on, err)
+	}
 	p, err := restate("k-1", child.GetProfileId(), 16)
 	if err != nil || p.GetAgeCategory() != "from_consent_to_18" || !awaits(p) {
 		t.Fatalf("RestateAge to 16 = %v, %v; want the parent's consent standing and the learner's own awaited", p, err)
 	}
 	if n := w.count(t, "child_consent_records"); n != 0 {
 		t.Errorf("minimal records = %d, want none: the parent's consent stands", n)
+	}
+	// Before they decide, the learner may take their data with them.
+	if err := exportOwn(child.GetProfileId()); err != nil {
+		t.Errorf("the export of a learner whose own consent is awaited = %v", err)
 	}
 	if p, err := restate("k-2", child.GetProfileId(), 17); err != nil || !awaits(p) {
 		t.Errorf("RestateAge to 17 = %v, %v; want the learner's own still awaited", p, err)
@@ -394,6 +408,10 @@ func TestAParentsConsentStandsUntilTheLearnerWhoReachedTheAgeGivesTheirOwn(t *te
 	if c := given.GetProfile().GetConsent(); err != nil || c.GetGiver() != v1.ConsentGiver_CONSENT_GIVER_LEARNER ||
 		c.GetNeed() != v1.ConsentNeed_CONSENT_NEED_NONE || c.GetMethod() != v1.ConsentMethod_CONSENT_METHOD_UNSPECIFIED {
 		t.Fatalf("GiveOwnConsent = %v, %v; want the learner's own consent, given", given, err)
+	}
+	// What the parent switched on stays theirs until the learner answers.
+	if p := given.GetProfile(); !p.GetWorkStorage() || p.GetWorkStorageGiver() != v1.ConsentGiver_CONSENT_GIVER_PARENT {
+		t.Errorf("the storage after the learner's consent = %v by %v, want on, by the parent", p.GetWorkStorage(), p.GetWorkStorageGiver())
 	}
 	if n := w.count(t, "child_consent_records WHERE method = 'owner_statement'"); n != 1 {
 		t.Errorf("minimal records of the parent's consent = %d, want 1", n)
@@ -479,14 +497,14 @@ func TestTheStorageOfWorks(t *testing.T) {
 	refusedAs(t, err, connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
 	for range 2 {
 		p, err := set(owner.GetProfileId(), v1.Action_ACTION_ADULT, true, text(legal.StorageConsent))
-		if err != nil || !p.GetWorkStorage() {
-			t.Fatalf("SetWorkStorage on = %v, %v; want it on", p, err)
+		if err != nil || !p.GetWorkStorage() || p.GetWorkStorageGiver() != v1.ConsentGiver_CONSENT_GIVER_OWNER {
+			t.Fatalf("SetWorkStorage on = %v, %v; want it on, by the owner", p, err)
 		}
 	}
 	for range 2 {
 		p, err := set(owner.GetProfileId(), v1.Action_ACTION_ADULT, false, nil)
-		if err != nil || p.GetWorkStorage() {
-			t.Fatalf("SetWorkStorage off = %v, %v; want it off", p, err)
+		if err != nil || p.GetWorkStorage() || p.GetWorkStorageGiver() != v1.ConsentGiver_CONSENT_GIVER_UNSPECIFIED {
+			t.Fatalf("SetWorkStorage off = %v, %v; want it off, by nobody", p, err)
 		}
 	}
 	if n := w.count(t, "work_storage_consents WHERE giver = 'owner' AND off_at IS NOT NULL AND text_version IS NOT NULL"); n != 1 {
@@ -500,8 +518,9 @@ func TestTheStorageOfWorks(t *testing.T) {
 	if _, err := w.client.GiveOwnConsent(ctx, &v1.GiveOwnConsentRequest{ProfileId: teen.GetProfileId(), Text: text(legal.TeenConsent)}); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := set(teen.GetProfileId(), v1.Action_ACTION_LEARNING, true, text(legal.StorageConsent)); err != nil || !p.GetWorkStorage() {
-		t.Errorf("the teen's storage on = %v, %v; want it on", p, err)
+	if p, err := set(teen.GetProfileId(), v1.Action_ACTION_LEARNING, true, text(legal.StorageConsent)); err != nil || !p.GetWorkStorage() ||
+		p.GetWorkStorageGiver() != v1.ConsentGiver_CONSENT_GIVER_LEARNER {
+		t.Errorf("the teen's storage on = %v, %v; want it on, by the learner", p, err)
 	}
 	_, err = set("00000000-0000-0000-0000-000000000000", v1.Action_ACTION_ADULT, true, text(legal.StorageConsent))
 	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NO_PROFILE)

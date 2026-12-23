@@ -19,9 +19,10 @@ var snapshot = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadO
 
 // ExportProfile gives api's part of the export of a profile, api.zip by spec's
 // part export/: an adult's action with can_manage — the action unspecified is
-// one —, or, at a profile whose learner consents themselves, the learner's own
-// with can_learn, which neither a consent that waits nor an age to give again
-// refuses; at any other profile the learner's is CAUSE_ADULT_NEEDED.
+// one —, or, at a profile whose learner consents themselves or that awaits their
+// own consent in the place of a parent's, the learner's own with can_learn,
+// which neither a consent that waits nor an age to give again refuses; at any
+// other profile the learner's is CAUSE_ADULT_NEEDED.
 func (s *Service) ExportProfile(ctx context.Context, req *v1.ExportProfileRequest) (*v1.ExportProfileResponse, error) {
 	if s.export == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, "no export is configured")
@@ -45,7 +46,7 @@ func (s *Service) ExportProfile(ctx context.Context, req *v1.ExportProfileReques
 			switch {
 			case err != nil:
 				return err
-			case p.Consent.Giver != store.GiverLearner:
+			case p.Consent.Giver != store.GiverLearner && !p.Consent.AwaitsOwn():
 				return adultNeeded(ctx)
 			}
 		}

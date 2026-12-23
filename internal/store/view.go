@@ -47,6 +47,9 @@ type Profile struct {
 	AnswerByTap bool
 	// WorkStorage says the storage of the learner's works on the server is on.
 	WorkStorage bool
+	// WorkStorageGiver is who switched that storage on — GiverOwner, GiverParent
+	// or GiverLearner —, empty while it is off.
+	WorkStorageGiver string
 	// AgeStatedOn is the day the age was last given, by UTC: a year after it, the
 	// category is refined.
 	AgeStatedOn *time.Time

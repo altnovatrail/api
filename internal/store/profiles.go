@@ -23,6 +23,8 @@ var (
 // goal for the tutor and the ends of its goals last, the newest first, as JSON.
 const profileColumns = `id, owner, pseudonym, avatar, age_category, country, voicing_enabled,
 	voicing_speed, interface_language, grade, hint_mode, answer_by_tap, work_storage, age_stated_on,
+	coalesce((SELECT w.giver FROM work_storage_consents w WHERE w.profile_id = profiles.id AND w.off_at IS NULL
+		ORDER BY w.on_at DESC LIMIT 1), ''),
 	deactivated_at, profiles.deactivated_at + ` + deactivationTerm + `,
 	(SELECT jsonb_build_object('area', g.area, 'set_at', g.set_at, 'until', g.until) FROM goals g
 		WHERE g.profile_id = profiles.id),
@@ -34,7 +36,7 @@ func scanProfile(row pgx.Row) (Profile, error) {
 	var deactivatedAt, deletionDue *time.Time
 	err := row.Scan(&p.ID, &p.Owner, &p.Pseudonym, &p.Avatar, &p.AgeCategory, &p.Country, &p.VoicingEnabled,
 		&p.VoicingSpeed, &p.InterfaceLanguage, &p.Grade, &p.HintMode, &p.AnswerByTap, &p.WorkStorage, &p.AgeStatedOn,
-		&deactivatedAt, &deletionDue, &p.Goal, &p.GoalEnds)
+		&p.WorkStorageGiver, &deactivatedAt, &deletionDue, &p.Goal, &p.GoalEnds)
 	p.Deactivation = deactivation(deactivatedAt, deletionDue)
 	return p, err
 }

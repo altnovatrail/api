@@ -244,6 +244,7 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 		}},
 		InterfaceLanguage: p.InterfaceLanguage,
 		WorkStorage:       p.WorkStorage,
+		WorkStorageGiver:  givers[p.WorkStorageGiver],
 		HintMode:          hintModes[p.HintMode],
 		AnswerByTap:       p.AnswerByTap,
 		Deactivation:      deactivationOf(p.Deactivation),
