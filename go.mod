@@ -8,8 +8,8 @@ require (
 	github.com/altnovatrail/engine v0.1.27
 	github.com/altnovatrail/learner-model v0.1.25
 	github.com/altnovatrail/module-kit v0.7.1
-	github.com/altnovatrail/spec v0.36.0
-	github.com/altnovatrail/spec/contracts v0.36.0
+	github.com/altnovatrail/spec v0.37.0
+	github.com/altnovatrail/spec/contracts v0.37.0
 	github.com/altnovatrail/tutor v0.1.80
 	github.com/fergusstrange/embedded-postgres/v2 v2.0.1
 	github.com/google/uuid v1.6.0
