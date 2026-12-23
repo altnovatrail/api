@@ -366,3 +366,30 @@ func TestTheChangelogIsClearedOfWhatIsOld(t *testing.T) {
 		t.Errorf("the changelog holds %d rows, want the 2 of today", n)
 	}
 }
+
+// A request its caller cancelled ends by context.Canceled, not by a status of
+// OpenFGA's own, and one out of its time does not.
+func TestACancelledRequestIsCancelled(t *testing.T) {
+	t.Parallel()
+
+	r := rights(t)
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	late, done := context.WithTimeout(t.Context(), 0)
+	defer done()
+	for name, ask := range map[string]func(context.Context) error{
+		"Can": func(ctx context.Context) error {
+			_, err := r.Can(ctx, owner, authz.CanLearn, profile)
+			return err
+		},
+		"WriteOwner":  func(ctx context.Context) error { return r.WriteOwner(ctx, owner, profile) },
+		"DeleteOwner": func(ctx context.Context) error { return r.DeleteOwner(ctx, owner, profile) },
+	} {
+		if err := ask(gone); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s of a cancelled request = %v, want context.Canceled", name, err)
+		}
+		if err := ask(late); err == nil || errors.Is(err, context.Canceled) {
+			t.Errorf("%s of a request out of its time = %v, want a failure that is no cancellation", name, err)
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 	openfgav1 "github.com/openfga/api/proto/openfga/v1"
 	"github.com/openfga/openfga/pkg/logger"
 	"github.com/openfga/openfga/pkg/server"
+	servererrors "github.com/openfga/openfga/pkg/server/errors"
 	"github.com/openfga/openfga/pkg/storage/postgres"
 	"github.com/openfga/openfga/pkg/storage/sqlcommon"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -177,6 +178,16 @@ func findModel(ctx context.Context, srv *server.Server, storeID string) (string,
 func user(accountID string) string    { return "user:" + accountID }
 func learner(profileID string) string { return "learner:" + profileID }
 
+// canceled is err, or context.Canceled where OpenFGA says by a status of its own
+// that the request was cancelled: whoever asked for the rights knows a request
+// its caller left from a failure by the error of the standard library.
+func canceled(err error) error {
+	if errors.Is(err, servererrors.ErrRequestCancelled) {
+		return context.Canceled
+	}
+	return err
+}
+
 // Can says whether the account has the right on the profile. A profile that is
 // not there, and one that is another account's, both say no, so that the answer
 // tells nothing of a profile the account does not own.
@@ -194,7 +205,7 @@ func (r *Rights) Can(ctx context.Context, accountID string, right Right, profile
 		Consistency: openfgav1.ConsistencyPreference_HIGHER_CONSISTENCY,
 	})
 	if err != nil {
-		return false, fmt.Errorf("authz: check: %w", err)
+		return false, fmt.Errorf("authz: check: %w", canceled(err))
 	}
 	return checked.GetAllowed(), nil
 }
@@ -212,7 +223,7 @@ func (r *Rights) WriteOwner(ctx context.Context, accountID, profileID string) er
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("authz: write the owner: %w", err)
+		return fmt.Errorf("authz: write the owner: %w", canceled(err))
 	}
 	return nil
 }
@@ -238,7 +249,7 @@ func (r *Rights) DeleteOwned(ctx context.Context, accountID string, profileIDs [
 			Deletes:              &openfgav1.WriteRequestDeletes{TupleKeys: keys, OnMissing: "ignore"},
 		})
 		if err != nil {
-			return fmt.Errorf("authz: delete the owners: %w", err)
+			return fmt.Errorf("authz: delete the owners: %w", canceled(err))
 		}
 	}
 	return nil
@@ -258,7 +269,7 @@ func (r *Rights) OwnedProfiles(ctx context.Context, accountID string) ([]string,
 			Consistency:       openfgav1.ConsistencyPreference_HIGHER_CONSISTENCY,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("authz: read the owners: %w", err)
+			return nil, fmt.Errorf("authz: read the owners: %w", canceled(err))
 		}
 		for _, tuple := range read.GetTuples() {
 			profiles = append(profiles, tuple.GetKey().GetObject()[len("learner:"):])

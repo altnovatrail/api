@@ -126,6 +126,93 @@ func TestAFailedCheckIsUnavailable(t *testing.T) {
 	}
 }
 
+// leaving is the database of a request whose caller leaves at the statement that
+// holds leaveOn; the statement then answers of itself, or by fails.
+type leaving struct {
+	rpc.DB
+	leaveOn string
+	leave   context.CancelFunc
+	fails   error
+}
+
+type errRow struct{ err error }
+
+func (r errRow) Scan(...any) error { return r.err }
+
+func (l *leaving) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, l.leaveOn) {
+		l.leave()
+		<-ctx.Done()
+		if l.fails != nil {
+			return errRow{l.fails}
+		}
+	}
+	return l.DB.QueryRow(ctx, sql, args...)
+}
+
+// leavingRights is the store of rights of a request whose caller leaves at the
+// check of the right.
+type leavingRights struct {
+	rpc.Rights
+	leave context.CancelFunc
+}
+
+func (l leavingRights) Can(ctx context.Context, accountID string, right authz.Right, profileID string) (bool, error) {
+	l.leave()
+	<-ctx.Done()
+	return l.Rights.Can(ctx, accountID, right, profileID)
+}
+
+// A request its caller cancelled is no error of api's: its line is "canceled"
+// and below ERROR, whether the database or the rights ended by it. A dependency
+// that failed by itself is an error still, though the caller left meanwhile, and
+// so is a request that ran out of its time.
+func TestARequestItsCallerLeftIsNoError(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		adjust         func(d *rpc.Deps, leave context.CancelFunc)
+		severity, code string
+	}{
+		{"at the database", func(d *rpc.Deps, leave context.CancelFunc) {
+			d.DB = &leaving{DB: d.DB, leaveOn: "FROM profiles", leave: leave}
+		}, "INFO", "canceled"},
+		{"at the rights", func(d *rpc.Deps, leave context.CancelFunc) {
+			d.Rights = leavingRights{d.Rights, leave}
+		}, "INFO", "canceled"},
+		{"the database failed by itself", func(d *rpc.Deps, leave context.CancelFunc) {
+			d.DB = &leaving{DB: d.DB, leaveOn: "FROM profiles", leave: leave, fails: errDown}
+		}, "ERROR", "unavailable"},
+		{"the time ran out, and nobody left", func(d *rpc.Deps, _ context.CancelFunc) {
+			d.RequestTimeout = 50 * time.Millisecond
+			d.DB = &leaving{DB: d.DB, leaveOn: "FROM profiles", leave: func() {}}
+		}, "ERROR", "unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var leave context.CancelFunc
+			w := newWorld(t, 30*time.Second, func(d *rpc.Deps) { tc.adjust(d, func() { leave() }) })
+			p := w.person(t, "uid-leaving")
+			ctx, cancel := context.WithCancel(as(t, p.token))
+			defer cancel()
+			leave = cancel
+			if _, err := w.client.UpdateProfile(ctx, &v1.UpdateProfileRequest{ProfileId: p.profileID}); err == nil {
+				t.Fatal("the request came through")
+			}
+			// The caller is gone before the server writes the line.
+			for deadline := time.Now().Add(10 * time.Second); !strings.Contains(w.log.String(), `"message":"request"`); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("no line of the request")
+				}
+			}
+			log := w.log.String()
+			for _, want := range []string{`"severity":"` + tc.severity + `"`, `"code":"` + tc.code + `"`, `"error_kind":"`} {
+				if !strings.Contains(log, want) {
+					t.Errorf("the line lacks %s:\n%s", want, log)
+				}
+			}
+		})
+	}
+}
+
 // A handler's own error with no code is "unknown" to the client, and its kind
 // goes to the line.
 func TestAHandlersBareErrorIsLoggedByItsKind(t *testing.T) {
