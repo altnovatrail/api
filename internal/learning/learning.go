@@ -75,6 +75,9 @@ type Service struct {
 	// stubbed says the tutor is the dev mode's stub, which sends nothing to a
 	// provider: its words after a correct answer go whatever the day.
 	stubbed bool
+	// unlimitedChecks lifts the limit of the checks of an own key from the calls on
+	// one, for the dev mode's stub, which sends no key to a provider.
+	unlimitedChecks bool
 	// offDeployment says api runs off a deployment, where alone a tariff of the
 	// dev projects has its caps: unset, platform AI is closed to it (quota.CapsOf).
 	offDeployment bool
@@ -164,6 +167,10 @@ func WithTutor(t interface {
 			t, t, t, t, t, t, t, t, t, true
 	}
 }
+
+// WithoutKeyCheckLimit lifts the limit of the checks of an own key from the calls
+// on one, for the dev mode's stub of tutor, as account.WithoutKeyCheckLimit does.
+func WithoutKeyCheckLimit() Option { return func(s *Service) { s.unlimitedChecks = true } }
 
 // WithTexts is the legal texts api serves, those of the tag by default
 // (legal.Spec): a self-hosted copy's folder.

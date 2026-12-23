@@ -185,8 +185,10 @@ func (s *Service) raiseAsked(ctx context.Context, tx pgx.Tx, h held, req *v1.Rai
 // raiseTold writes what came of "More hint" of t and answers it, on the
 // attempt held again after a call (heldAgain): the rung raised, and its words,
 // those that came or its fallback text, with the outcome of a call that gave
-// none, and the line marker of words that came with the work. The record of the
-// key holds no words: a repeat reads those the attempt keeps.
+// none, and the line marker of words that came with the work. The rung stays
+// raised when the own key closed the call, and its words may be asked for again
+// (keepRung). The record of the key holds no words: a repeat reads those the
+// attempt keeps, or the fallback text.
 func (s *Service) raiseTold(ctx context.Context, tx pgx.Tx, profileID string, t telling) (*v1.RaiseRungResponse, store.KeyTarget, error) {
 	kept, found, again := store.Rung{}, false, t.h
 	if t.called {
@@ -207,7 +209,7 @@ func (s *Service) raiseTold(ctx context.Context, tx pgx.Tx, profileID string, t 
 		answer = &v1.RaiseRungResponse{Rung: int32(t.rung), Words: said, LastRung: lastRung, Repeated: true}
 	} else {
 		words, outcome := worded(ctx, t)
-		if err := store.WriteRung(ctx, tx, profileID, t.h.row.ID, t.rung, words); err != nil {
+		if err := keepRung(ctx, tx, profileID, t, words, outcome); err != nil {
 			return nil, store.KeyTarget{}, err
 		}
 		marks, err := modelMarks(ctx, tx, profileID, t, words)

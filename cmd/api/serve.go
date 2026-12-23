@@ -104,7 +104,7 @@ func serve(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 	accounts := []account.Option{account.WithTexts(texts), account.WithExport(exporter),
 		account.WithOwnKeys(gate)}
 	if declared.Stub {
-		options = append(options, learning.WithTutor(tutorstub.New(gate)))
+		options = append(options, learning.WithTutor(tutorstub.New(gate)), learning.WithoutKeyCheckLimit())
 		accounts = append(accounts, account.WithoutKeyCheckLimit())
 	}
 	// The debug mode chooses the models of a task from paper and keeps what each
