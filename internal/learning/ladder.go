@@ -42,9 +42,21 @@ func ladderLast(c *paperv1.Check) int {
 	return lastRung
 }
 
+// lastRungOf is the last rung of the ladder of the attempt row, which its
+// answers name to app: lastRung, or on a task from paper that of the ladder its
+// latest Check gave (ladderLast).
+func lastRungOf(row store.Attempt) (int32, error) {
+	if !row.Paper {
+		return lastRung, nil
+	}
+	check, err := keptCheck(row)
+	return int32(ladderLast(check)), err
+}
+
 // noNewRung says whether the last wrong answer of the attempt row raised no
 // rung: the rung before it, of the wrong answers before and the rungs raised,
-// was lastRung already.
+// was lastRung already. Its words are given all the same while the attempt has
+// not given that rung's.
 func noNewRung(row store.Attempt) bool {
 	return row.WrongAnswers > 0 && row.WrongAnswers-1+row.RungsRaised >= lastRung
 }
@@ -73,7 +85,12 @@ type spot struct {
 // the rung's (slotWrong), the first slot "not_yet", whose trap is found again by
 // module-kit's verdict of the value it holds, in that language.
 func spotOf(ctx context.Context, tx pgx.Tx, profileID string, h held, rung int) (spot, error) {
-	wrong := slotWrong(h.row, rung)
+	return spotOfWrong(ctx, tx, profileID, h, slotWrong(h.row, rung))
+}
+
+// spotOfWrong is the answer slot the wrong answer of the attempt h with the
+// count wrong was given in, as spotOf finds the rung's.
+func spotOfWrong(ctx context.Context, tx pgx.Tx, profileID string, h held, wrong int) (spot, error) {
 	answers, err := store.Answers(ctx, tx, profileID, h.row.ID)
 	if err != nil {
 		return spot{}, err

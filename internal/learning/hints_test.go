@@ -301,9 +301,13 @@ func TestTheWordsOfARungWithNoModelAdmittedAreItsFallbackText(t *testing.T) {
 		refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 	}
 
-	// From the fourth wrong answer no rung is new.
+	// From the fourth wrong answer no rung is new: it gets the last rung's words
+	// once.
 	plain := []*v1.TappedChoice{tap(1, 1, "21"), tap(2, 1, "13")}
 	w.wrongs(t, l, l.child, a, plain, plain, plain)
+	if last, err := w.rungWords(l, l.child, a, 4); err != nil || last.GetRung() != 3 || last.GetWords() != secondRung {
+		t.Errorf("the words of the fourth wrong answer = %v (%v), want the last rung's", last, err)
+	}
 	_, err = w.rungWords(l, l.child, a, 4)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 

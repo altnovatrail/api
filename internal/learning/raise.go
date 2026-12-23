@@ -204,7 +204,7 @@ func (s *Service) raiseTold(ctx context.Context, tx pgx.Tx, profileID string, t 
 		if err != nil {
 			return nil, store.KeyTarget{}, err
 		}
-		answer = &v1.RaiseRungResponse{Rung: int32(t.rung), Words: said, Repeated: true}
+		answer = &v1.RaiseRungResponse{Rung: int32(t.rung), Words: said, LastRung: lastRung, Repeated: true}
 	} else {
 		words, outcome := worded(ctx, t)
 		if err := store.WriteRung(ctx, tx, profileID, t.h.row.ID, t.rung, words); err != nil {
@@ -214,10 +214,10 @@ func (s *Service) raiseTold(ctx context.Context, tx pgx.Tx, profileID string, t 
 		if err != nil {
 			return nil, store.KeyTarget{}, err
 		}
-		answer = &v1.RaiseRungResponse{Rung: int32(t.rung), Words: words.Text, Marks: marks, Outcome: outcome}
+		answer = &v1.RaiseRungResponse{Rung: int32(t.rung), Words: words.Text, LastRung: lastRung, Marks: marks, Outcome: outcome}
 	}
 	// An answer of the contract always marshals.
-	written, _ := proto.Marshal(&v1.RaiseRungResponse{Rung: answer.GetRung(), Outcome: answer.GetOutcome()})
+	written, _ := proto.Marshal(&v1.RaiseRungResponse{Rung: answer.GetRung(), LastRung: answer.GetLastRung(), Outcome: answer.GetOutcome()})
 	return answer, store.KeyTarget{ProfileID: profileID, AttemptID: t.h.row.ID, Response: written}, nil
 }
 
@@ -237,7 +237,8 @@ func (s *Service) paperRaise(ctx context.Context, req *v1.RaiseRungRequest, key 
 		if err != nil {
 			return nil, target, err
 		}
-		if _, err := raisable(ctx, h, req.GetRung(), ladderLast(check)); err != nil {
+		last := ladderLast(check)
+		if _, err := raisable(ctx, h, req.GetRung(), last); err != nil {
 			return nil, target, err
 		}
 		if err := store.RaiseRung(ctx, tx, profileID, h.row.ID, 1); err != nil {
@@ -248,18 +249,18 @@ func (s *Service) paperRaise(ctx context.Context, req *v1.RaiseRungRequest, key 
 		if err != nil {
 			return nil, target, err
 		}
-		answer := &v1.RaiseRungResponse{Rung: int32(rung), Words: kept.Current().Text, Repeated: true}
+		answer := &v1.RaiseRungResponse{Rung: int32(rung), Words: kept.Current().Text, LastRung: int32(last), Repeated: true}
 		if !found {
 			if err := store.WriteRung(ctx, tx, profileID, h.row.ID, rung, words); err != nil {
 				return nil, target, err
 			}
-			answer = &v1.RaiseRungResponse{Rung: int32(rung), Words: words.Text}
+			answer = &v1.RaiseRungResponse{Rung: int32(rung), Words: words.Text, LastRung: int32(last)}
 			if answer.Marks, err = paperMarks(ctx, tx, profileID, h, words); err != nil {
 				return nil, target, err
 			}
 		}
 		// An answer of the contract always marshals; the record keeps no words.
-		target.Response, _ = proto.Marshal(&v1.RaiseRungResponse{Rung: answer.GetRung()})
+		target.Response, _ = proto.Marshal(&v1.RaiseRungResponse{Rung: answer.GetRung(), LastRung: answer.GetLastRung()})
 		return answer, target, nil
 	})
 }

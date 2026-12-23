@@ -283,6 +283,9 @@ func TestMoreHintClimbsTheLadderOfAPaperCheck(t *testing.T) {
 		t.Errorf("More hint called the Check %d times, want none", len(s.checks())-checks)
 	}
 	w.submitPaper(t, l, a, wrongWork)
+	if res, err := w.paperRungWords(t, l, l.adult, a, 2); err != nil || res.GetRung() != 3 || res.GetWords() != stubThirdQuestion {
+		t.Errorf("the words of a wrong answer on the last rung = %v, %v; want the last of the new ladder", res, err)
+	}
 	_, err = w.paperRungWords(t, l, l.adult, a, 2)
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 	if h := w.hint(t, l, l.adult, a); h.GetRung().GetRung() != 3 {

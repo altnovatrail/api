@@ -207,7 +207,8 @@ func paperHint(ctx context.Context, tx pgx.Tx, profileID string, h held) (*v1.Ge
 			return nil, err
 		}
 	}
-	return &v1.GetHintResponse{Hint: &v1.GetHintResponse_Rung{Rung: &v1.RungHint{Rung: int32(rung), Words: words.Text}}}, nil
+	last, err := lastRungOf(h.row)
+	return &v1.GetHintResponse{Hint: &v1.GetHintResponse_Rung{Rung: &v1.RungHint{Rung: int32(rung), Words: words.Text, LastRung: last}}}, err
 }
 
 // paperRungWords gives the words of the rung a wrong answer gave on a task from
@@ -215,7 +216,8 @@ func paperHint(ctx context.Context, tx pgx.Tx, profileID string, h held) (*v1.Ge
 // the rung of the ladder the attempt keeps, which the attempt keeps as given,
 // with the line marker under the box of the first mistake of the Check
 // (paperMarks). A rung given already, or a repeat, gets the words the attempt
-// keeps, with no marks.
+// keeps, with no marks, and a wrong answer that raised none, once the last
+// rung was given, "no more words".
 func (s *Service) paperRungWords(ctx context.Context, req *v1.GetRungWordsRequest, key rpc.Key) (*v1.GetRungWordsResponse, error) {
 	profileID := req.GetProfileId()
 	return rpc.Once(ctx, s.db, key, req, func(tx pgx.Tx, _ string) (*v1.GetRungWordsResponse, store.KeyTarget, error) {
@@ -227,25 +229,29 @@ func (s *Service) paperRungWords(ctx context.Context, req *v1.GetRungWordsReques
 		if err := named(ctx, h, req.WrongAnswers, false); err != nil {
 			return nil, target, err
 		}
-		if noNewRung(h.row) {
-			return nil, target, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
-		}
 		rung, words, kept, found, err := paperRung(ctx, tx, profileID, h)
 		if err != nil {
 			return nil, target, err
 		}
-		answer := keptRung(rung, kept.Current().Text)
+		if found && noNewRung(h.row) {
+			return nil, target, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
+		}
+		last, err := lastRungOf(h.row)
+		if err != nil {
+			return nil, target, err
+		}
+		answer := keptRung(rung, kept.Current().Text, last)
 		if !found {
 			if err := store.WriteRung(ctx, tx, profileID, h.row.ID, rung, words); err != nil {
 				return nil, target, err
 			}
-			answer = &v1.GetRungWordsResponse{Rung: int32(rung), Words: words.Text}
+			answer = &v1.GetRungWordsResponse{Rung: int32(rung), Words: words.Text, LastRung: last}
 			if answer.Marks, err = paperMarks(ctx, tx, profileID, h, words); err != nil {
 				return nil, target, err
 			}
 		}
 		// An answer of the contract always marshals; the record keeps no words.
-		target.Response, _ = proto.Marshal(&v1.GetRungWordsResponse{Rung: answer.GetRung()})
+		target.Response, _ = proto.Marshal(&v1.GetRungWordsResponse{Rung: answer.GetRung(), LastRung: last})
 		return answer, target, nil
 	})
 }
