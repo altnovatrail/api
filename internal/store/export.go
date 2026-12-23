@@ -42,15 +42,17 @@ func stringOrNil(s string) *string {
 func dayOf(t time.Time) exportv14.Day { return exportv14.Day(t.UTC().Format("2006-01-02")) }
 
 // ExportAccount is the account's part of the export: its fields that are no
-// secret and every consent of it, in full, and the IDs of its profiles.
+// secret, its deactivation, every consent of it, in full, and the IDs of its
+// profiles.
 func ExportAccount(ctx context.Context, tx pgx.Tx, accountID string) (exportv14.Account, error) {
 	a := exportv14.Account{Format: ExportFormat, AccountID: exportv14.ID(accountID), ProfileIds: []exportv14.FileID{},
 		Consents: []exportv14.Consent{}, QuotaCounters: []exportv14.QuotaCounter{}}
 	var stated, lastOn time.Time
 	var offset *int64
-	var dayEnds *time.Time
-	err := tx.QueryRow(ctx, `SELECT adult_stated_at, tariff, utc_offset_minutes, day_ends_at, last_request_on
-		FROM accounts WHERE id = $1`, accountID).Scan(&stated, &a.Tariff, &offset, &dayEnds, &lastOn)
+	var dayEnds, deactivatedAt, deletionDue *time.Time
+	err := tx.QueryRow(ctx, `SELECT adult_stated_at, tariff, utc_offset_minutes, day_ends_at, last_request_on,
+			deactivated_at, deactivated_at + `+deactivationTerm+`
+		FROM accounts WHERE id = $1`, accountID).Scan(&stated, &a.Tariff, &offset, &dayEnds, &lastOn, &deactivatedAt, &deletionDue)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return exportv14.Account{}, ErrNoAccount
@@ -58,6 +60,7 @@ func ExportAccount(ctx context.Context, tx pgx.Tx, accountID string) (exportv14.
 		return exportv14.Account{}, fmt.Errorf("store: read the account: %w", err)
 	}
 	a.AdultStatedAt, a.UtcOffsetMinutes, a.DayEndsAt, a.LastRequestOn = timeOf(stated), offset, timeOrNil(dayEnds), dayOf(lastOn)
+	a.Deactivation = exportDeactivation(deactivation(deactivatedAt, deletionDue))
 	rows, err := tx.Query(ctx, `SELECT id FROM profiles WHERE account_id = $1 ORDER BY owner DESC, created_at, id`, accountID)
 	if err != nil {
 		return exportv14.Account{}, fmt.Errorf("store: read the profiles: %w", err)
@@ -76,6 +79,14 @@ func ExportAccount(ctx context.Context, tx pgx.Tx, accountID string) (exportv14.
 		return exportv14.Account{}, err
 	}
 	return a, nil
+}
+
+// exportDeactivation is the deactivation d, none while there is none.
+func exportDeactivation(d *Deactivation) *exportv14.Deactivation {
+	if d == nil {
+		return nil
+	}
+	return &exportv14.Deactivation{DeactivatedAt: timeOf(d.At), DeletionDue: timeOf(d.DeletionDue)}
 }
 
 // exportConsents is the consents the condition on c matches, in full, by when
@@ -168,13 +179,8 @@ type ExportedProfile struct {
 	Observations  map[string]map[int64][]byte
 }
 
-// noMode is the mode the version of the export asks of every profile, which no
-// screen has any more and api keeps none of: the one a new profile had.
-const noMode = exportv14.ProfileDefaultModeBySteps
-
 // ExportProfile is the profile's part of the export, of the account's profile,
-// or ErrNoProfile. Its mode is noMode, its "ask before showing" off, and its
-// attempts name no technique given at a step: none of them is kept any more.
+// or ErrNoProfile.
 func ExportProfile(ctx context.Context, tx pgx.Tx, accountID, profileID string) (ExportedProfile, error) {
 	p, err := ProfileWithConsent(ctx, tx, accountID, profileID)
 	if err != nil {
@@ -189,7 +195,7 @@ func ExportProfile(ctx context.Context, tx pgx.Tx, accountID, profileID string) 
 		AgeCategory: exportv14.AgeCategory(p.AgeCategory), Country: p.Country,
 		PresentationStyle: exportv14.ProfilePresentationStyle{Voicing: exportv14.ProfilePresentationStyleVoicing{
 			Enabled: p.VoicingEnabled, Speed: exportv14.ProfilePresentationStyleVoicingSpeed(p.VoicingSpeed)}},
-		DefaultMode: noMode, InterfaceLanguage: p.InterfaceLanguage,
+		InterfaceLanguage: p.InterfaceLanguage, Deactivation: exportDeactivation(p.Deactivation),
 		HintMode: exportv14.ProfileHintMode(p.HintMode), AnswerByTap: p.AnswerByTap, ActiveOn: dayOf(activeOn), WorkStorage: p.WorkStorage,
 		Goal: exportGoal(p.Goal), GoalEnds: exportGoalEnds(LiveGoalEnds(p.GoalEnds, now)), ConnectedModules: []exportv14.ConnectedModule{}, LessonRuns: []exportv14.LessonRun{}, Attempts: []exportv14.Attempt{},
 		PaperAttempts: []exportv14.PaperAttempt{}, SheetAttempts: []exportv14.SheetAttempt{}, Choices: []exportv14.Choice{}, Evidence: []exportv14.EvidenceEntry{}, Works: []exportv14.WorkInfo{},
@@ -512,7 +518,7 @@ func exportAttempts(ctx context.Context, tx pgx.Tx, profileID string, e *Exporte
 	rows, err := tx.Query(ctx, `SELECT id, package_digest, module_id, module_version, module_format_version,
 			module_kit_version, task_id, instance, choice_id, lesson_run_id, segment, previous_attempt_id, started_at,
 			last_action_at, close_reason, closed_at, wrong_answers, requested_techniques_at,
-			leading_question_at, correct_words_given
+			leading_question_at, correct_words_given, grown_up_at, rungs_raised
 		FROM attempts WHERE profile_id = $1 AND kind = 'module' ORDER BY started_at, id`, profileID)
 	if err != nil {
 		return fmt.Errorf("store: read the attempts: %w", err)
@@ -522,14 +528,14 @@ func exportAttempts(ctx context.Context, tx pgx.Tx, profileID string, e *Exporte
 		var instance, segment *int
 		var run *string
 		var begun, last time.Time
-		var closed, requestedAt, questionAt *time.Time
+		var closed, requestedAt, questionAt, grownUp *time.Time
 		var closeReason *string
 		var task string
 		err := r.Scan(&a.AttemptID, &a.PackageDigest, &a.ModuleID, &a.ModuleVersion, &a.ModuleFormatVersion,
 			&a.ModuleKitVersion, &task, &instance, &a.ChoiceID, &run, &segment, &a.PreviousAttemptID, &begun, &last,
-			&closeReason, &closed, &a.WrongAnswers, &requestedAt, &questionAt, &a.CorrectAnswerWordsGiven)
+			&closeReason, &closed, &a.WrongAnswers, &requestedAt, &questionAt, &a.CorrectAnswerWordsGiven, &grownUp, &a.RungsRaised)
 		a.Task = a.ModuleID + "/task/" + task
-		a.BegunAt, a.LastActionAt, a.ClosedAt = timeOf(begun), timeOf(last), timeOrNil(closed)
+		a.BegunAt, a.LastActionAt, a.ClosedAt, a.GrownUpAt = timeOf(begun), timeOf(last), timeOrNil(closed), timeOrNil(grownUp)
 		if instance != nil {
 			v := int64(*instance)
 			a.Instance = &v
@@ -540,12 +546,8 @@ func exportAttempts(ctx context.Context, tx pgx.Tx, profileID string, e *Exporte
 		if closeReason != nil {
 			reason := exportv14.AttemptCloseReason(*closeReason)
 			a.CloseReason = &reason
-			// The solution shown closes the attempt.
-			if reason == exportv14.AttemptCloseReasonSolutionShown {
-				a.SolutionShownAt = a.ClosedAt
-			}
 		}
-		a.StepTechniqueIds, a.RequestedTechniqueIds, a.Traps = []string{}, []string{}, []string{}
+		a.RequestedTechniqueIds, a.Traps = []string{}, []string{}
 		a.Rungs, a.Submissions = []exportv14.Rung{}, []exportv14.Submission{}
 		a.Owed = Owed{ID: string(a.AttemptID), PackageDigest: a.PackageDigest, ModuleID: a.ModuleID, TaskID: task,
 			Instance: instance, WrongAnswers: int(a.WrongAnswers), LastActionAt: last,
@@ -580,7 +582,7 @@ func exportAttempts(ctx context.Context, tx pgx.Tx, profileID string, e *Exporte
 }
 
 func exportPaperAttempts(ctx context.Context, tx pgx.Tx, profileID string) ([]ExportedPaperAttempt, error) {
-	rows, err := tx.Query(ctx, `SELECT id, started_at, last_action_at, wrong_answers, correct_words_given
+	rows, err := tx.Query(ctx, `SELECT id, started_at, last_action_at, wrong_answers, correct_words_given, rungs_raised
 		FROM attempts WHERE profile_id = $1 AND kind = 'paper' AND closed_at IS NULL ORDER BY started_at, id`, profileID)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the attempts of paper: %w", err)
@@ -588,7 +590,7 @@ func exportPaperAttempts(ctx context.Context, tx pgx.Tx, profileID string) ([]Ex
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ExportedPaperAttempt, error) {
 		var p ExportedPaperAttempt
 		var begun, last time.Time
-		err := r.Scan(&p.Attempt.AttemptID, &begun, &last, &p.Attempt.WrongAnswers, &p.Attempt.CorrectAnswerWordsGiven)
+		err := r.Scan(&p.Attempt.AttemptID, &begun, &last, &p.Attempt.WrongAnswers, &p.Attempt.CorrectAnswerWordsGiven, &p.Attempt.RungsRaised)
 		p.Attempt.BegunAt, p.Attempt.LastActionAt = timeOf(begun), timeOf(last)
 		p.Attempt.Rungs, p.Attempt.Submissions = []exportv14.Rung{}, []exportv14.Submission{}
 		return p, err
@@ -631,7 +633,7 @@ func exportAttemptRows(ctx context.Context, tx pgx.Tx, profileID string, at map[
 			*a.rungs = append(*a.rungs, x.Rung)
 		}
 	}
-	rows, err = tx.Query(ctx, `SELECT attempt_id, number, submitted_at, answer, observation
+	rows, err = tx.Query(ctx, `SELECT attempt_id, number, submitted_at, answer, observation, text_language
 		FROM submissions WHERE profile_id = $1 ORDER BY attempt_id, number`, profileID)
 	if err != nil {
 		return fmt.Errorf("store: read the submissions: %w", err)
@@ -642,10 +644,11 @@ func exportAttemptRows(ctx context.Context, tx pgx.Tx, profileID string, at map[
 		at          time.Time
 		answer      []byte
 		observation []byte
+		language    *string
 	}
 	subs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (submission, error) {
 		var s submission
-		err := r.Scan(&s.attempt, &s.number, &s.at, &s.answer, &s.observation)
+		err := r.Scan(&s.attempt, &s.number, &s.at, &s.answer, &s.observation, &s.language)
 		return s, err
 	})
 	if err != nil {
@@ -656,7 +659,7 @@ func exportAttemptRows(ctx context.Context, tx pgx.Tx, profileID string, at map[
 		if !ok {
 			continue
 		}
-		*a.submissions = append(*a.submissions, exportv14.Submission{Number: s.number, SubmittedAt: timeOf(s.at)})
+		*a.submissions = append(*a.submissions, exportv14.Submission{Number: s.number, SubmittedAt: timeOf(s.at), TextLanguage: s.language})
 		*a.answers = append(*a.answers, s.answer)
 		if s.observation != nil {
 			if e.Observations[string(s.attempt)] == nil {

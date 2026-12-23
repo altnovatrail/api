@@ -148,7 +148,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, a := range [][]byte{answer(1, "not_yet", "five"), answer(1, "correct", "three and four")} {
-		exec(`INSERT INTO submissions (profile_id, attempt_id, number, answer) VALUES ($1, $2, $3, $4)`, profile, attempt, i+1, a)
+		exec(`INSERT INTO submissions (profile_id, attempt_id, number, answer, text_language) VALUES ($1, $2, $3, $4, 'ru')`, profile, attempt, i+1, a)
 	}
 	exec(`INSERT INTO attempt_rungs (profile_id, attempt_id, rung, source) VALUES ($1, $2, 1, 'fallback')`, profile, attempt)
 	// An attempt on a version that left the image, read by AI: an item never
@@ -169,6 +169,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		Outcome: &v1.Outcome{Cause: v1.Cause_CAUSE_AI_FAILURE}})
 	exec(`INSERT INTO submissions (profile_id, attempt_id, number, answer, observation) VALUES ($1, $2, 1, $3, $4)`, profile, gone, unreadable, observation)
 	exec(`UPDATE attempts SET close_reason = 'correct', closed_at = now() WHERE id = $1`, attempt)
+	exec(`UPDATE attempts SET grown_up_at = '2026-11-12T10:00:00Z', rungs_raised = 2 WHERE id = $1`, gone)
 	exec(`INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, rung, words, kind, text, created_at)
 		VALUES ($1, $2, $3, 'rung', 1, 'The words of the rung.', 'unclear', '', now())`, account, profile, attempt)
 	exec(`INSERT INTO work_storage_consents (profile_id, giver, text_version, on_at, off_at) VALUES ($1, 'owner', 1, now(), now())`, profile)
@@ -252,16 +253,16 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		if err := store.SetPaperReading(ctx, tx, profile, page[1], reading); err != nil {
 			return err
 		}
-		if _, err := store.Submit(ctx, tx, profile, page[0], answer(1, "not_yet", "8"), observation, true, time.Now()); err != nil {
+		if _, err := store.Submit(ctx, tx, profile, page[0], answer(1, "not_yet", "8"), observation, "", true, time.Now()); err != nil {
 			return err
 		}
 		if err := store.WriteRung(ctx, tx, profile, page[0], 1, store.Words{Source: store.SourceModel, Text: "Count again."}); err != nil {
 			return err
 		}
-		if _, err := store.Submit(ctx, tx, profile, page[0], answer(1, "so_far_correct", ""), nil, false, time.Now()); err != nil {
+		if _, err := store.Submit(ctx, tx, profile, page[0], answer(1, "so_far_correct", ""), nil, "", false, time.Now()); err != nil {
 			return err
 		}
-		if _, err := store.Submit(ctx, tx, profile, page[2], answer(1, "not_yet", "2"), observation, true, time.Now()); err != nil {
+		if _, err := store.Submit(ctx, tx, profile, page[2], answer(1, "not_yet", "2"), observation, "", true, time.Now()); err != nil {
 			return err
 		}
 		return store.CloseAttempt(ctx, tx, profile, page[2], "left", time.Now())
@@ -301,7 +302,9 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	exec(`INSERT INTO problem_reports (account_id, profile_id, reply, words, kind, text, created_at)
 		VALUES ($1, $2, 'portrait_letter', $3, 'wrong', '', now())`, account, profile, strings.Repeat("w", 8000))
 	exec(`INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, words, kind, text, created_at)
-		VALUES ($1, $2, $3, 'answer', 'Look at the tens.', 'unclear', '', now())`, account, profile, page[0])
+		VALUES ($1, $2, $3, 'answer', 'Look at the tens.', 'unclear', '', now()),
+			($1, $2, $3, 'check', 'The tens are right.', 'wrong', '', now())`, account, profile, page[0])
+	exec(`UPDATE accounts SET deactivated_at = '2026-11-12T11:00:00Z' WHERE id = $1`, account)
 
 	checks := schemas(t)
 	var part, accountPart []byte
@@ -344,9 +347,9 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	for _, r := range got["problem_reports"].([]any) {
 		reports[r.(map[string]any)["reply"].(string)] = r.(map[string]any)
 	}
-	if len(reports) != 3 || reports["rung"] == nil || reports["answer"]["attempt_id"] != page[0] ||
+	if len(reports) != 4 || reports["rung"] == nil || reports["answer"]["attempt_id"] != page[0] || reports["check"]["attempt_id"] != page[0] ||
 		reports["portrait_letter"] == nil || reports["portrait_letter"]["attempt_id"] != nil {
-		t.Errorf("the reports = %v, want of the rung, of the answer on the page and of the letter with no attempt", reports)
+		t.Errorf("the reports = %v, want of the rung, of the answer and the Check on the page and of the letter with no attempt", reports)
 	}
 	if c := got["choices"].([]any)[0].(map[string]any); c["module_id"] != string(choices.View.Manifest.ID) || c["goal_item"] != nil {
 		t.Errorf("the choice = %v, want the module it was among and no item of a goal", c)
@@ -386,6 +389,31 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		modules[0].(map[string]any)["module_id"] != string(choices.View.Manifest.ID) {
 		t.Errorf("the modules of the state = %v, want the module of the log alone", modules)
 	}
+	// Grown-up mode acted on the one attempt alone, where "More hint" raised two
+	// rungs; the submissions of the other
+	// name the language it was read in, and one kept with none names none. The
+	// owner's profile is deactivated only with its account, whose file says it.
+	for _, a := range got["attempts"].([]any) {
+		a := a.(map[string]any)
+		acted, language, raised := any(nil), any("ru"), any(0.0)
+		if a["attempt_id"] == gone {
+			acted, language, raised = "2026-11-12T10:00:00Z", nil, 2.0
+		}
+		if a["grown_up_at"] != acted {
+			t.Errorf("grown-up mode on the attempt %v at %v, want %v", a["attempt_id"], a["grown_up_at"], acted)
+		}
+		if a["rungs_raised"] != raised {
+			t.Errorf("the rungs raised on the attempt %v = %v, want %v", a["attempt_id"], a["rungs_raised"], raised)
+		}
+		for _, s := range a["submissions"].([]any) {
+			if got := s.(map[string]any)["text_language"]; got != language {
+				t.Errorf("the language of a submission of %v = %v, want %v", a["attempt_id"], got, language)
+			}
+		}
+	}
+	if got["deactivation"] != nil {
+		t.Errorf("the deactivation of the owner's profile = %v, want none of its own", got["deactivation"])
+	}
 	text := string(files["profiles/"+profile+".json"])
 	for _, has := range []string{`"traps":["` + string(choices.View.Manifest.ID) + `/trap/`, `"reason_code":"new_skill"`,
 		`"reason_code":"to_goal","goal_item":{"skill":"` + string(choices.View.Manifest.ID) + `/skill/adding"}`,
@@ -395,7 +423,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 		`{"seq":2,"correction_id":"` + correction + `","package_digest":"` + string(choices.Digest) + `"`, `"level_set_by_adult":true`,
 		`{"seq":3,"goal_set_id":"` + goalSet + `","recorded_at":"`,
 		`"goal_set":{"items":[{"area":"numbers"}]}`,
-		`{"attempt_id":"` + page[0] + `"`, `"wrong_answers":1,"rungs":[{"rung":1,"source":"model","words":"Count again."`, `"verdict":"so_far_correct"`,
+		`{"attempt_id":"` + page[0] + `"`, `"wrong_answers":1,"rungs_raised":0,"rungs":[{"rung":1,"source":"model","words":"Count again."`, `"verdict":"so_far_correct"`,
 		`{"attempt_id":"` + page[1] + `","begun_at":"`,
 		`"sheet_attempts":[{`, `{"attempt_id":"` + sheet[0] + `","module_id":"example/board","task":"example/board/task/one","begun_at":"`, `{"attempt_id":"` + sheet[1] + `","module_id":"example/board","task":"example/board/task/two","begun_at":"`} {
 		if !strings.Contains(text, has) {

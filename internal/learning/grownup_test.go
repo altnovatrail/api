@@ -275,6 +275,18 @@ func TestGrownUpModeOnATaskOfAModuleGivesNoEvidence(t *testing.T) {
 	if n := w.evidenceOf(t, w.solve(t, l, l.adult)); n != 1 {
 		t.Errorf("an attempt solved without the mode gives %d pieces of evidence, want 1", n)
 	}
+	// The progress says which attempt the mode acted on, and lists it as any other.
+	page, err := w.progress.GetProgress(l.ctx, &v1.GetProgressRequest{ProfileId: l.adult})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var acted []bool
+	for _, r := range page.GetAttempts() {
+		acted = append(acted, r.GetGrownUp())
+	}
+	if !slices.Equal(acted, []bool{false, false, true}) {
+		t.Errorf("grown-up mode acted on the attempts, the newest first, %v; want the first one alone", acted)
+	}
 }
 
 // What gives no act is no refusal: the quota that does not hold the drawing

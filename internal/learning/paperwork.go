@@ -188,7 +188,7 @@ func (a *AttemptService) submitPaper(ctx context.Context, req *v1.SubmitWorkRequ
 			}
 			// An answer of the contract always marshals.
 			written, _ := proto.Marshal(answer)
-			id, err := store.Submit(ctx, tx, profileID, row.ID, written, nil, answer.GetWrongAnswers() > int32(row.WrongAnswers), now)
+			id, err := store.Submit(ctx, tx, profileID, row.ID, written, nil, "", answer.GetWrongAnswers() > int32(row.WrongAnswers), now)
 			if err != nil {
 				return nil, store.KeyTarget{}, err
 			}

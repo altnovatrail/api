@@ -157,9 +157,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatalf("attempts = %+v", e.Attempts)
 	}
 	at := e.Attempts[0]
-	// A technique given at a step, which no screen gives any more, is not
-	// exported: the attempt names none.
-	if at.Task != "example/m/task/t1" || at.Instance == nil || at.SolutionShownAt == nil || at.StepTechniquesAt != nil ||
+	if at.Task != "example/m/task/t1" || at.Instance == nil || at.ClosedAt == nil || at.GrownUpAt != nil ||
 		!at.LeadingQuestionGiven || len(at.Rungs) != 1 || !at.Rungs[0].ExplainedDifferently || len(at.Submissions) != 2 ||
 		len(at.Owed.Answers) != 2 || !at.Owed.RequestedTechniques || at.Owed.CloseReason != "solution_shown" {
 		t.Errorf("the attempt = %+v", at)

@@ -210,6 +210,12 @@ func TestTheSimplerCaseIsLedInInTheTextLanguage(t *testing.T) {
 	for range 3 {
 		submit(a, "12", "30")
 	}
+	// Each submission keeps the language the task was read in.
+	var languages []string
+	if err := w.pool.QueryRow(t.Context(), `SELECT array_agg(text_language) FROM submissions WHERE attempt_id = $1`, a).Scan(&languages); err != nil ||
+		!slices.Equal(languages, []string{"ru", "ru", "ru"}) {
+		t.Errorf("the languages of the submissions = %q, %v; want Russian three times", languages, err)
+	}
 	wrong := int32(3)
 	words, err := w.attempts.GetRungWords(l.ctx, &v1.GetRungWordsRequest{ProfileId: l.child, AttemptId: a,
 		IdempotencyKey: uuid.NewString(), WrongAnswers: &wrong, TextLanguage: "ru"})

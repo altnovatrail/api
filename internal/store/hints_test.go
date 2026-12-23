@@ -178,7 +178,7 @@ func TestWhatAHintGivesIsRecordedOnce(t *testing.T) {
 		t.Errorf("LastAttempt after another = %v, %v; want not", last, err)
 	}
 	err = pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
-		if _, err := store.Submit(ctx, tx, e.profileID, id, []byte{1}, nil, true, at); err != nil {
+		if _, err := store.Submit(ctx, tx, e.profileID, id, []byte{1}, nil, "", true, at); err != nil {
 			return err
 		}
 		answers, err := store.Answers(ctx, tx, e.profileID, id)

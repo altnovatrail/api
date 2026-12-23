@@ -334,13 +334,15 @@ func CloseAttempt(ctx context.Context, tx pgx.Tx, profileID, attemptID, reason s
 
 // Submit records a submission with a verdict of the attempt, by its answer and
 // the observation of its work, as the attempt's next, and counts it a wrong
-// answer when wrong: the attempt's last action is at. It gives the submission's
-// ID.
-func Submit(ctx context.Context, tx pgx.Tx, profileID, attemptID string, answer, observation []byte, wrong bool, at time.Time) (string, error) {
+// answer when wrong: the attempt's last action is at. language is the text
+// language the learner read the task in, which the observation's options and units
+// are written in: empty on a task from paper, which has none. It gives the
+// submission's ID.
+func Submit(ctx context.Context, tx pgx.Tx, profileID, attemptID string, answer, observation []byte, language string, wrong bool, at time.Time) (string, error) {
 	var id string
-	err := tx.QueryRow(ctx, `INSERT INTO submissions (profile_id, attempt_id, number, submitted_at, answer, observation)
-		SELECT $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5 FROM submissions WHERE profile_id = $1 AND attempt_id = $2
-		RETURNING id`, profileID, attemptID, at, answer, observation).Scan(&id)
+	err := tx.QueryRow(ctx, `INSERT INTO submissions (profile_id, attempt_id, number, submitted_at, answer, observation, text_language)
+		SELECT $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5, nullif($6, '') FROM submissions WHERE profile_id = $1 AND attempt_id = $2
+		RETURNING id`, profileID, attemptID, at, answer, observation, language).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("store: record the submission: %w", err)
 	}

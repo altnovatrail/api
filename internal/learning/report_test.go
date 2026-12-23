@@ -65,7 +65,16 @@ func TestAProblemIsReported(t *testing.T) {
 	_, err = report("k-6", &v1.ReportProblemRequest{Reply: v1.TutorReply_TUTOR_REPLY_ANSWER, Words: "Look at the tens.",
 		Kind: v1.ProblemKind_PROBLEM_KIND_WRONG})
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
+	// So are the words of a Check, which name no rung.
+	if _, err := report("k-7", &v1.ReportProblemRequest{AttemptId: paper, Reply: v1.TutorReply_TUTOR_REPLY_CHECK, Words: "The tens are right.",
+		Kind: v1.ProblemKind_PROBLEM_KIND_WRONG}); err != nil {
+		t.Errorf("a report on a Check's words = %v", err)
+	}
+	_, err = report("k-8", &v1.ReportProblemRequest{Reply: v1.TutorReply_TUTOR_REPLY_CHECK, Words: "The tens are right.",
+		Kind: v1.ProblemKind_PROBLEM_KIND_WRONG})
+	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED)
 	for _, bad := range []*v1.ReportProblemRequest{
+		{Reply: v1.TutorReply_TUTOR_REPLY_CHECK, Words: "w", Kind: v1.ProblemKind_PROBLEM_KIND_WRONG, Rung: 1},
 		{Reply: v1.TutorReply_TUTOR_REPLY_UNSPECIFIED, Words: "w", Kind: v1.ProblemKind_PROBLEM_KIND_WRONG},
 		{Reply: v1.TutorReply_TUTOR_REPLY_RUNG, Words: "w", Kind: v1.ProblemKind_PROBLEM_KIND_UNSPECIFIED, Rung: 1},
 		{Reply: v1.TutorReply_TUTOR_REPLY_RUNG, Words: "w", Kind: v1.ProblemKind_PROBLEM_KIND_WRONG},

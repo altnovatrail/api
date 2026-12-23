@@ -530,10 +530,10 @@ func TestTheRowsOfAnAttemptAreWrittenAndRead(t *testing.T) {
 	}
 	later := at.Add(time.Minute)
 	err = pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
-		if _, err := store.Submit(ctx, tx, e.profileID, id, []byte{1}, []byte{9}, true, at); err != nil {
+		if _, err := store.Submit(ctx, tx, e.profileID, id, []byte{1}, []byte{9}, "", true, at); err != nil {
 			return err
 		}
-		if _, err := store.Submit(ctx, tx, e.profileID, id, []byte{2}, nil, false, later); err != nil {
+		if _, err := store.Submit(ctx, tx, e.profileID, id, []byte{2}, nil, "", false, later); err != nil {
 			return err
 		}
 		if err := store.MarkGrownUp(ctx, tx, e.profileID, id, at); err != nil {

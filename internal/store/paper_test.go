@@ -235,7 +235,7 @@ func TestTheCloseOfAPaperAttemptLeavesItsRowAlone(t *testing.T) {
 	paper := ids[0]
 	for _, a := range []string{module, paper} {
 		err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
-			id, err := store.Submit(ctx, tx, e.profileID, a, []byte{1}, []byte{2}, true, time.Now())
+			id, err := store.Submit(ctx, tx, e.profileID, a, []byte{1}, []byte{2}, "", true, time.Now())
 			if err != nil {
 				return err
 			}

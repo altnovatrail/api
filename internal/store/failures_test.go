@@ -320,7 +320,7 @@ func TestAFailedStatementOfAnAttemptIsAFailure(t *testing.T) {
 			return store.CloseAttempt(t.Context(), tx, profile, none, "left", time.Now())
 		}},
 		{"INSERT INTO submissions", func(tx pgx.Tx) error {
-			_, err := store.Submit(t.Context(), tx, profile, none, []byte{}, nil, false, time.Now())
+			_, err := store.Submit(t.Context(), tx, profile, none, []byte{}, nil, "", false, time.Now())
 			return err
 		}},
 		{"FROM submissions", func(tx pgx.Tx) error {

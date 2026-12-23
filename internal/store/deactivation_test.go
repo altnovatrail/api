@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/altnovatrail/spec/types/exportv14"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -33,6 +34,67 @@ func family(t *testing.T, pool *pgxpool.Pool) (accountID, ownerID, childID strin
 func inTx(t *testing.T, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
 	t.Helper()
 	return pgx.BeginFunc(t.Context(), pool, fn)
+}
+
+// The export says when a child's profile and the account were deactivated, and
+// when the job deletes them, 12 months later; the owner's profile, deactivated
+// with its account alone, says nothing of its own, and a return leaves nothing.
+func TestTheExportSaysADeactivationAndWhenItDeletes(t *testing.T) {
+	t.Parallel()
+
+	pool := storetest.DB(t)
+	accountID, ownerID, childID := family(t, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE accounts SET adult_stated_at = now(), tariff = 'closed_slice', last_request_on = now() WHERE id = $1`,
+		accountID); err != nil {
+		t.Fatal(err)
+	}
+	exported := func() (account, owner, child *exportv14.Deactivation) {
+		t.Helper()
+		if err := inTx(t, pool, func(tx pgx.Tx) error {
+			a, err := store.ExportAccount(t.Context(), tx, accountID)
+			if err != nil {
+				return err
+			}
+			o, err := store.ExportProfile(t.Context(), tx, accountID, ownerID)
+			if err != nil {
+				return err
+			}
+			c, err := store.ExportProfile(t.Context(), tx, accountID, childID)
+			account, owner, child = a.Deactivation, o.Profile.Deactivation, c.Profile.Deactivation
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return account, owner, child
+	}
+	if a, o, c := exported(); a != nil || o != nil || c != nil {
+		t.Errorf("the deactivations of a family with none = %v, %v, %v", a, o, c)
+	}
+	at := time.Date(2026, 3, 10, 9, 30, 0, 0, time.UTC)
+	if err := inTx(t, pool, func(tx pgx.Tx) error {
+		if err := store.DeactivateProfile(t.Context(), tx, accountID, childID, at); err != nil {
+			return err
+		}
+		return store.DeactivateAccount(t.Context(), tx, accountID, at.AddDate(0, 0, 1))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	account, owner, child := exported()
+	if want := (exportv14.Deactivation{DeactivatedAt: "2026-03-11T09:30:00Z", DeletionDue: "2027-03-11T09:30:00Z"}); account == nil || *account != want {
+		t.Errorf("the account's deactivation = %v, want %v", account, want)
+	}
+	if want := (exportv14.Deactivation{DeactivatedAt: "2026-03-10T09:30:00Z", DeletionDue: "2027-03-10T09:30:00Z"}); child == nil || *child != want {
+		t.Errorf("the child's deactivation = %v, want %v", child, want)
+	}
+	if owner != nil {
+		t.Errorf("the owner's deactivation = %v, want none of its own", owner)
+	}
+	if err := inTx(t, pool, func(tx pgx.Tx) error { return store.ReactivateAccount(t.Context(), tx, accountID, time.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	if a, _, c := exported(); a != nil || c == nil {
+		t.Errorf("after the account's return = %v, %v; want the child's alone", a, c)
+	}
 }
 
 // The account's return counts as the activity of the profiles it returns, and

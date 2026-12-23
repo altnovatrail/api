@@ -272,7 +272,7 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, profileID string, categ
 	if observed != nil {
 		kept, _ = proto.Marshal(observed)
 	}
-	id, err := store.Submit(ctx, tx, profileID, h.row.ID, written, kept, wrong, now)
+	id, err := store.Submit(ctx, tx, profileID, h.row.ID, written, kept, string(h.spoken.Language), wrong, now)
 	if err != nil {
 		return nil, store.KeyTarget{}, err
 	}
