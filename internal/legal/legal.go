@@ -34,11 +34,10 @@ import (
 
 // The texts the requests of a consent name.
 const (
-	PrivacyPolicy  = "privacy-policy"
-	TermsOfUse     = "terms-of-use"
-	ParentConsent  = "parent-consent"
-	TeenConsent    = "teen-consent"
-	StorageConsent = "storage-consent"
+	PrivacyPolicy = "privacy-policy"
+	TermsOfUse    = "terms-of-use"
+	ParentConsent = "parent-consent"
+	TeenConsent   = "teen-consent"
 )
 
 // keptFor is the longest the answer of GetLegalTexts is kept, by the contract:
@@ -75,9 +74,9 @@ type News struct {
 	Title, Text string
 }
 
-// Scope is a part of the learner's data that a version of parent-consent or
-// teen-consent names, or that a profile whose consent names it not does
-// without.
+// Scope is a part of the learner's data that a version of parent-consent,
+// teen-consent or privacy-policy names, or that a profile whose consent names
+// it not does without.
 type Scope string
 
 // The scopes, by their names in the passport.
@@ -85,6 +84,7 @@ const (
 	PagePhotos   Scope = "page_photos"
 	OwnQuestions Scope = "own_questions"
 	TaskLanguage Scope = "task_language"
+	StoredWorks  Scope = "stored_works"
 )
 
 // Texts is the versions in force of every text of a part, which a day sorts

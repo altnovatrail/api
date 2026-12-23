@@ -47,9 +47,11 @@ type canner interface {
 	Can(ctx context.Context, accountID string, right authz.Right, profileID string) (bool, error)
 }
 
-// WorkService is the stored works of the profiles: each work of a profile as
-// the device holds it, which api keeps while the storage of the profile's works
-// is on, reads no more of than its form, and gives to no AI provider. Each
+// WorkService is the stored works of the profiles: each work of a module's task
+// as the device holds it, which api keeps where the profile's consent names
+// stored works, reads no more of than its form, and gives to no AI provider. No
+// request erases one work: DeleteWork is "unimplemented", and the works go with
+// the profile. Each
 // request repeats by the state of the profile's works, with no idempotency key.
 type WorkService struct {
 	apiv1connect.UnimplementedWorkServiceHandler
@@ -63,8 +65,8 @@ func (s *Service) Works(db rpc.DB, rights canner) *WorkService {
 }
 
 // PutWork keeps the work of an attempt of the profile, in the place of the one
-// the request names, while the storage of the profile's works is on: a learning
-// request. Another work kept by then, or none, is refused: the device reads it
+// the request names, where the profile's consent names stored works
+// (keepsWorks): a learning request. Another work kept by then, or none, is refused: the device reads it
 // and loses neither. The work is checked before anything is read of the attempt — its
 // size, then its form, which every stored work must have to go into the export
 // —, and kept as a StoredWork of the fields the contract names alone: a field
@@ -75,6 +77,12 @@ func (w *WorkService) PutWork(ctx context.Context, req *v1.PutWorkRequest) (*v1.
 	profileID := req.GetProfileId()
 	if _, err := s.learner(ctx, profileID); err != nil {
 		return nil, err
+	}
+	switch keeps, err := s.keepsWorks(ctx, profileID); {
+	case err != nil:
+		return nil, refused(ctx, err)
+	case !keeps:
+		return nil, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_IN_CONSENT)
 	}
 	work := req.GetWork()
 	if !store.CanonicalID(work.GetAttemptId()) {
@@ -112,21 +120,14 @@ func (w *WorkService) PutWork(ctx context.Context, req *v1.PutWorkRequest) (*v1.
 	return &v1.PutWorkResponse{Work: workInfo(stored)}, nil
 }
 
-// ListWorks is the profile's stored works, newest first, without their bytes,
-// each with its module's ID and title, as the package of its attempt has them,
-// where the image still holds it: a learning request, or an adult's action by
-// can_manage. While the storage is off there are none: switching it off erased
-// them.
+// ListWorks is the profile's stored works, newest first, without their bytes: a
+// learning request, or an adult's action by can_manage.
 func (w *WorkService) ListWorks(ctx context.Context, req *v1.ListWorksRequest) (*v1.ListWorksResponse, error) {
 	if err := w.reader(ctx, req.GetProfileId(), req.GetAction()); err != nil {
 		return nil, err
 	}
-	ctx, err := textAsked(ctx, req.GetScreenLanguage(), "screen_language")
-	if err != nil {
-		return nil, err
-	}
 	var works []store.Work
-	err = pgx.BeginFunc(ctx, w.s.db, func(tx pgx.Tx) (err error) {
+	err := pgx.BeginFunc(ctx, w.s.db, func(tx pgx.Tx) (err error) {
 		works, err = store.ListWorks(ctx, tx, req.GetProfileId())
 		return err
 	})
@@ -135,15 +136,7 @@ func (w *WorkService) ListWorks(ctx context.Context, req *v1.ListWorksRequest) (
 	}
 	out := &v1.ListWorksResponse{Works: []*v1.StoredWorkInfo{}}
 	for _, work := range works {
-		info := workInfo(work)
-		if pkg, ok := w.s.set.Packages[formatv0.Digest(work.PackageDigest)]; ok {
-			spoken, err := spokenIn(ctx, pkg)
-			if err != nil {
-				return nil, rpc.Failed(ctx, err)
-			}
-			info.ModuleId, info.ModuleTitle = string(pkg.View.Manifest.ID), string(spoken.View.Manifest.Title)
-		}
-		out.Works = append(out.Works, info)
+		out.Works = append(out.Works, workInfo(work))
 	}
 	return out, nil
 }
@@ -171,52 +164,9 @@ func (w *WorkService) GetWork(ctx context.Context, req *v1.GetWorkRequest) (*v1.
 	return &v1.GetWorkResponse{Work: &work}, nil
 }
 
-// DeleteWork erases one stored work of the profile, by whoever decides the
-// storage of its works, as SetWorkStorage: an adult's action by can_manage, and
-// at a profile whose learner gave their own consent, the learner's learning
-// request, which is checked as every learning request is. Who decides is read
-// without a lock. The answer is "erased", of an attempt of the profile with no
-// work kept too; the work on the device stays.
-func (w *WorkService) DeleteWork(ctx context.Context, req *v1.DeleteWorkRequest) (*v1.DeleteWorkResponse, error) {
-	s := w.s
-	profileID := req.GetProfileId()
-	action := req.GetAction()
-	if err := w.reader(ctx, profileID, action); err != nil {
-		return nil, err
-	}
-	caller, _ := rpc.CallerFrom(ctx)
-	giver, err := store.WorkDecider(ctx, s.db, caller.AccountID, profileID)
-	if err != nil {
-		return nil, refusedWork(ctx, err)
-	}
-	switch learnerDecides := giver == store.GiverLearner; {
-	case learnerDecides && action == v1.Action_ACTION_ADULT:
-		return nil, rpc.Refuse(ctx, connect.CodePermissionDenied, v1.Cause_CAUSE_LEARNER_DECIDES)
-	case !learnerDecides && action == v1.Action_ACTION_LEARNING:
-		return nil, rpc.Refuse(ctx, connect.CodePermissionDenied, v1.Cause_CAUSE_ADULT_NEEDED)
-	}
-	if !store.CanonicalID(req.GetAttemptId()) {
-		return nil, refused(ctx, store.ErrNotFound)
-	}
-	err = store.WriteUnderAccount(ctx, s.db, caller.AccountID, func(tx pgx.Tx) error {
-		there, err := store.AttemptOfProfile(ctx, tx, profileID, req.GetAttemptId())
-		switch {
-		case err != nil:
-			return err
-		case !there:
-			return store.ErrNotFound
-		}
-		return store.DeleteWork(ctx, tx, profileID, req.GetAttemptId())
-	})
-	if err != nil {
-		return nil, refusedWork(ctx, err)
-	}
-	return &v1.DeleteWorkResponse{}, nil
-}
-
 // reader checks the action of a request on the profile's works: a learning
-// request as every one is, but for the consent and the age — ListWorks, GetWork
-// and DeleteWork go while the profile waits for its consent or its age, as the
+// request as every one is, but for the consent and the age — ListWorks and
+// GetWork go while the profile waits for its consent or its age, as the
 // learner's ExportProfile goes, since app builds the export by them —, and an
 // adult's by can_manage, which the checks before it do not hold.
 func (w *WorkService) reader(ctx context.Context, profileID string, action v1.Action) error {
@@ -358,14 +308,11 @@ func replacedOf(req *v1.PutWorkRequest) (*store.Replaced, string) {
 	return nil, ""
 }
 
-// refusedWork answers what a request on the works met: the storage off, another
-// work kept than the one it takes the place of, a work
-// whose kind cannot be told — its version out of the window, with no work kept
-// of it before —, or what every request on an attempt meets.
+// refusedWork answers what a request on the works met: another work kept than
+// the one it takes the place of, a work whose kind cannot be told — its version
+// out of the window, with no work kept of it before —, or what every request on an attempt meets.
 func refusedWork(ctx context.Context, err error) error {
 	switch {
-	case errors.Is(err, store.ErrStorageOff):
-		return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_STORAGE_OFF)
 	case errors.Is(err, store.ErrWorkChanged):
 		return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_WORK_CHANGED)
 	case errors.Is(err, errNoKind):

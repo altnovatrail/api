@@ -23,6 +23,17 @@ func (s *Service) covers(ctx context.Context, db store.Querier, profileID string
 	return s.texts.Covers(text.ID, text.Version, scope, s.now()), nil
 }
 
+// keepsWorks says whether the server keeps the works of the profile: the text
+// its consent stands on names stored works, or the consent to the storage asked
+// on its own before holds.
+func (s *Service) keepsWorks(ctx context.Context, profileID string) (bool, error) {
+	by, err := store.KeepingBasisOf(ctx, s.db, profileID)
+	if err != nil {
+		return false, err
+	}
+	return by.Earlier || s.texts.Covers(by.Text.ID, by.Text.Version, legal.StoredWorks, s.now()), nil
+}
+
 // named refuses, before anything of the request is read by AI or kept, what the
 // profile's consent does not name: CAUSE_NOT_IN_CONSENT.
 func (s *Service) named(ctx context.Context, db store.Querier, profileID string, scope legal.Scope) error {

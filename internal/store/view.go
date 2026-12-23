@@ -47,11 +47,9 @@ type Profile struct {
 	HintMode string
 	// AnswerByTap says tasks with answer options are answered by a tap alone.
 	AnswerByTap bool
-	// WorkStorage says the storage of the learner's works on the server is on.
-	WorkStorage bool
-	// WorkStorageGiver is who switched that storage on — GiverOwner, GiverParent
-	// or GiverLearner —, empty while it is off.
-	WorkStorageGiver string
+	// earlierStorage and acceptedPolicy are what Keeping gives.
+	earlierStorage bool
+	acceptedPolicy int32
 	// AgeStatedOn is the day the age was last given, by UTC: a year after it, the
 	// category is refined.
 	AgeStatedOn *time.Time
@@ -72,6 +70,12 @@ type Profile struct {
 	// OpenLessonRuns are the profile's open lesson runs, one at most for each
 	// lesson, which the view of the account alone reads.
 	OpenLessonRuns []OpenLessonRun
+}
+
+// Keeping is what the server keeps the profile's works by, of a profile read
+// with its consent.
+func (p Profile) Keeping() KeepingBasis {
+	return KeepingBasis{Text: keepingText(p.Consent.Giver, p.Consent.TextVersion, p.acceptedPolicy), Earlier: p.earlierStorage}
 }
 
 // ChildConsent is a consent for a child that waits for its profile.

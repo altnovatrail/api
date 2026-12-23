@@ -22,7 +22,8 @@ var (
 )
 
 // everyScope is what version 2 of a consent leaves closed.
-var everyScope = []v1.ConsentScope{v1.ConsentScope_CONSENT_SCOPE_PAGE_PHOTOS, v1.ConsentScope_CONSENT_SCOPE_OWN_QUESTIONS}
+var everyScope = []v1.ConsentScope{v1.ConsentScope_CONSENT_SCOPE_PAGE_PHOTOS, v1.ConsentScope_CONSENT_SCOPE_OWN_QUESTIONS,
+	v1.ConsentScope_CONSENT_SCOPE_STORED_WORKS}
 
 // renewalWorld is a world whose texts say something new from the day after
 // before, its clock on before, and its owner of the US with a profile.
@@ -85,7 +86,8 @@ func (w *world) answers(t *testing.T, profileID string) string {
 
 // The owner is asked the policy and the terms anew once a later version of
 // either says what is new, and accepts the current ones beside those accepted
-// before; a version not current is refused, and a repeat changes nothing.
+// before; a version not current is refused, and a repeat changes nothing. The
+// works of the owner's own profile are kept from that yes on, and not before.
 func TestTheOwnerAcceptsTheTextsAnew(t *testing.T) {
 	t.Parallel()
 
@@ -103,6 +105,23 @@ func TestTheOwnerAcceptsTheTextsAnew(t *testing.T) {
 	}
 	old := w.current(legal.PrivacyPolicy, legal.TermsOfUse)
 	w.clock.set(after)
+	// works says whether the server keeps the works of the owner's own profile,
+	// in the scope and in the field a build from before reads.
+	works := func() bool {
+		t.Helper()
+		res, err := w.client.GetAccount(ctx, &v1.GetAccountRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := res.GetAccount().GetProfiles()[0]
+		if closed := slices.Contains(p.GetConsent().GetClosed(), v1.ConsentScope_CONSENT_SCOPE_STORED_WORKS); closed == p.GetWorkStorage() {
+			t.Errorf("the works closed %v and work_storage %v, want one or the other", closed, p.GetWorkStorage())
+		}
+		return p.GetWorkStorage()
+	}
+	if works() {
+		t.Error("the owner's works are kept before the yes")
+	}
 	asked := due()
 	if now := w.current(legal.PrivacyPolicy, legal.TermsOfUse); len(asked) != 2 ||
 		asked[0].GetVersion() != now[0].GetVersion() || asked[1].GetVersion() != now[1].GetVersion() || asked[0].GetId() != legal.PrivacyPolicy {
@@ -118,6 +137,9 @@ func TestTheOwnerAcceptsTheTextsAnew(t *testing.T) {
 			res.GetAccount().GetAcceptedTexts()[0].GetVersion() != asked[0].GetVersion() {
 			t.Fatalf("AcceptTexts = %v, %v; want the account with nothing to accept", res, err)
 		}
+	}
+	if !works() {
+		t.Error("the owner's works are not kept after the yes")
 	}
 	if n := w.count(t, "account_texts"); n != 4 {
 		t.Errorf("the versions accepted = %d, want the two before kept beside the two new", n)

@@ -256,15 +256,15 @@ func TestARequestNamesTheCurrentVersions(t *testing.T) {
 		"an old version": {[]*v1.LegalTextRef{ref(legal.TermsOfUse, terms), ref(legal.PrivacyPolicy, policy-1)}, false},
 		"named twice":    {[]*v1.LegalTextRef{ref(legal.PrivacyPolicy, policy), ref(legal.PrivacyPolicy, policy)}, false},
 		"another text": {[]*v1.LegalTextRef{ref(legal.TermsOfUse, terms), ref(legal.PrivacyPolicy, policy),
-			ref(legal.StorageConsent, 1)}, false},
+			ref(legal.TeenConsent, 1)}, false},
 		"none": {nil, false},
 	} {
 		if got := day.Names(tc.refs, legal.PrivacyPolicy, legal.TermsOfUse); got != tc.want {
 			t.Errorf("%s: Names = %v, want %v", name, got, tc.want)
 		}
 	}
-	storage, _ := day.Current(legal.StorageConsent)
-	if !day.NamesOne(ref(legal.StorageConsent, storage), legal.StorageConsent) || day.NamesOne(nil, legal.StorageConsent) {
+	teen, _ := day.Current(legal.TeenConsent)
+	if !day.NamesOne(ref(legal.TeenConsent, teen), legal.TeenConsent) || day.NamesOne(nil, legal.TeenConsent) {
 		t.Error("NamesOne does not hold a text with a current version to it")
 	}
 	if !day.NamesOne(nil, "no-such-text") || day.NamesOne(ref("no-such-text", 1), "no-such-text") {
@@ -531,7 +531,7 @@ func TestAVersionThatSaysWhatIsNewAsksAnew(t *testing.T) {
 			t.Errorf("Renewal(%s, %d) at %v = %d, %v; want %d, %v", tc.id, tc.accepted, tc.at, current, asks, tc.current, tc.asks)
 		}
 	}
-	for _, scope := range []legal.Scope{legal.PagePhotos, legal.OwnQuestions, legal.TaskLanguage} {
+	for _, scope := range []legal.Scope{legal.PagePhotos, legal.OwnQuestions, legal.TaskLanguage, legal.StoredWorks} {
 		for version, want := range map[int32]bool{0: false, 1: false, 2: false, 3: true} {
 			if got := texts.Covers(legal.ParentConsent, version, scope, after); got != want {
 				t.Errorf("version %d covers %s: %v, want %v", version, scope, got, want)
@@ -540,6 +540,19 @@ func TestAVersionThatSaysWhatIsNewAsksAnew(t *testing.T) {
 		if !texts.Covers(legal.ParentConsent, 0, scope, at(t, "2026-11-10T12:00:00Z")) {
 			t.Errorf("before the text's first day it does not cover %s, want it open", scope)
 		}
+	}
+}
+
+// The policy names the stored works alone, for the owner's own profile.
+func TestThePolicyNamesTheStoredWorks(t *testing.T) {
+	t.Parallel()
+
+	texts := legaltest.InForce(t)
+	after := at(t, legaltest.Since+"T12:00:00Z")
+	current, _ := texts.On(after).Current(legal.PrivacyPolicy)
+	if !texts.Covers(legal.PrivacyPolicy, current, legal.StoredWorks, after) || texts.Covers(legal.PrivacyPolicy, current-1, legal.StoredWorks, after) ||
+		texts.Covers(legal.PrivacyPolicy, current, legal.PagePhotos, after) {
+		t.Errorf("version %d of the policy does not name the stored works, and them alone", current)
 	}
 }
 

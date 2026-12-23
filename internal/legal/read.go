@@ -247,8 +247,9 @@ func versionBreaches(passport legalv4.Legal) []string {
 
 // renewalBreaches is legal.renewal: only a version from 2 on of a text at the
 // place app that an account or a profile stands on says what is new, and so
-// asks anew; only a consent of a profile, at that place, names what of the
-// learner's data it covers; and a version that names what the one before does
+// asks anew; only a consent of a profile, or the privacy policy, by which the
+// owner consents for their own, at that place, names what of the learner's data
+// it covers; and a version that names what the one before does
 // not asks anew, or nobody could open it to a learner whose consent is older.
 func renewalBreaches(passport legalv4.Legal) []string {
 	var names []string
@@ -259,7 +260,7 @@ func renewalBreaches(passport legalv4.Legal) []string {
 		for _, v := range t.Versions {
 			added := slices.ContainsFunc(v.Names, func(n legalv4.TextVersionNames) bool { return !slices.Contains(before, n) })
 			if len(v.News) > 0 && (v.Version == 1 || t.Place != legalv4.TextPlaceApp || !asked) ||
-				len(v.Names) > 0 && (t.Place != legalv4.TextPlaceApp || !consent) ||
+				len(v.Names) > 0 && (t.Place != legalv4.TextPlaceApp || !consent && id != PrivacyPolicy) ||
 				v.Version > 1 && len(v.News) == 0 && added {
 				names = append(names, "texts."+string(id))
 				break

@@ -10,9 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// ErrStorageOff is a work put while the storage of the profile's works is off.
-var ErrStorageOff = errors.New("store: the storage of the profile's works is off")
-
 // ErrWorkChanged is a work put in the place of one that is not the one kept:
 // another device has put its own, or the one named was erased.
 var ErrWorkChanged = errors.New("store: another work of the attempt is kept, or none")
@@ -43,31 +40,23 @@ type Replaced struct {
 }
 
 // PutWork keeps w in tx, in the place of the work kept of its attempt before,
-// while the storage of the profile's works is on, and gives when it was kept:
-// ErrStorageOff when it is off, ErrNoProfile when the account has no such
-// profile, ErrNotFound when the attempt is not the profile's. With replaced it
+// and gives when it was kept: ErrNoProfile when the account has no such profile, ErrNotFound when the attempt is not the profile's. With replaced it
 // takes the place of that work alone, ErrWorkChanged when it is not the one
 // kept: each is one statement on the work's row, so that of two devices that
 // put at once over the same work the second is refused. An update by the time
 // named, not an insert that checks it, since one would bring back a work erased
 // meanwhile. When it was kept is later than the time before, whatever the
-// clocks of two instances say, as the time tells one put from another. The profile's row is held FOR SHARE, which a
-// switch of the storage off waits for and waits on — SetWorkStorage at its
-// HoldProfile, before the consent, and SwitchWorkStorageOff at its UPDATE in
-// any case: a work put before the switch is erased by it, and one after it is
-// refused. FOR KEY SHARE would not do: both take FOR NO KEY UPDATE, which does
-// not conflict with it.
+// clocks of two instances say, as the time tells one put from another. The profile's row is
+// held FOR KEY SHARE, so that its deletion waits for the work and erases it.
 func PutWork(ctx context.Context, tx pgx.Tx, accountID, profileID string, w Work, replaced *Replaced) (time.Time, error) {
-	var on bool
-	err := tx.QueryRow(ctx, `SELECT work_storage FROM profiles WHERE id = $1 AND account_id = $2 FOR SHARE`,
-		profileID, accountID).Scan(&on)
+	var there bool
+	err := tx.QueryRow(ctx, `SELECT true FROM profiles WHERE id = $1 AND account_id = $2 FOR KEY SHARE`,
+		profileID, accountID).Scan(&there)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return time.Time{}, ErrNoProfile
 	case err != nil:
 		return time.Time{}, fmt.Errorf("store: hold the profile: %w", err)
-	case !on:
-		return time.Time{}, ErrStorageOff
 	}
 	const insert = `INSERT INTO works (profile_id, attempt_id, kind, size_bytes, work, stored_at)
 		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (profile_id, attempt_id) `
@@ -156,29 +145,4 @@ func KeptWorkKind(ctx context.Context, db Querier, profileID, attemptID string) 
 		return "", fmt.Errorf("store: read the work's kind: %w", err)
 	}
 	return kind, nil
-}
-
-// DeleteWork erases the profile's stored work of the attempt, when one is kept.
-func DeleteWork(ctx context.Context, db Querier, profileID, attemptID string) error {
-	if _, err := db.Exec(ctx, `DELETE FROM works WHERE profile_id = $1 AND attempt_id = $2`, profileID, attemptID); err != nil {
-		return fmt.Errorf("store: erase the work: %w", err)
-	}
-	return nil
-}
-
-// WorkDecider is who gave the consent of the account's profile, and so decides
-// the storage of its works, read without a lock, or ErrNoProfile: a profile has
-// a consent always. A lock on the consent would wait in another order than the
-// deletion of the profile, which holds the profile first.
-func WorkDecider(ctx context.Context, db Querier, accountID, profileID string) (string, error) {
-	var giver string
-	err := db.QueryRow(ctx, `SELECT giver FROM consents WHERE profile_id = $1 AND account_id = $2`,
-		profileID, accountID).Scan(&giver)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return "", ErrNoProfile
-	case err != nil:
-		return "", fmt.Errorf("store: read the consent's giver: %w", err)
-	}
-	return giver, nil
 }

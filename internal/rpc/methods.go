@@ -79,9 +79,8 @@ var (
 // method with a rule on a server built without its service's handler, as a
 // test builds one, answers unimplemented once its checks let it through.
 //
-// Thirteen methods take one of two rights, by who asks: the export of a profile,
-// the storage of works and the listing, reading and erasing of a stored work
-// are the learner's can_learn or the adult's can_manage, and the skill map, the
+// Eleven methods take one of two rights, by who asks: the export of a profile
+// and the listing and reading of a stored work are the learner's can_learn or the adult's can_manage, and the skill map, the
 // cognitive map, its history, the indicators, the portrait's letter, read and
 // written, the preview of the goal and the share of the quota the learner's
 // can_learn or the adult's can_view. The cognitive map, its history, the
@@ -117,7 +116,6 @@ var methods = map[string]rule{
 	apiv1connect.AccountServiceGiveOwnConsentProcedure:      toLearn,
 	apiv1connect.AccountServiceWithdrawOwnConsentProcedure:  toLearn.deactivated(goes),
 	apiv1connect.AccountServiceRestateAgeProcedure:          toManage,
-	apiv1connect.AccountServiceSetWorkStorageProcedure:      toLearn.deactivated(goes),
 	apiv1connect.AccountServiceGetQuotaProcedure:            toLearn,
 	apiv1connect.AccountServiceSetGoalProcedure:             toManage,
 	apiv1connect.AccountServiceDeactivateAccountProcedure:   freshly.deactivated(goes),
@@ -176,10 +174,9 @@ var methods = map[string]rule{
 	apiv1connect.LegalServiceGetLegalTextsProcedure: openView,
 
 	// The stored works.
-	apiv1connect.WorkServicePutWorkProcedure:    toLearn,
-	apiv1connect.WorkServiceListWorksProcedure:  toLearn.deactivated(goes),
-	apiv1connect.WorkServiceGetWorkProcedure:    toLearn.deactivated(goes),
-	apiv1connect.WorkServiceDeleteWorkProcedure: toLearn.deactivated(goes),
+	apiv1connect.WorkServicePutWorkProcedure:   toLearn,
+	apiv1connect.WorkServiceListWorksProcedure: toLearn.deactivated(goes),
+	apiv1connect.WorkServiceGetWorkProcedure:   toLearn.deactivated(goes),
 
 	// A task from paper.
 	apiv1connect.PaperServiceFindTasksProcedure:          toLearn,
@@ -199,4 +196,6 @@ var noLongerHeld = []string{
 	apiv1connect.AttemptServiceSubmitEssayProcedure,
 	apiv1connect.AttemptServiceDoneProcedure,
 	apiv1connect.PackageServiceGetSolvingStepsProcedure,
+	apiv1connect.AccountServiceSetWorkStorageProcedure,
+	apiv1connect.WorkServiceDeleteWorkProcedure,
 }

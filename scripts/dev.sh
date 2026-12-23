@@ -5,9 +5,8 @@
 # `just dev-check` goes the whole way — migrations, an invite code, a country, the packages of
 # modules, the opening of platform AI, the server, an ID token, the legal texts, the account, the
 # owner's profile, its progress and "something else", the own key's providers and its check, a
-# reading of handwriting with its reserve and settlement of the quota, a stored work by the storage
-# switched on and off, a parent's consent by the owner's mark, on the stub of tutor an own key refused by
-# its ending, the words after a correct answer and a child's sheet, then the job after a
+# reading of handwriting with its reserve and settlement of the quota, a stored work where the policy
+# accepted names it, a parent's consent by the owner's mark, on the stub of tutor an own key refused by its ending, the words after a correct answer and a child's sheet, then the job after a
 # rollout — and checks the answers and the logs. The server's key of platform AI is one Anthropic
 # refuses, so that no call of the check reaches a model. `just dev-app` keeps the server up on the stub for the local build of app, with a synthetic
 # child of 9 whose sheets it admits, and app signs in by a custom token this script lays in
@@ -659,47 +658,41 @@ check() {
         die "the account's counters went from spent and reserved $before to $after, want more spent and the same reserved"
     echo "$who: a reading of handwriting takes its reserve and settles it, on both counters"
 
-    # The stored works on the database itself: the storage switched on to the current
-    # storage-consent, a synthetic work of the attempt put, listed, read back and named in the
-    # export without its bytes, erased, put again, and gone with the storage switched off,
-    # so that nothing of it is left.
-    call SetWorkStorage < <(PROFILE=$owner jq -c '{profile_id: env.PROFILE, action: "ACTION_ADULT", enabled: true,
-        text: (.texts[] | select(.id == "storage-consent") | {id, version})}' "$work/texts.json")
-    expect SetWorkStorage
-    local stored listed
+    # The stored works on the database itself: the texts in force accepted, whose policy says whether
+    # the works of the owner's own profile are kept. Where it does, a synthetic work of the attempt is
+    # put, listed, read back and named in the export without its bytes; no request erases it, and it
+    # goes with the account. Where it does not, the work is refused as not in the consent.
+    call AcceptTexts < <(jq -c '{accepted_texts: [.texts[] | select(.id == "privacy-policy" or .id == "terms-of-use") | {id, version}]}' "$work/texts.json")
+    expect AcceptTexts
+    call GetAccount <<< '{}'
+    expect GetAccount
+    local stored keeps
+    keeps=$(jq -r '.account.profiles[] | select(.owner) | .work_storage // false' "$work/answer.json")
     stored=$(PROFILE=$owner ATTEMPT=$attempt PIXEL=$pixel jq -cn '{profile_id: env.PROFILE, work: {attempt_id: env.ATTEMPT,
         history: ("[]" | @base64), submissions: [{context: ("{}" | @base64), history_length: 0}], picture: env.PIXEL}}')
-    listed=$(PROFILE=$owner jq -cn '{profile_id: env.PROFILE, action: "ACTION_LEARNING"}')
     call WorkService/PutWork <<< "$stored"
-    expect PutWork
-    jq -e '.work.kind == "WORK_KIND_HANDWRITING"' "$work/answer.json" > /dev/null ||
-        die "PutWork gave $(jq -c .work "$work/answer.json"), want a handwriting kept"
-    call WorkService/ListWorks <<< "$listed"
-    expect ListWorks
-    ATTEMPT=$attempt jq -e '[.works[]?.attempt_id] | index(env.ATTEMPT) != null' "$work/answer.json" > /dev/null ||
-        die "ListWorks gave $(jq -c '[.works[]?.attempt_id]' "$work/answer.json"), want the work put"
-    call WorkService/GetWork < <(PROFILE=$owner ATTEMPT=$attempt jq -cn '{profile_id: env.PROFILE, attempt_id: env.ATTEMPT,
-        action: "ACTION_ADULT"}')
-    expect GetWork
-    PIXEL=$pixel jq -e '.work.picture == env.PIXEL' "$work/answer.json" > /dev/null || die "GetWork gave another picture than the one put"
-    exported "$work/works"
-    ATTEMPT=$attempt jq -e 'any(.works[]?; .attempt_id == env.ATTEMPT and .kind == "handwriting" and .size_bytes > 0 and
-        (has("history") or has("picture") | not))' "$work/works/profiles/$owner.json" > /dev/null ||
-        die "the export does not name the work put, without its bytes"
-    call WorkService/DeleteWork < <(PROFILE=$owner ATTEMPT=$attempt jq -cn '{profile_id: env.PROFILE, attempt_id: env.ATTEMPT,
-        action: "ACTION_ADULT"}')
-    expect DeleteWork
-    call WorkService/GetWork < <(PROFILE=$owner ATTEMPT=$attempt jq -cn '{profile_id: env.PROFILE, attempt_id: env.ATTEMPT,
-        action: "ACTION_LEARNING"}')
-    [[ $status == 404 ]] || die "GetWork of the work erased answered $status, want not_found"
-    call WorkService/PutWork <<< "$stored"
-    expect PutWork
-    call SetWorkStorage < <(PROFILE=$owner jq -cn '{profile_id: env.PROFILE, action: "ACTION_ADULT", enabled: false}')
-    expect SetWorkStorage
-    call WorkService/ListWorks <<< "$listed"
-    expect ListWorks
-    jq -e '(.works // []) == []' "$work/answer.json" > /dev/null || die "ListWorks with the storage off gave $(jq -c .works "$work/answer.json"), want none"
-    echo "$who: a work is kept, listed, read back, named in the export and erased, and goes with the storage"
+    if [[ $keeps == true ]]; then
+        expect PutWork
+        jq -e '.work.kind == "WORK_KIND_HANDWRITING"' "$work/answer.json" > /dev/null ||
+            die "PutWork gave $(jq -c .work "$work/answer.json"), want a handwriting kept"
+        call WorkService/ListWorks < <(PROFILE=$owner jq -cn '{profile_id: env.PROFILE, action: "ACTION_LEARNING"}')
+        expect ListWorks
+        ATTEMPT=$attempt jq -e '[.works[]?.attempt_id] | index(env.ATTEMPT) != null' "$work/answer.json" > /dev/null ||
+            die "ListWorks gave $(jq -c '[.works[]?.attempt_id]' "$work/answer.json"), want the work put"
+        call WorkService/GetWork < <(PROFILE=$owner ATTEMPT=$attempt jq -cn '{profile_id: env.PROFILE, attempt_id: env.ATTEMPT,
+            action: "ACTION_ADULT"}')
+        expect GetWork
+        PIXEL=$pixel jq -e '.work.picture == env.PIXEL' "$work/answer.json" > /dev/null || die "GetWork gave another picture than the one put"
+        exported "$work/works"
+        ATTEMPT=$attempt jq -e 'any(.works[]?; .attempt_id == env.ATTEMPT and .kind == "handwriting" and .size_bytes > 0 and
+            (has("history") or has("picture") | not))' "$work/works/profiles/$owner.json" > /dev/null ||
+            die "the export does not name the work put, without its bytes"
+        echo "$who: a work is kept, listed, read back and named in the export"
+    else
+        [[ $status == 400 && $(jq -r .code "$work/answer.json") == failed_precondition ]] ||
+            die "PutWork under a policy that names no works answered $status, want failed_precondition"
+        echo "$who: the policy accepted names no works kept, and a work is refused"
+    fi
 
     # A parent's consent for a synthetic child of 9, given at once by the owner's mark, then taken
     # back, so that nothing of it is left; under a version of parent-consent in force before

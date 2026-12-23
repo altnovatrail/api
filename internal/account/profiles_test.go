@@ -47,7 +47,9 @@ func TestTheOwnersProfileIsAnAdultsWithItsConsentAndTuple(t *testing.T) {
 		ProfileId: got.GetProfileId(), Owner: true, Pseudonym: "Owl", AgeCategory: "adult", Country: "US",
 		PresentationStyle: &v1.PresentationStyle{Voicing: &v1.Voicing{Enabled: &off, Speed: v1.VoicingSpeed_VOICING_SPEED_NORMAL}},
 		HintMode:          v1.HintMode_HINT_MODE_SHOW_WHERE,
-		Consent:           &v1.ProfileConsent{Giver: v1.ConsentGiver_CONSENT_GIVER_OWNER, Need: v1.ConsentNeed_CONSENT_NEED_NONE},
+		// The policy the account accepted, of a version before the works kept.
+		Consent: &v1.ProfileConsent{Giver: v1.ConsentGiver_CONSENT_GIVER_OWNER, Need: v1.ConsentNeed_CONSENT_NEED_NONE,
+			Closed: []v1.ConsentScope{v1.ConsentScope_CONSENT_SCOPE_STORED_WORKS}},
 	}
 	if !proto.Equal(got, want) {
 		t.Errorf("CreateOwnerProfile = %v\nwant %v", got, want)

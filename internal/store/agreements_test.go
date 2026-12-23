@@ -236,7 +236,7 @@ func TestAFailedStatementOfTheExportIsAFailure(t *testing.T) {
 
 // The consents of the contract of consent in the store: a parent's given at once
 // by the owner's mark, the learner's own consent, the age given again, the
-// storage of works and a problem report.
+// text the works are kept by and a problem report.
 func TestTheAgreementsInTheStore(t *testing.T) {
 	t.Parallel()
 
@@ -346,20 +346,11 @@ func TestTheAgreementsInTheStore(t *testing.T) {
 		if cancelled, err := store.CancelChildConsent(ctx, tx, r.account, c.ID); err != nil || cancelled {
 			t.Errorf("CancelChildConsent of a profile's = %v, %v; want nothing taken back", cancelled, err)
 		}
-		if _, on, err := store.WorkStorageOn(ctx, tx, r.profile); err != nil || on {
-			t.Errorf("WorkStorageOn = %v, %v; want off", on, err)
+		if by, err := store.KeepingBasisOf(ctx, tx, learner.ProfileID); err != nil || by != (store.KeepingBasis{Text: store.TextRef{ID: "teen-consent", Version: 2}}) {
+			t.Errorf("KeepingBasisOf the learner's own = %+v, %v; want teen-consent 2", by, err)
 		}
-		if err := store.SwitchWorkStorageOn(ctx, tx, r.profile, store.GiverOwner, nil, time.Now()); err != nil {
-			return err
-		}
-		if giver, on, err := store.WorkStorageOn(ctx, tx, r.profile); err != nil || !on || giver != store.GiverOwner {
-			t.Errorf("WorkStorageOn = %s %v, %v; want on by the owner", giver, on, err)
-		}
-		if err := store.SwitchWorkStorageOff(ctx, tx, r.profile, time.Now()); err != nil {
-			return err
-		}
-		if there, err := store.AttemptOfProfile(ctx, tx, r.profile, r.attempt); err != nil || !there {
-			t.Errorf("AttemptOfProfile = %v, %v", there, err)
+		if by, err := store.KeepingBasisOf(ctx, tx, r.account); err != nil || by != (store.KeepingBasis{}) {
+			t.Errorf("KeepingBasisOf no profile = %+v, %v; want none", by, err)
 		}
 		_, err = store.WriteReport(ctx, tx, r.account, r.profile, store.Report{AttemptID: r.attempt, Reply: "correct_answer",
 			Words: "w", Kind: "other", CreatedAt: time.Now()})
@@ -435,30 +426,14 @@ func TestAFailedStatementOfTheAgreementsIsAFailure(t *testing.T) {
 			return store.RestateAge(ctx, tx, c, store.Restated{AgeCategory: "adult", Country: "US", Giver: store.GiverLearner})
 		}},
 		{"FROM work_storage_consents", func(tx pgx.Tx) error {
-			_, _, err := store.WorkStorageOn(ctx, tx, r.profile)
+			_, err := store.KeepingBasisOf(ctx, tx, r.profile)
 			return err
 		}},
-		{"UPDATE work_storage_consents", func(tx pgx.Tx) error {
-			return store.SwitchWorkStorageOn(ctx, tx, r.profile, store.GiverOwner, nil, time.Now())
-		}},
-		{"INSERT INTO work_storage_consents", func(tx pgx.Tx) error {
-			return store.SwitchWorkStorageOn(ctx, tx, r.profile, store.GiverOwner, nil, time.Now())
-		}},
-		{"SET work_storage = true", func(tx pgx.Tx) error {
-			return store.SwitchWorkStorageOn(ctx, tx, r.profile, store.GiverOwner, nil, time.Now())
-		}},
-		{"UPDATE work_storage_consents", func(tx pgx.Tx) error { return store.SwitchWorkStorageOff(ctx, tx, r.profile, time.Now()) }},
-		{"SET work_storage = false", func(tx pgx.Tx) error { return store.SwitchWorkStorageOff(ctx, tx, r.profile, time.Now()) }},
-		{"DELETE FROM works", func(tx pgx.Tx) error { return store.SwitchWorkStorageOff(ctx, tx, r.profile, time.Now()) }},
 		{"INSERT INTO account_texts", func(tx pgx.Tx) error {
 			return store.AcceptTexts(ctx, tx, r.account, []store.TextRef{{ID: "x", Version: 1}}, time.Now())
 		}},
 		{"INSERT INTO problem_reports", func(tx pgx.Tx) error {
 			_, err := store.WriteReport(ctx, tx, r.account, r.profile, store.Report{})
-			return err
-		}},
-		{"FROM attempts WHERE", func(tx pgx.Tx) error {
-			_, err := store.AttemptOfProfile(ctx, tx, r.profile, r.attempt)
 			return err
 		}},
 		{"FROM problem_reports", func(tx pgx.Tx) error {

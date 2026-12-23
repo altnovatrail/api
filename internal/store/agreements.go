@@ -255,58 +255,52 @@ func OnSheet(ctx context.Context, db Querier, profileID, attemptID string) (bool
 	return sheet, nil
 }
 
-// WorkStorageOn is the open record of the storage of the profile's works: who
-// gave its consent, and whether it is on.
-func WorkStorageOn(ctx context.Context, tx pgx.Tx, profileID string) (giver string, on bool, err error) {
-	err = tx.QueryRow(ctx, `SELECT giver FROM work_storage_consents WHERE profile_id = $1 AND off_at IS NULL
-		ORDER BY on_at DESC LIMIT 1`, profileID).Scan(&giver)
+// KeepingBasis is what the server keeps the works of a profile by: the text its
+// consent stands on with the version agreed to — the owner's own profile stands
+// on the privacy policy accepted with the account —, and whether the consent to
+// the storage of works that was asked on its own before holds: a record not
+// switched off, of the one who consents for the profile now.
+type KeepingBasis struct {
+	Text    TextRef
+	Earlier bool
+}
+
+// KeepingBasisOf reads what the works of the profile are kept by; the zero basis
+// of a profile with no consent.
+func KeepingBasisOf(ctx context.Context, db Querier, profileID string) (KeepingBasis, error) {
+	var giver string
+	var version, policy int32
+	var b KeepingBasis
+	err := db.QueryRow(ctx, `SELECT c.giver, coalesce(c.text_version, 0), `+earlierStorage+`, `+acceptedPolicy+`
+		FROM consents c JOIN profiles ON profiles.id = c.profile_id WHERE c.profile_id = $1`, profileID).
+		Scan(&giver, &version, &b.Earlier, &policy)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return "", false, nil
+		return KeepingBasis{}, nil
 	case err != nil:
-		return "", false, fmt.Errorf("store: read the storage of works: %w", err)
+		return KeepingBasis{}, fmt.Errorf("store: read what the works are kept by: %w", err)
 	}
-	return giver, true, nil
+	b.Text = keepingText(giver, version, policy)
+	return b, nil
 }
 
-// SwitchWorkStorageOn switches the storage of the profile's works on at at, by
-// the consent of giver to the version of storage-consent: a record of its own,
-// in the place of an open one of another giver.
-func SwitchWorkStorageOn(ctx context.Context, tx pgx.Tx, profileID, giver string, textVersion *int32, at time.Time) error {
-	if _, err := tx.Exec(ctx, `UPDATE work_storage_consents SET off_at = $2 WHERE profile_id = $1 AND off_at IS NULL`,
-		profileID, at); err != nil {
-		return fmt.Errorf("store: close the record of the storage: %w", err)
+// keepingText is the text the works of a profile are kept by, and its version.
+func keepingText(giver string, version, policy int32) TextRef {
+	if giver == GiverOwner {
+		return TextRef{ID: "privacy-policy", Version: policy}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO work_storage_consents (profile_id, giver, text_version, on_at)
-		VALUES ($1, $2, $3, $4)`, profileID, giver, textVersion, at); err != nil {
-		return fmt.Errorf("store: record the storage: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE profiles SET work_storage = true WHERE id = $1`, profileID); err != nil {
-		return fmt.Errorf("store: switch the storage on: %w", err)
-	}
-	return nil
+	return TextRef{ID: ChildConsent{Giver: giver}.TextID(), Version: version}
 }
 
-// SwitchWorkStorageOff switches the storage of the profile's works off at at,
-// records when, and erases every work the server keeps of the profile, in tx:
-// one step. The works go after the profile's row is updated, which waits for a
-// PutWork holding it FOR SHARE, unless tx waited for it before, at HoldProfile:
-// the DELETE then sees the work that PutWork kept. In the other order the
-// DELETE would lock the rows that PutWork waits to update while the UPDATE
-// waits for PutWork.
-func SwitchWorkStorageOff(ctx context.Context, tx pgx.Tx, profileID string, at time.Time) error {
-	if _, err := tx.Exec(ctx, `UPDATE work_storage_consents SET off_at = $2 WHERE profile_id = $1 AND off_at IS NULL`,
-		profileID, at); err != nil {
-		return fmt.Errorf("store: record the storage off: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE profiles SET work_storage = false WHERE id = $1`, profileID); err != nil {
-		return fmt.Errorf("store: switch the storage off: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM works WHERE profile_id = $1`, profileID); err != nil {
-		return fmt.Errorf("store: erase the works: %w", err)
-	}
-	return nil
-}
+// Of a row of profiles: whether the consent to the storage of works asked on
+// its own before holds, and the version of the privacy policy the owner of the
+// account accepted last, 0 for none.
+const (
+	earlierStorage = `EXISTS (SELECT 1 FROM work_storage_consents w JOIN consents g ON g.profile_id = w.profile_id
+		AND g.giver = w.giver WHERE w.profile_id = profiles.id AND w.off_at IS NULL)`
+	acceptedPolicy = `coalesce((SELECT max(t.version) FROM account_texts t WHERE t.account_id = profiles.account_id
+		AND t.text_id = 'privacy-policy'), 0)`
+)
 
 // TextRef is a version of a legal text.
 type TextRef struct {
@@ -355,14 +349,4 @@ func WriteReport(ctx context.Context, tx pgx.Tx, accountID, profileID string, r 
 		return "", fmt.Errorf("store: record the report: %w", err)
 	}
 	return id, nil
-}
-
-// AttemptOfProfile says whether the attempt, open or closed, is the profile's.
-func AttemptOfProfile(ctx context.Context, db Querier, profileID, attemptID string) (bool, error) {
-	var there bool
-	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM attempts WHERE id = $1 AND profile_id = $2)`,
-		attemptID, profileID).Scan(&there); err != nil {
-		return false, fmt.Errorf("store: find the attempt: %w", err)
-	}
-	return there, nil
 }

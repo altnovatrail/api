@@ -12,17 +12,6 @@ import (
 	"github.com/altnovatrail/api/internal/store"
 )
 
-// storageOn switches the storage of the rich profile's works on.
-func (r rich) storageOn(t *testing.T) {
-	t.Helper()
-	version := int32(1)
-	if err := pgx.BeginFunc(t.Context(), r.pool, func(tx pgx.Tx) error {
-		return store.SwitchWorkStorageOn(t.Context(), tx, r.profile, store.GiverOwner, &version, time.Now())
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func (r rich) put(ctx context.Context, w store.Work) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error { return putWork(ctx, tx, r.account, r.profile, w) })
 }
@@ -33,9 +22,8 @@ func putWork(ctx context.Context, tx pgx.Tx, account, profile string, w store.Wo
 	return err
 }
 
-// A work is kept, while the storage is on, in the place of the one kept of its
-// attempt before; it is read with its bytes, listed without them, and erased,
-// and who decides its storage is the giver of the profile's consent.
+// A work is kept in the place of the one kept of its attempt before; it is read
+// with its bytes and listed without them.
 func TestAWorkIsKeptInThePlaceOfTheOneBefore(t *testing.T) {
 	t.Parallel()
 
@@ -46,10 +34,6 @@ func TestAWorkIsKeptInThePlaceOfTheOneBefore(t *testing.T) {
 	}
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	w := store.Work{AttemptID: r.attempt, Kind: store.WorkDrawing, SizeBytes: 2, StoredAt: at, Bytes: []byte{1, 2}}
-	if err := r.put(ctx, w); !errors.Is(err, store.ErrStorageOff) {
-		t.Errorf("PutWork with the storage off = %v, want ErrStorageOff", err)
-	}
-	r.storageOn(t)
 	if err := r.put(ctx, w); err != nil {
 		t.Fatal(err)
 	}
@@ -74,10 +58,6 @@ func TestAWorkIsKeptInThePlaceOfTheOneBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if giver, err := store.WorkDecider(ctx, r.pool, r.account, r.profile); err != nil || giver != store.GiverOwner {
-		t.Errorf("WorkDecider = %q, %v; want the owner", giver, err)
-	}
-
 	none := "00000000-0000-0000-0000-000000000000"
 	if err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error { return putWork(ctx, tx, none, r.profile, w) }); !errors.Is(err, store.ErrNoProfile) {
 		t.Errorf("PutWork of another account = %v, want ErrNoProfile", err)
@@ -85,17 +65,14 @@ func TestAWorkIsKeptInThePlaceOfTheOneBefore(t *testing.T) {
 	if err := r.put(ctx, store.Work{AttemptID: none, Kind: store.WorkDrawing, StoredAt: at, Bytes: []byte{}}); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("PutWork of no attempt = %v, want ErrNotFound", err)
 	}
-	if _, err := store.WorkDecider(ctx, r.pool, none, r.profile); !errors.Is(err, store.ErrNoProfile) {
-		t.Errorf("WorkDecider of another account = %v, want ErrNoProfile", err)
-	}
-	if err := store.DeleteWork(ctx, r.pool, r.profile, r.attempt); err != nil {
+	if _, err := r.pool.Exec(ctx, `DELETE FROM works`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.GetWork(ctx, r.pool, r.profile, r.attempt); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("GetWork after DeleteWork = %v, want ErrNotFound", err)
+		t.Errorf("GetWork of no work = %v, want ErrNotFound", err)
 	}
 	if _, err := store.KeptWorkKind(ctx, r.pool, r.profile, r.attempt); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("KeptWorkKind after DeleteWork = %v, want ErrNotFound", err)
+		t.Errorf("KeptWorkKind of no work = %v, want ErrNotFound", err)
 	}
 }
 
@@ -112,7 +89,6 @@ func TestAPutTakesThePlaceOfTheWorkItNamesAlone(t *testing.T) {
 	if _, err := r.pool.Exec(ctx, `DELETE FROM works`); err != nil {
 		t.Fatal(err)
 	}
-	r.storageOn(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	over := func(bytes string, replaced *store.Replaced) (at time.Time, err error) {
 		w := store.Work{AttemptID: r.attempt, Kind: store.WorkDrawing, SizeBytes: 1, StoredAt: now, Bytes: []byte(bytes)}
@@ -179,62 +155,39 @@ func TestAPutTakesThePlaceOfTheWorkItNamesAlone(t *testing.T) {
 	}
 }
 
-// A work put and the switch of the storage off wait for each other on the
-// profile's row: a work put before the switch commits is erased by it, and one
-// after is refused. Each side waits here no longer than its lock_timeout.
-func TestAWorkPutAndTheSwitchOffWaitForEachOther(t *testing.T) {
+// A work put holds the profile, so that the profile's deletion waits for it and
+// then erases it: here no longer than its lock_timeout.
+func TestTheDeletionOfAProfileWaitsForAWorkPut(t *testing.T) {
 	t.Parallel()
 
 	r := newRich(t)
 	ctx := t.Context()
-	r.storageOn(t)
-	w := store.Work{AttemptID: r.attempt, Kind: store.WorkHandwriting, SizeBytes: 1, StoredAt: time.Now(), Bytes: []byte{7}}
-	waits := func(fn func(tx pgx.Tx) error) {
-		t.Helper()
-		err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '200ms'`); err != nil {
-				return err
-			}
-			return fn(tx)
-		})
-		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
-			t.Errorf("the other side = %v, want it to wait for the lock", err)
-		}
-	}
-
-	off, err := r.pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SwitchWorkStorageOff(ctx, off, r.profile, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	waits(func(tx pgx.Tx) error { return putWork(ctx, tx, r.account, r.profile, w) })
-	if err := off.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
-
 	put, err := r.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	w := store.Work{AttemptID: r.attempt, Kind: store.WorkHandwriting, SizeBytes: 1, StoredAt: time.Now(), Bytes: []byte{7}}
 	if err := putWork(ctx, put, r.account, r.profile, w); err != nil {
 		t.Fatal(err)
 	}
-	waits(func(tx pgx.Tx) error { return store.SwitchWorkStorageOff(ctx, tx, r.profile, time.Now()) })
+	hold := func() error {
+		return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '200ms'`); err != nil {
+				return err
+			}
+			_, err := store.ProfileFor(ctx, tx, r.account, r.profile)
+			return err
+		})
+	}
+	var pgErr *pgconn.PgError
+	if err := hold(); !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Errorf("the deletion's hold of the profile = %v, want it to wait for the work", err)
+	}
 	if err := put.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-
-	if err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error { return store.SwitchWorkStorageOff(ctx, tx, r.profile, time.Now()) }); err != nil {
-		t.Fatal(err)
-	}
-	if n := count(t, r.pool, "works"); n != 0 {
-		t.Errorf("the works after the switch off = %d, want none", n)
-	}
-	if err := r.put(ctx, w); !errors.Is(err, store.ErrStorageOff) {
-		t.Errorf("PutWork after the switch off = %v, want ErrStorageOff", err)
+	if err := hold(); err != nil {
+		t.Errorf("the deletion's hold once the work is kept = %v", err)
 	}
 }
 
@@ -244,13 +197,12 @@ func TestAFailedStatementOnTheWorksIsAFailure(t *testing.T) {
 
 	r := newRich(t)
 	ctx := t.Context()
-	r.storageOn(t)
 	w := store.Work{AttemptID: r.attempt, Kind: store.WorkHandwriting, SizeBytes: 1, StoredAt: time.Now(), Bytes: []byte{7}}
 	for _, tc := range []struct {
 		failOn string
 		run    func(tx pgx.Tx) error
 	}{
-		{"SELECT work_storage FROM profiles", func(tx pgx.Tx) error { return putWork(ctx, tx, r.account, r.profile, w) }},
+		{"FOR KEY SHARE", func(tx pgx.Tx) error { return putWork(ctx, tx, r.account, r.profile, w) }},
 		{"INSERT INTO works", func(tx pgx.Tx) error { return putWork(ctx, tx, r.account, r.profile, w) }},
 		{"SELECT stored_at FROM works", func(tx pgx.Tx) error {
 			_, err := store.WorkStoredAt(ctx, tx, r.profile, r.attempt)
@@ -266,11 +218,6 @@ func TestAFailedStatementOnTheWorksIsAFailure(t *testing.T) {
 		}},
 		{"SELECT kind FROM works", func(tx pgx.Tx) error {
 			_, err := store.KeptWorkKind(ctx, tx, r.profile, r.attempt)
-			return err
-		}},
-		{"DELETE FROM works", func(tx pgx.Tx) error { return store.DeleteWork(ctx, tx, r.profile, r.attempt) }},
-		{"SELECT giver FROM consents", func(tx pgx.Tx) error {
-			_, err := store.WorkDecider(ctx, tx, r.account, r.profile)
 			return err
 		}},
 	} {

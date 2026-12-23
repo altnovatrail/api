@@ -32,8 +32,9 @@ func (s *Service) ownersTexts(ctx context.Context, refs []*v1.LegalTextRef) ([]s
 }
 
 // scopes is what app shows closed where the consent does not name it, in the
-// contract's words and order. The language of a task is not among them: api
-// alone leaves it unkept.
+// contract's words and order. The stored works are beside them, since a consent
+// asked on its own may cover them, and so may the owner's; the language of a
+// task is not among them: api alone leaves it unkept.
 var scopes = []struct {
 	of legal.Scope
 	is v1.ConsentScope

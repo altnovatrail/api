@@ -143,8 +143,7 @@ func TestGrownUpModeTakesTheAdultsRight(t *testing.T) {
 // What goes on a deactivated account or profile is what the contract leaves
 // open to it, and no more: the reading of the account, the return and a repeat
 // of the deactivation, the export and the works it reads, the deletion, and a
-// consent's withdrawal — the storage of works too, whose switching on its
-// handler refuses. The deactivation and return of a child's profile, and the
+// consent's withdrawal. The deactivation and return of a child's profile, and the
 // answer to a parent's consent asked anew, wait for the account's return.
 func TestWhatGoesWhileDeactivatedIsWhatTheContractLeavesOpen(t *testing.T) {
 	t.Parallel()
@@ -161,8 +160,6 @@ func TestWhatGoesWhileDeactivatedIsWhatTheContractLeavesOpen(t *testing.T) {
 		apiv1connect.AccountServiceDeleteAccountProcedure:      goes,
 		apiv1connect.AccountServiceWithdrawOwnConsentProcedure: goes,
 		apiv1connect.AccountServiceCancelChildConsentProcedure: goes,
-		apiv1connect.AccountServiceSetWorkStorageProcedure:     goes,
-		apiv1connect.WorkServiceDeleteWorkProcedure:            goes,
 		apiv1connect.AccountServiceDeactivateProfileProcedure:  goesOnProfile,
 		apiv1connect.AccountServiceReactivateProfileProcedure:  goesOnProfile,
 		apiv1connect.AccountServiceRenewChildConsentProcedure:  goesOnProfile,

@@ -227,7 +227,7 @@ func ExportProfile(ctx context.Context, tx pgx.Tx, accountID, profileID string) 
 		PresentationStyle: exportv14.ProfilePresentationStyle{Voicing: exportv14.ProfilePresentationStyleVoicing{
 			Enabled: p.VoicingEnabled, Speed: exportv14.ProfilePresentationStyleVoicingSpeed(p.VoicingSpeed)}},
 		InterfaceLanguage: p.InterfaceLanguage, Deactivation: exportDeactivation(p.Deactivation),
-		HintMode: exportv14.ProfileHintMode(p.HintMode), AnswerByTap: p.AnswerByTap, ActiveOn: dayOf(activeOn), WorkStorage: p.WorkStorage,
+		HintMode: exportv14.ProfileHintMode(p.HintMode), AnswerByTap: p.AnswerByTap, ActiveOn: dayOf(activeOn),
 		Goal: exportGoal(p.Goal), GoalEnds: exportGoalEnds(LiveGoalEnds(p.GoalEnds, now)), ConnectedModules: []exportv14.ConnectedModule{}, LessonRuns: []exportv14.LessonRun{}, Attempts: []exportv14.Attempt{},
 		PaperAttempts: []exportv14.PaperAttempt{}, SheetAttempts: []exportv14.SheetAttempt{}, Choices: []exportv14.Choice{}, Evidence: []exportv14.EvidenceEntry{}, Works: []exportv14.WorkInfo{},
 		StorageConsents: []exportv14.StorageConsent{}, ProblemReports: []exportv14.ProblemReport{},

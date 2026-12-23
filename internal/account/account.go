@@ -250,8 +250,6 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 			Speed:   voicingSpeeds[p.VoicingSpeed],
 		}},
 		InterfaceLanguage: p.InterfaceLanguage,
-		WorkStorage:       p.WorkStorage,
-		WorkStorageGiver:  givers[p.WorkStorageGiver],
 		HintMode:          hintModes[p.HintMode],
 		AnswerByTap:       p.AnswerByTap,
 		Deactivation:      deactivationOf(p.Deactivation),
@@ -282,6 +280,15 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 		out.Consent = &v1.ProfileConsent{Giver: givers[p.Consent.Giver], Need: s.need(p.Consent, now),
 			Method: methodOf(p.Consent.ChildConsent)}
 		s.renewal(p.Consent, now, out.Consent)
+		// The works are the server's to keep, or the consent does not name them; a
+		// build from before the scope reads work_storage alone.
+		if p.Consent.State == store.ConsentConfirmed {
+			by := p.Keeping()
+			out.WorkStorage = by.Earlier || s.texts.Covers(by.Text.ID, by.Text.Version, legal.StoredWorks, now)
+			if !out.WorkStorage {
+				out.Consent.Closed = append(out.Consent.Closed, v1.ConsentScope_CONSENT_SCOPE_STORED_WORKS)
+			}
+		}
 	}
 	// The category of a child is refined a year after its age was given; the
 	// owner's is their statement.

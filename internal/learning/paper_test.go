@@ -395,6 +395,7 @@ func TestAnAttemptOfPaperTakesNoRequestOfAModule(t *testing.T) {
 
 	w, _ := newStubWorld(t)
 	l := w.learner(t)
+	w.asked(t, l.adult)
 	a := w.beginPage(t, l, l.adult, 1)[0]
 	for name, call := range map[string]func() error{
 		"GetOpenAttempt": func() error {
