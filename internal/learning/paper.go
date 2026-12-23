@@ -237,7 +237,9 @@ var pageID = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$`)
 // its idempotency key, one for each, their IDs in the order of the tasks. It
 // closes the profile's open attempts of another page "left", those of the page
 // named staying for a Start again after "Add", and leaves its open attempt of a
-// module as it is. The attempts begin when the gate admits, on the route of
+// module as it is. It closes "left" too, on whatever page, the open attempts
+// from paper that the request says the new ones replace; an ID that names none
+// of the profile's is no refusal. The attempts begin when the gate admits, on the route of
 // ownKey, the Check, without which no verdict comes, and on platform AI only
 // with room for a typical task of handwriting left of the family day, while the
 // limit of its provider leaves platform AI open, as BeginAttempt begins a task
@@ -306,7 +308,7 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 				}
 				answer.PackageDigest = string(pkg.Digest)
 			}
-			ids, err := store.BeginPaperAttempts(ctx, tx, profileID, req.GetPageId(), tasks, req.GetRenews(), now)
+			ids, err := store.BeginPaperAttempts(ctx, tx, profileID, req.GetPageId(), tasks, req.GetRenews(), req.GetReplaces(), now)
 			if errors.Is(err, store.ErrNotFound) {
 				return nil, store.KeyTarget{}, rpc.Malformed("renews")
 			}

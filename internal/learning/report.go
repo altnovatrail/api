@@ -1,6 +1,7 @@
 package learning
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"unicode/utf8"
@@ -56,8 +57,8 @@ var (
 // nor an age to give again refuses it. A repeat under its key is the same
 // report. The replies "opening", "answer" and "check" are of a task from paper alone: on
 // an attempt of a module they are invalid_argument. A report of the letter
-// names no attempt, and an attempt it names is invalid_argument; who reports it
-// is letterReporter's.
+// names no attempt, and an attempt it names is invalid_argument; at a profile
+// with no letter it is not found; who reports it is letterReporter's.
 func (a *AttemptService) ReportProblem(ctx context.Context, req *v1.ReportProblemRequest) (*v1.ReportProblemResponse, error) {
 	reply, ok := replies[req.GetReply()]
 	if !ok {
@@ -101,6 +102,10 @@ func (a *AttemptService) ReportProblem(ctx context.Context, req *v1.ReportProble
 			if letter {
 				if err := letterReporter(ctx, tx, req.GetAction(), profileID); err != nil {
 					return nil, store.KeyTarget{}, err
+				}
+				// A report names words that were read, and a profile with no letter has none.
+				if _, has, err := store.LetterOf(ctx, tx, profileID); err != nil || !has {
+					return nil, store.KeyTarget{}, cmp.Or(err, error(store.ErrNotFound))
 				}
 			} else {
 				// The opening question, the answer to a question and a Check's words are a task

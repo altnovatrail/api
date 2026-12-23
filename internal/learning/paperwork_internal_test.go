@@ -35,7 +35,9 @@ func TestASlotOfTheCheckIsItsVerdict(t *testing.T) {
 		{"correct", tutor.SlotChecked{Verdict: "correct", Read: "85", ReadBox: read}, "correct", "", "85", read},
 		{"incorrect", tutor.SlotChecked{Verdict: "incorrect", Read: "851", ReadBox: read, Errors: wrong}, "not_yet", "", "851", read},
 		{"incorrect, nothing read", tutor.SlotChecked{Verdict: "incorrect"}, "not_yet", "", "", nil},
-		{"unreadable", tutor.SlotChecked{Verdict: "unreadable", Read: "8?"}, "unreadable", "illegible", "", nil},
+		{"unreadable, no reason", tutor.SlotChecked{Verdict: "unreadable", Read: "8?"}, "unreadable", "illegible", "", nil},
+		{"ambiguous", tutor.SlotChecked{Verdict: "unreadable", Reason: "ambiguous", Read: "8?"}, "unreadable", "ambiguous", "", nil},
+		{"several answers", tutor.SlotChecked{Verdict: "unreadable", Reason: "several_final_answers"}, "unreadable", "several_final_answers", "", nil},
 		{"no answer, a mistake", tutor.SlotChecked{Verdict: "no_answer", Read: "37 + 4 = 31", ReadBox: read, Errors: wrong}, "not_yet", "", "", mistake},
 		{"no answer, a mistake with no place", tutor.SlotChecked{Verdict: "no_answer", Read: "37 + 4", ReadBox: read,
 			Errors: []tutor.CheckError{{Kind: "rule"}}}, "not_yet", "", "", read},
@@ -238,16 +240,41 @@ func TestACheckIsKeptWhole(t *testing.T) {
 	checked := tutor.PaperChecked{TutorWords: "Look again.", Hints: []string{"What is asked?", "Which step?"},
 		Slots: []tutor.SlotChecked{{Task: 1, Verdict: "incorrect", Confidence: "high", Read: "851", ReadBox: box(0, 100),
 			Assumptions: []string{"base ten"}, Errors: []tutor.CheckError{{Box: box(40, 60), Where: "the end", Kind: "arithmetic", Note: "a digit more"}},
-			Solution: "37 + 48 = 85", Answer: "85"}}}
+			Solution: "37 + 48 = 85", Answer: "85", Reason: "ambiguous", Printed: "37 + 48"}}}
 	want := &paperv1.Check{TutorWords: "Look again.", Hints: []string{"What is asked?", "Which step?"},
 		Slots: []*paperv1.SlotCheck{{Task: 1, Verdict: "incorrect", Confidence: "high", Read: "851", ReadBox: box(0, 100),
 			Assumptions: []string{"base ten"}, Errors: []*paperv1.CheckError{{Box: box(40, 60), Where: "the end", Kind: "arithmetic", Note: "a digit more"}},
-			Solution: "37 + 48 = 85", Answer: "85"}}}
+			Solution: "37 + 48 = 85", Answer: "85", Reason: "ambiguous", Printed: "37 + 48"}}}
 	if got := checkOf(checked); !proto.Equal(got, want) {
 		t.Errorf("the Check kept = %v, want %v", got, want)
 	}
 	turn := turnOf(want)
 	if strings.Join(turn.Verdicts, " ") != "incorrect" || turn.Words != "Look again." || strings.Join(turn.Rungs, "|") != "What is asked?|Which step?" {
 		t.Errorf("the turn = %+v, want the verdicts, words and rungs", turn)
+	}
+}
+
+// The statement of a task of the frame is the one "Recognise" read, where it
+// read as many as the Check gave; else the print the Check copied, unless it
+// holds an equals sign.
+func TestAStatementOfTheFrameIsReadOrCopied(t *testing.T) {
+	t.Parallel()
+
+	c := &paperv1.Check{Slots: []*paperv1.SlotCheck{
+		{Task: 1, Verdict: checkCorrect, Printed: "6 apples and 7", Answer: "13"},
+		{Task: 2, Verdict: checkIncorrect, Printed: "8 + 5 = 13", Answer: "13"}}}
+	for _, tc := range []struct {
+		name       string
+		statements []string
+		want       string
+	}{
+		{"both read", []string{"six and seven", "8 + 5 ="}, "six and seven|8 + 5 ="},
+		{"none read", nil, "6 apples and 7|"},
+		{"another count read", []string{"six and seven"}, "6 apples and 7|"},
+	} {
+		tasks, first := framed(c, tc.statements)
+		if got := tasks[0].Statement + "|" + tasks[1].Statement; got != tc.want || first != 2 || tasks[0].Answer != "" || tasks[1].Answer != "13" {
+			t.Errorf("%s: %q of task %d, %+v; want %q of task 2", tc.name, got, first, tasks, tc.want)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package learning
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -361,7 +362,7 @@ func checkOf(checked tutor.PaperChecked) *paperv1.Check {
 	c := &paperv1.Check{TutorWords: checked.TutorWords, Hints: checked.Hints}
 	for _, s := range checked.Slots {
 		slot := &paperv1.SlotCheck{Task: int32(s.Task), Verdict: s.Verdict, Confidence: s.Confidence, Read: s.Read, ReadBox: s.ReadBox,
-			Assumptions: s.Assumptions, Solution: s.Solution, Answer: s.Answer}
+			Assumptions: s.Assumptions, Solution: s.Solution, Answer: s.Answer, Reason: s.Reason, Printed: s.Printed}
 		for _, e := range s.Errors {
 			slot.Errors = append(slot.Errors, &paperv1.CheckError{Box: e.Box, Where: e.Where, Kind: e.Kind, Note: e.Note})
 		}
@@ -426,7 +427,8 @@ func blank(slots []tutor.SlotChecked) bool {
 
 // slotVerdict is the verdict of the answer slot of the task of s, by the
 // Check's verdict of it: "correct" is correct and "incorrect" not yet, each with
-// the value read; "unreadable" is unreadable, illegible; and with no answer yet
+// the value read; "unreadable" is unreadable, by the Check's reason, illegible
+// when it gave none; and with no answer yet
 // a mistake is not yet, at the first mistake, a solution read with none is so
 // far correct, and nothing read is unreadable, blank, with no box. The slot
 // stands at the box of what was read.
@@ -438,7 +440,7 @@ func slotVerdict(s tutor.SlotChecked) *v1.AnswerSlotVerdict {
 	case s.Verdict == checkIncorrect:
 		v.Verdict = string(verdict.NotYet)
 	case s.Verdict == checkUnreadable:
-		v.Verdict, v.Reason = string(verdict.Unreadable), string(verdict.Illegible)
+		v.Verdict, v.Reason = string(verdict.Unreadable), cmp.Or(s.Reason, string(verdict.Illegible))
 	case len(s.Errors) > 0:
 		v.Verdict = string(verdict.NotYet)
 		if box := s.Errors[0].Box; box != nil {

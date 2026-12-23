@@ -238,7 +238,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	// which leaves nothing to export.
 	var page []string
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
-		page, err = store.BeginPaperAttempts(ctx, tx, profile, "page-1", make([]store.SheetTask, 3), "", time.Now())
+		page, err = store.BeginPaperAttempts(ctx, tx, profile, "page-1", make([]store.SheetTask, 3), "", nil, time.Now())
 		if err != nil {
 			return err
 		}
@@ -275,7 +275,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	var sheet []string
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
 		sheet, err = store.BeginPaperAttempts(ctx, tx, profile, "page-1",
-			[]store.SheetTask{{Module: "example/board", Task: "one"}, {Module: "example/board", Task: "two"}}, "", time.Now())
+			[]store.SheetTask{{Module: "example/board", Task: "one"}, {Module: "example/board", Task: "two"}}, "", nil, time.Now())
 		if err != nil {
 			return err
 		}

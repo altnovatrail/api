@@ -108,8 +108,7 @@ func askedLanguage(ctx context.Context, tag string) (context.Context, error) {
 
 // paperTold is what "explain differently" on rung of the attempt h of a task
 // from paper speaks of: the tasks of the Check the attempt keeps, none before
-// its first, each with its statement where "Recognise" read as many tasks as
-// the Check gave, and the hidden answer of a task not yet correct alone, the
+// its first, each with its statement (framed), and the hidden answer of a task not yet correct alone, the
 // answer of one correct being the learner's own; the rung's task; the
 // profile's language; and the rung's words of the ladder.
 func paperTold(ctx context.Context, tx pgx.Tx, profileID string, h held, rung int) (*paperTelling, error) {
@@ -131,9 +130,12 @@ func paperTold(ctx context.Context, tx pgx.Tx, profileID string, h held, rung in
 }
 
 // framed is the tasks of the frame as the Check c gave them, each with its
-// statement where "Recognise" read as many statements as the Check gave tasks,
-// the hidden answer of a task not yet correct alone; and the number of the
-// first task not correct, from 1, or 0 when every task is.
+// statement — as "Recognise" read it, where it read as many statements as the
+// Check gave tasks, else as the Check copied it from the print —, the hidden
+// answer of a task not yet correct alone; and the number of the first task not
+// correct, from 1, or 0 when every task is. A copied statement with an equals
+// sign is none: the model that solved the task may have written it out solved,
+// and what a statement holds is no leak.
 func framed(c *paperv1.Check, statements []string) ([]tutor.PaperWordsTask, int) {
 	var tasks []tutor.PaperWordsTask
 	first := 0
@@ -141,6 +143,8 @@ func framed(c *paperv1.Check, statements []string) ([]tutor.PaperWordsTask, int)
 		t := tutor.PaperWordsTask{Solution: slot.GetSolution(), Answer: slot.GetAnswer(), Read: slot.GetRead()}
 		if len(statements) == len(c.GetSlots()) {
 			t.Statement = statements[i]
+		} else if printed := slot.GetPrinted(); !strings.Contains(printed, "=") {
+			t.Statement = printed
 		}
 		if slot.GetVerdict() == checkCorrect {
 			t.Answer = ""
@@ -272,8 +276,8 @@ func paperMarks(ctx context.Context, tx pgx.Tx, profileID string, h held, words 
 // paper down, in a word of logging.WordsChecks, or none when the words may
 // reach the learner, as turnedDown is of a task of a module: empty words, a
 // hidden answer of a task not yet correct in them, or their form
-// (tutor.PaperBreach), the statements "Recognise" read and the values read
-// being no leak.
+// (tutor.PaperBreach), the statements of the tasks and the values read being no
+// leak.
 func paperTurnedDown(p *paperTelling, a tutor.WordsAnswer) string {
 	if strings.TrimSpace(a.Question) == "" {
 		return logging.WordsCheckEmpty

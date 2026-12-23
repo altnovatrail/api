@@ -106,7 +106,8 @@ func TestAProblemIsReported(t *testing.T) {
 // profile of the category adult alone: a child, who reads the letter, reports
 // none. Its words go up to 8000 code points; an attempt it names, an action
 // of neither, a rung and words out of bounds are invalid_argument. A repeat is
-// the same report, and the deletion of the profile keeps it with no ID.
+// the same report, and the deletion of the profile keeps it with no ID. A
+// profile with no letter is not found: there is nothing to report.
 func TestAProblemWithTheLetterIsReported(t *testing.T) {
 	t.Parallel()
 
@@ -121,6 +122,10 @@ func TestAProblemWithTheLetterIsReported(t *testing.T) {
 		}
 		return w.attempts.ReportProblem(l.ctx, req)
 	}
+	_, err := report("k-0", l.adult, v1.Action_ACTION_ADULT, nil)
+	refusedAs(t, err, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
+	w.exec(t, `INSERT INTO portrait_letters (profile_id, written_at, language, paragraphs, books, task_count)
+		SELECT id, now(), 'en', '[[{"text": "One."}], [{"text": "Two."}], [{"text": "Three."}]]', '[]', 12 FROM profiles WHERE id IN ($1, $2)`, l.adult, l.child)
 	got, err := report("k-1", l.adult, v1.Action_ACTION_LEARNING, nil)
 	if err != nil || got.GetReportId() == "" {
 		t.Fatalf("the adult learner's report of their letter = %v, %v", got, err)
