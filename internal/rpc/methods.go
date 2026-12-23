@@ -94,6 +94,7 @@ var (
 var methods = map[string]rule{
 	apiv1connect.AccountServiceGetAccountProcedure:          ofAccount.deactivated(goes),
 	apiv1connect.AccountServiceCreateAccountProcedure:       makeAnew,
+	apiv1connect.AccountServiceAcceptTextsProcedure:         ofAccount,
 	apiv1connect.AccountServiceSetPinProcedure:              ofAccount,
 	apiv1connect.AccountServiceVerifyPinProcedure:           ofAccount,
 	apiv1connect.AccountServiceChangePinProcedure:           ofAccount,
@@ -112,6 +113,7 @@ var methods = map[string]rule{
 	apiv1connect.AccountServiceListOwnKeyProvidersProcedure: toManage,
 	apiv1connect.AccountServiceSendConsentFormProcedure:     ofAccount,
 	apiv1connect.AccountServiceCancelChildConsentProcedure:  ofAccount.deactivated(goes),
+	apiv1connect.AccountServiceRenewChildConsentProcedure:   toManage.deactivated(goesOnProfile),
 	apiv1connect.AccountServiceGiveOwnConsentProcedure:      toLearn,
 	apiv1connect.AccountServiceWithdrawOwnConsentProcedure:  toLearn.deactivated(goes),
 	apiv1connect.AccountServiceRestateAgeProcedure:          toManage,

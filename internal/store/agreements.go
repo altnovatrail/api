@@ -61,12 +61,15 @@ func AskChildConsent(ctx context.Context, tx pgx.Tx, accountID string, c NewCons
 }
 
 // consentColumns are the columns of a Consent, in scanConsent's order.
-const consentColumns = `id, age_category, country, state, profile_id, giver, coalesce(method, ''), coalesce(applied, 0)`
+const consentColumns = `id, age_category, country, state, profile_id, giver, coalesce(method, ''), coalesce(applied, 0),
+	coalesce(text_version, 0), EXISTS (SELECT 1 FROM consent_answers a WHERE a.profile_id = consents.profile_id
+		AND NOT a.consented AND a.answered_at > consents.confirmed_at)`
 
 func scanConsent(row pgx.Row) (Consent, error) {
 	var c Consent
 	var profileID *string
-	err := row.Scan(&c.ID, &c.AgeCategory, &c.Country, &c.State, &profileID, &c.Giver, &c.Method, &c.Applied)
+	err := row.Scan(&c.ID, &c.AgeCategory, &c.Country, &c.State, &profileID, &c.Giver, &c.Method, &c.Applied,
+		&c.TextVersion, &c.Refused)
 	if profileID != nil {
 		c.ProfileID = *profileID
 	}
@@ -179,9 +182,15 @@ func RestateAge(ctx context.Context, tx pgx.Tx, c Consent, r Restated) error {
 func replaceConsent(ctx context.Context, tx pgx.Tx, c Consent, r Restated, state, method string) error {
 	// The consent before goes as a deletion takes it: its minimal record, when it
 	// was confirmed. The new one is a consent of its own, with an ID of its own,
-	// that its minimal record is kept by.
+	// that its minimal record is kept by. While the profile lives, the one before
+	// stays with its version among its answers.
 	if _, err := tx.Exec(ctx, fmt.Sprintf(minimalRecords, `id = $1`), c.ID); err != nil {
 		return fmt.Errorf("store: keep the consent's record: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO consent_answers (profile_id, giver, text_version, consented, answered_at)
+		SELECT profile_id, giver, text_version, true, confirmed_at FROM consents
+		WHERE id = $1 AND state = 'confirmed' AND profile_id IS NOT NULL`, c.ID); err != nil {
+		return fmt.Errorf("store: keep the consent before: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM consents WHERE id = $1`, c.ID); err != nil {
 		return fmt.Errorf("store: take the consent before away: %w", err)
@@ -195,6 +204,55 @@ func replaceConsent(ctx context.Context, tx pgx.Tx, c Consent, r Restated, state
 		return fmt.Errorf("store: ask the new consent: %w", err)
 	}
 	return nil
+}
+
+// RenewConsent puts in the place of the profile's consent c, given and held, a
+// new one of the same giver to the version of its text, given now.
+func RenewConsent(ctx context.Context, tx pgx.Tx, c Consent, textVersion int32) error {
+	method := ConsentByOwnerStatement
+	if c.Giver == GiverLearner {
+		method = ConsentByLearner
+	}
+	return replaceConsent(ctx, tx, c, Restated{AgeCategory: c.AgeCategory, Country: c.Country, Applied: c.Applied,
+		Giver: c.Giver, TextVersion: &textVersion}, ConsentConfirmed, method)
+}
+
+// RefuseConsent records the parent's refusal, now, of the version of the text
+// that the consent c, held, was asked anew for.
+func RefuseConsent(ctx context.Context, tx pgx.Tx, c Consent, textVersion int32) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO consent_answers (profile_id, giver, text_version, consented, answered_at)
+		VALUES ($1, $2, $3, false, now())`, c.ProfileID, c.Giver, textVersion); err != nil {
+		return fmt.Errorf("store: record the refusal: %w", err)
+	}
+	return nil
+}
+
+// ConsentText is the text the profile's consent stands on and the version it
+// was given to, 0 for none; empty for the owner's, and with no consent.
+func ConsentText(ctx context.Context, db Querier, profileID string) (TextRef, error) {
+	var giver string
+	var ref TextRef
+	err := db.QueryRow(ctx, `SELECT giver, coalesce(text_version, 0) FROM consents WHERE profile_id = $1`, profileID).
+		Scan(&giver, &ref.Version)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return TextRef{}, nil
+	case err != nil:
+		return TextRef{}, fmt.Errorf("store: read the text of the consent: %w", err)
+	}
+	ref.ID = ChildConsent{Giver: giver}.TextID()
+	return ref, nil
+}
+
+// OnSheet says whether the attempt is of the tasks of a module solved on the
+// sheet, whose page is the module's and no photo.
+func OnSheet(ctx context.Context, db Querier, profileID, attemptID string) (bool, error) {
+	var sheet bool
+	if err := db.QueryRow(ctx, `SELECT sheet_module IS NOT NULL FROM attempts WHERE id = $1 AND profile_id = $2`,
+		attemptID, profileID).Scan(&sheet); err != nil {
+		return false, fmt.Errorf("store: read the attempt's page: %w", err)
+	}
+	return sheet, nil
 }
 
 // WorkStorageOn is the open record of the storage of the profile's works: who
@@ -256,11 +314,12 @@ type TextRef struct {
 	Version int32
 }
 
-// AcceptTexts records the texts the owner accepted with the account, at at.
+// AcceptTexts records the texts the owner accepted, at at: with the account,
+// and each new version after. A version accepted already keeps its time.
 func AcceptTexts(ctx context.Context, tx pgx.Tx, accountID string, texts []TextRef, at time.Time) error {
 	for _, t := range texts {
 		if _, err := tx.Exec(ctx, `INSERT INTO account_texts (account_id, text_id, version, accepted_at)
-			VALUES ($1, $2, $3, $4)`, accountID, t.ID, t.Version, at); err != nil {
+			VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, accountID, t.ID, t.Version, at); err != nil {
 			return fmt.Errorf("store: record the texts accepted: %w", err)
 		}
 	}

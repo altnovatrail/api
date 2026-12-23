@@ -122,7 +122,7 @@ func exportConsents(ctx context.Context, tx pgx.Tx, cond string, args ...any) ([
 		r.c.Texts = []exportv14.TextRef{}
 		switch {
 		case r.c.Giver == exportv14.ConsentGiverOwner:
-			texts, err := tx.Query(ctx, `SELECT text_id, version FROM account_texts WHERE account_id = $1 ORDER BY text_id`, r.accountID)
+			texts, err := tx.Query(ctx, `SELECT text_id, version FROM account_texts WHERE account_id = $1 ORDER BY text_id, version`, r.accountID)
 			if err != nil {
 				return nil, fmt.Errorf("store: read the texts accepted: %w", err)
 			}
@@ -143,6 +143,37 @@ func exportConsents(ctx context.Context, tx pgx.Tx, cond string, args ...any) ([
 		consents = append(consents, r.c)
 	}
 	return consents, nil
+}
+
+// exportAnswers is the consents of the profile that the one in force replaced
+// and the refusals of a consent asked anew, by when they were given.
+func exportAnswers(ctx context.Context, tx pgx.Tx, profileID string) ([]exportv14.ConsentAnswer, error) {
+	rows, err := tx.Query(ctx, `SELECT giver, text_version, consented, answered_at FROM consent_answers
+		WHERE profile_id = $1 ORDER BY answered_at, id`, profileID)
+	if err != nil {
+		return nil, fmt.Errorf("store: read the answers: %w", err)
+	}
+	answers, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (exportv14.ConsentAnswer, error) {
+		var giver string
+		var version *int32
+		var at time.Time
+		a := exportv14.ConsentAnswer{Texts: []exportv14.TextRef{}}
+		if err := row.Scan(&giver, &version, &a.Consented, &at); err != nil {
+			return a, err
+		}
+		a.Giver, a.AnsweredAt = exportv14.ConsentAnswerGiver(giver), timeOf(at)
+		if version != nil {
+			a.Texts = append(a.Texts, exportv14.TextRef{ID: ChildConsent{Giver: giver}.TextID(), Version: int64(*version)})
+		}
+		return a, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: read the answers: %w", err)
+	}
+	if len(answers) == 0 {
+		return nil, nil
+	}
+	return answers, nil
 }
 
 // ExportedAttempt is an attempt as the export reads it, with the rows the
@@ -220,6 +251,9 @@ func ExportProfile(ctx context.Context, tx pgx.Tx, accountID, profileID string) 
 	}
 	if len(consents) == 1 {
 		out.Consent = consents[0]
+	}
+	if out.ConsentAnswers, err = exportAnswers(ctx, tx, profileID); err != nil {
+		return ExportedProfile{}, err
 	}
 	e := ExportedProfile{Observations: map[string]map[int64][]byte{}}
 	steps := []func() error{

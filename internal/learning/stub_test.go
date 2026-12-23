@@ -19,7 +19,7 @@ import (
 	"github.com/altnovatrail/api/internal/admission"
 	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/learning"
-	"github.com/altnovatrail/api/internal/legal"
+	"github.com/altnovatrail/api/internal/legal/legaltest"
 	"github.com/altnovatrail/api/internal/quota"
 	"github.com/altnovatrail/api/internal/tutorstub"
 )
@@ -238,7 +238,7 @@ func TestTheGateHearsNoEndingOfAnOwnKey(t *testing.T) {
 
 	g := stubGate(t)
 	rs := &readers{}
-	w := worldOf(t, g, []learning.Option{learning.WithReader(rs.read), learning.WithTexts(legal.Spec())})
+	w := worldOf(t, g, []learning.Option{learning.WithReader(rs.read), learning.WithTexts(legaltest.InForce(t))})
 	w.clock.move(onPolicy3.Sub(time.Now()))
 	l := w.learner(t)
 	a := w.begin(t, l, l.adult, "apples").GetAttemptId()

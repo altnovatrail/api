@@ -23,6 +23,8 @@ type View struct {
 	// ChildConsents are the consents for a child that have no profile, by when
 	// they were asked for.
 	ChildConsents []ChildConsent
+	// Accepted is the newest version of each text the owner accepted.
+	Accepted []TextRef
 	// Deactivation is the account's, with every profile in it: nil while it is
 	// not deactivated.
 	Deactivation *Deactivation
@@ -88,6 +90,23 @@ type ChildConsent struct {
 	// Applied is the age of digital consent of the country on the day the age was
 	// given, by which the category was; 0 for the owner's.
 	Applied int
+	// TextVersion is the version of parent-consent or teen-consent it was given
+	// to: 0 while it waits, for the owner's, and for one recorded with none.
+	TextVersion int32
+	// Refused says that the parent's last answer to the consent asked anew is a
+	// refusal.
+	Refused bool
+}
+
+// TextID is the ID of the text the consent stands on, empty for the owner's.
+func (c ChildConsent) TextID() string {
+	switch c.Giver {
+	case GiverParent:
+		return "parent-consent"
+	case GiverLearner:
+		return "teen-consent"
+	}
+	return ""
 }
 
 // AccountView reads the account in one snapshot, so that its profiles and its
@@ -132,13 +151,31 @@ func AccountView(ctx context.Context, db TxBeginner, accountID string) (View, er
 			}
 			view.Profiles[i].OpenLessonRuns = runs[p.ID]
 		}
-		view.ChildConsents, err = childConsents(ctx, tx, accountID)
+		if view.ChildConsents, err = childConsents(ctx, tx, accountID); err != nil {
+			return err
+		}
+		view.Accepted, err = acceptedTexts(ctx, tx, accountID)
 		return err
 	})
 	if err != nil {
 		return View{}, err
 	}
 	return view, nil
+}
+
+// acceptedTexts is the newest version of each text the owner accepted, by its
+// ID.
+func acceptedTexts(ctx context.Context, tx pgx.Tx, accountID string) ([]TextRef, error) {
+	rows, err := tx.Query(ctx, `SELECT text_id, max(version) FROM account_texts WHERE account_id = $1
+		GROUP BY text_id ORDER BY text_id COLLATE "C"`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("store: read the texts accepted: %w", err)
+	}
+	texts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[TextRef])
+	if err != nil {
+		return nil, fmt.Errorf("store: read the texts accepted: %w", err)
+	}
+	return texts, nil
 }
 
 func profiles(ctx context.Context, tx pgx.Tx, accountID string) ([]Profile, error) {

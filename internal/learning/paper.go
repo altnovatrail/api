@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/altnovatrail/api/internal/legal"
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/quota"
 	"github.com/altnovatrail/api/internal/rpc"
@@ -81,6 +82,9 @@ func (p *PaperService) FindTasks(ctx context.Context, req *v1.FindTasksRequest) 
 	s := p.s
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.named(ctx, s.db, req.GetProfileId(), legal.PagePhotos); err != nil {
 		return nil, err
 	}
 	if err := ownKeySent(ctx, category, req.GetOwnKey()); err != nil {
@@ -268,6 +272,8 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 		if ctx, err = textAsked(ctx, req.GetScreenLanguage(), "screen_language"); err != nil {
 			return nil, err
 		}
+	} else if err := s.named(ctx, s.db, req.GetProfileId(), legal.PagePhotos); err != nil {
+		return nil, err
 	}
 	ownKey := req.GetOwnKeyProvider()
 	if err := ownKeyFits(ctx, category, ownKey != ""); err != nil {

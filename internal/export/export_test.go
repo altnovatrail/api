@@ -128,6 +128,8 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	exec(`INSERT INTO consent_answers (profile_id, giver, text_version, consented, answered_at) VALUES
+		($1, 'parent', 2, true, now() - interval '2 hours'), ($1, 'parent', 3, false, now() - interval '1 hour')`, profile)
 	exec(`INSERT INTO connected_modules (profile_id, module_id, task_skill) VALUES ($1, $2, $2 || '/skill/comparing')`, profile, string(choices.View.Manifest.ID))
 	var choice, attempt, run string
 	if err := pool.QueryRow(ctx, `INSERT INTO engine_choices (profile_id, kind, module_id, task_id, reason_code, engine_version,
@@ -331,6 +333,20 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	}
 	if err := checks["profile.schema.json"].Validate(got); err != nil {
 		t.Errorf("the profile's file breaks its schema: %v\n%s", err, files["profiles/"+profile+".json"])
+	}
+	answers, _ := got["consent_answers"].([]any)
+	if len(answers) != 2 {
+		t.Fatalf("the answers to the consent = %v, want the consent before and the refusal", got["consent_answers"])
+	}
+	for i, want := range []struct {
+		version   float64
+		consented bool
+	}{{2, true}, {3, false}} {
+		answer := answers[i].(map[string]any)
+		if text := answer["texts"].([]any)[0].(map[string]any); answer["consented"] != want.consented || text["version"] != want.version ||
+			text["id"] != "parent-consent" || answer["giver"] != "parent" {
+			t.Errorf("answer %d = %v, want %+v of parent-consent", i, answer, want)
+		}
 	}
 	letter, ok := got["portrait_letter"].(map[string]any)
 	if !ok || len(letter["paragraphs"].([]any)) != 3 || len(letter["books"].([]any)) != 1 || letter["hard_skill"] != module+"/skill/adding" ||

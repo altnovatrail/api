@@ -419,6 +419,7 @@ func TestTheAccountGivesItsProfilesAndConsentsInTheContractsWords(t *testing.T) 
 			ConsentId: consent, AgeCategory: "from_13_to_consent", Country: "US", State: v1.ConsentState_CONSENT_STATE_CONFIRMED,
 			Giver: v1.ConsentGiver_CONSENT_GIVER_PARENT, Method: v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT,
 		}},
+		AcceptedTexts: w.texts.On(w.clock.Now()).Refs(legal.PrivacyPolicy, legal.TermsOfUse),
 	}
 	if !proto.Equal(got.GetAccount(), want) {
 		t.Errorf("GetAccount = %v\nwant %v", got.GetAccount(), want)

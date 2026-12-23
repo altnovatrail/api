@@ -268,7 +268,9 @@ func TestAChildsProfileIsMadeByItsConfirmedConsent(t *testing.T) {
 		PresentationStyle: &v1.PresentationStyle{Voicing: &v1.Voicing{Enabled: &on, Speed: v1.VoicingSpeed_VOICING_SPEED_NORMAL}},
 		HintMode:          v1.HintMode_HINT_MODE_SHOW_WHERE,
 		Consent: &v1.ProfileConsent{Giver: v1.ConsentGiver_CONSENT_GIVER_PARENT, Need: v1.ConsentNeed_CONSENT_NEED_NONE,
-			Method: v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT},
+			Method: v1.ConsentMethod_CONSENT_METHOD_OWNER_STATEMENT, Text: &v1.LegalTextRef{Id: legal.ParentConsent, Version: 2},
+			// Version 2 names neither.
+			Closed: []v1.ConsentScope{v1.ConsentScope_CONSENT_SCOPE_PAGE_PHOTOS, v1.ConsentScope_CONSENT_SCOPE_OWN_QUESTIONS}},
 	}
 	if !proto.Equal(got, want) {
 		t.Errorf("CreateChildProfile = %v\nwant %v", got, want)

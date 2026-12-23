@@ -144,8 +144,8 @@ func TestGrownUpModeTakesTheAdultsRight(t *testing.T) {
 // open to it, and no more: the reading of the account, the return and a repeat
 // of the deactivation, the export and the works it reads, the deletion, and a
 // consent's withdrawal — the storage of works too, whose switching on its
-// handler refuses. The deactivation and return of a child's profile wait for the
-// account's return.
+// handler refuses. The deactivation and return of a child's profile, and the
+// answer to a parent's consent asked anew, wait for the account's return.
 func TestWhatGoesWhileDeactivatedIsWhatTheContractLeavesOpen(t *testing.T) {
 	t.Parallel()
 
@@ -165,6 +165,7 @@ func TestWhatGoesWhileDeactivatedIsWhatTheContractLeavesOpen(t *testing.T) {
 		apiv1connect.WorkServiceDeleteWorkProcedure:            goes,
 		apiv1connect.AccountServiceDeactivateProfileProcedure:  goesOnProfile,
 		apiv1connect.AccountServiceReactivateProfileProcedure:  goesOnProfile,
+		apiv1connect.AccountServiceRenewChildConsentProcedure:  goesOnProfile,
 	}
 	for procedure, r := range methods {
 		if r.whileDeactivated != want[procedure] {

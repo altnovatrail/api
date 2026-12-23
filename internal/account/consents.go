@@ -167,7 +167,8 @@ func (s *Service) CancelChildConsent(ctx context.Context, req *v1.CancelChildCon
 // current version of teen-consent, and at a profile whose parent's consent
 // awaits it, in that consent's place: a profile below the age of digital
 // consent, whose consent an adult gives, is CAUSE_ADULT_NEEDED. A consent given
-// already is the answer, as a repeat's.
+// already is the answer, as a repeat's, unless a later version of the text asks
+// it anew: it is then given to the current one, in the place of the one before.
 func (s *Service) GiveOwnConsent(ctx context.Context, req *v1.GiveOwnConsentRequest) (*v1.GiveOwnConsentResponse, error) {
 	caller, _ := rpc.CallerFrom(ctx)
 	var p store.Profile
@@ -177,13 +178,20 @@ func (s *Service) GiveOwnConsent(ctx context.Context, req *v1.GiveOwnConsentRequ
 			return err
 		}
 		asked := c.Giver == store.GiverLearner && c.State == store.ConsentWaiting || c.AwaitsOwn()
+		current, anew := s.asked(c, s.now())
+		// A repeat of the consent given to the version before is that consent.
+		anew = anew && c.Giver == store.GiverLearner && req.GetText().GetVersion() != c.TextVersion
 		switch {
 		case c.Giver != store.GiverLearner && !c.AwaitsOwn():
 			return adultNeeded(ctx)
-		case asked && !s.texts.On(s.now()).NamesOne(req.GetText(), legal.TeenConsent):
+		case (asked || anew) && !s.texts.On(s.now()).NamesOne(req.GetText(), legal.TeenConsent):
 			return textNotCurrent(ctx)
 		case asked:
 			if _, err := store.GiveOwnConsent(ctx, tx, c, textVersion(req.GetText())); err != nil {
+				return err
+			}
+		case anew:
+			if err := store.RenewConsent(ctx, tx, c, current); err != nil {
 				return err
 			}
 		}

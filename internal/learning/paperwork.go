@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/altnovatrail/api/internal/debug"
+	"github.com/altnovatrail/api/internal/legal"
 	"github.com/altnovatrail/api/internal/rpc"
 	"github.com/altnovatrail/api/internal/store"
 )
@@ -96,7 +97,8 @@ func (s *Service) holdPaper(ctx context.Context, tx pgx.Tx, profileID, attemptID
 	return s.paperOpen(ctx, tx, profileID, row, now)
 }
 
-// paperOpen is row, held in tx, checked as holdPaper checks it.
+// paperOpen is row, held in tx, checked as holdPaper checks it: with a page of
+// the learner's own, a photo, only while the profile's consent names it.
 func (s *Service) paperOpen(ctx context.Context, tx pgx.Tx, profileID string, row store.Attempt, now time.Time) (store.Attempt, error) {
 	switch {
 	case row.CloseReason != nil:
@@ -108,6 +110,12 @@ func (s *Service) paperOpen(ctx context.Context, tx pgx.Tx, profileID string, ro
 			return store.Attempt{}, err
 		}
 		return store.Attempt{}, rpc.Keep(refused(ctx, &closedError{reason: closeAbandoned}))
+	}
+	switch sheet, err := store.OnSheet(ctx, tx, profileID, row.ID); {
+	case err != nil:
+		return store.Attempt{}, err
+	case !sheet:
+		return row, s.named(ctx, tx, profileID, legal.PagePhotos)
 	}
 	return row, nil
 }

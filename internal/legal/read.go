@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/altnovatrail/spec"
-	"github.com/altnovatrail/spec/types/legalv3"
+	"github.com/altnovatrail/spec/types/legalv4"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -29,6 +29,7 @@ const (
 	StepSchema           = "schema"
 	RuleFiles            = "legal.files"
 	RuleVersions         = "legal.versions"
+	RuleRenewal          = "legal.renewal"
 	RuleSetTexts         = "legal.set-texts"
 	RuleMarkdown         = "legal.markdown"
 	RuleOperator         = "legal.operator"
@@ -59,29 +60,29 @@ func (r *Refusal) Error() string {
 }
 
 // Read reads the part on the day today, YYYY-MM-DD in UTC: the schema of the
-// passport, then legal.files, legal.versions, legal.set-texts, legal.markdown
+// passport, then legal.files, legal.versions, legal.renewal, legal.set-texts, legal.markdown
 // and legal.operator, then, when previous is the part of the release before,
 // legal.in-force-unchanged. It gives the passport, or the Refusal of the first
 // step that refuses the part: a part is never read in part. A today that is no
 // day is an error, and no Refusal.
-func Read(part Part, previous *Part, today string) (legalv3.Legal, error) {
+func Read(part Part, previous *Part, today string) (legalv4.Legal, error) {
 	if on, err := time.Parse(time.DateOnly, today); err != nil || on.Format(time.DateOnly) != today {
-		return legalv3.Legal{}, fmt.Errorf("legal: a part is read on a day, YYYY-MM-DD, and %q is none", today)
+		return legalv4.Legal{}, fmt.Errorf("legal: a part is read on a day, YYYY-MM-DD, and %q is none", today)
 	}
 	schema, err := passportSchema()
 	if err != nil {
-		return legalv3.Legal{}, err
+		return legalv4.Legal{}, err
 	}
 	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(part.Passport))
 	if err != nil {
-		return legalv3.Legal{}, &Refusal{Step: StepSchema}
+		return legalv4.Legal{}, &Refusal{Step: StepSchema}
 	}
 	if err := schema.Validate(value); err != nil {
-		return legalv3.Legal{}, &Refusal{Step: StepSchema, Names: schemaNames(err)}
+		return legalv4.Legal{}, &Refusal{Step: StepSchema, Names: schemaNames(err)}
 	}
-	var passport legalv3.Legal
+	var passport legalv4.Legal
 	if err := json.Unmarshal(part.Passport, &passport); err != nil {
-		return legalv3.Legal{}, &Refusal{Step: StepSchema}
+		return legalv4.Legal{}, &Refusal{Step: StepSchema}
 	}
 	rules := []struct {
 		name     string
@@ -89,6 +90,7 @@ func Read(part Part, previous *Part, today string) (legalv3.Legal, error) {
 	}{
 		{RuleFiles, func() []string { return fileBreaches(passport, part.Files) }},
 		{RuleVersions, func() []string { return versionBreaches(passport) }},
+		{RuleRenewal, func() []string { return renewalBreaches(passport) }},
 		{RuleSetTexts, func() []string { return setTextBreaches(passport) }},
 		{RuleMarkdown, func() []string { return markdownBreaches(passport, part.Files) }},
 		{RuleOperator, func() []string { return operatorBreaches(passport, part.Files, today) }},
@@ -102,7 +104,7 @@ func Read(part Part, previous *Part, today string) (legalv3.Legal, error) {
 	for _, rule := range rules {
 		if names := rule.breaches(); len(names) > 0 {
 			slices.Sort(names)
-			return legalv3.Legal{}, &Refusal{Step: rule.name, Names: slices.Compact(names)}
+			return legalv4.Legal{}, &Refusal{Step: rule.name, Names: slices.Compact(names)}
 		}
 	}
 	return passport, nil
@@ -163,7 +165,7 @@ func fileOf(id string, version int64, tag string) string {
 
 // filesOf is the files of a version of a text: its own, then its translations',
 // in the order the passport names them.
-func filesOf(id string, v legalv3.TextVersion) []string {
+func filesOf(id string, v legalv4.TextVersion) []string {
 	files := []string{fileOf(id, v.Version, "")}
 	for _, tag := range v.Translations {
 		files = append(files, fileOf(id, v.Version, string(tag)))
@@ -173,7 +175,7 @@ func filesOf(id string, v legalv3.TextVersion) []string {
 
 // fileBreaches is legal.files: every version and every translation has its
 // file, and every file is one of theirs.
-func fileBreaches(passport legalv3.Legal, files map[string][]byte) []string {
+func fileBreaches(passport legalv4.Legal, files map[string][]byte) []string {
 	wanted := map[string]bool{}
 	for id, t := range passport.Texts {
 		for _, v := range t.Versions {
@@ -198,15 +200,15 @@ func fileBreaches(passport legalv3.Legal, files map[string][]byte) []string {
 
 // versionBreaches is legal.versions: 1, 2, 3… in order, every draft after every
 // version in force, and the dates of the versions in force never going back.
-func versionBreaches(passport legalv3.Legal) []string {
+func versionBreaches(passport legalv4.Legal) []string {
 	var names []string
-	broken := func(statuses []legalv3.Status) bool {
+	broken := func(statuses []legalv4.Status) bool {
 		draft, since := false, ""
 		for i, s := range statuses {
 			if s.Version != int64(i+1) {
 				return true
 			}
-			if s.Status != legalv3.StatusStatusInForce {
+			if s.Status != legalv4.StatusStatusInForce {
 				draft = true
 				continue
 			}
@@ -223,18 +225,18 @@ func versionBreaches(passport legalv3.Legal) []string {
 		return false
 	}
 	for id, t := range passport.Texts {
-		var statuses []legalv3.Status
+		var statuses []legalv4.Status
 		for _, v := range t.Versions {
-			statuses = append(statuses, legalv3.Status{Version: v.Version, Status: v.Status, InForceSince: v.InForceSince})
+			statuses = append(statuses, legalv4.Status{Version: v.Version, Status: v.Status, InForceSince: v.InForceSince})
 		}
 		if broken(statuses) {
 			names = append(names, "texts."+string(id))
 		}
 	}
 	for id, s := range passport.Sets {
-		var statuses []legalv3.Status
+		var statuses []legalv4.Status
 		for _, v := range s.Versions {
-			statuses = append(statuses, legalv3.Status{Version: v.Version, Status: v.Status, InForceSince: v.InForceSince})
+			statuses = append(statuses, legalv4.Status{Version: v.Version, Status: v.Status, InForceSince: v.InForceSince})
 		}
 		if broken(statuses) {
 			names = append(names, "sets."+string(id))
@@ -243,15 +245,40 @@ func versionBreaches(passport legalv3.Legal) []string {
 	return names
 }
 
+// renewalBreaches is legal.renewal: only a version from 2 on of a text at the
+// place app that an account or a profile stands on says what is new, and so
+// asks anew; only a consent of a profile, at that place, names what of the
+// learner's data it covers; and a version that names what the one before does
+// not asks anew, or nobody could open it to a learner whose consent is older.
+func renewalBreaches(passport legalv4.Legal) []string {
+	var names []string
+	for id, t := range passport.Texts {
+		consent := id == ParentConsent || id == TeenConsent
+		asked := consent || id == PrivacyPolicy || id == TermsOfUse
+		var before []legalv4.TextVersionNames
+		for _, v := range t.Versions {
+			added := slices.ContainsFunc(v.Names, func(n legalv4.TextVersionNames) bool { return !slices.Contains(before, n) })
+			if len(v.News) > 0 && (v.Version == 1 || t.Place != legalv4.TextPlaceApp || !asked) ||
+				len(v.Names) > 0 && (t.Place != legalv4.TextPlaceApp || !consent) ||
+				v.Version > 1 && len(v.News) == 0 && added {
+				names = append(names, "texts."+string(id))
+				break
+			}
+			before = v.Names
+		}
+	}
+	return names
+}
+
 // setTextBreaches is legal.set-texts: a version of a set names versions that
 // exist, of texts of the places of its notice and its form, and a version in
 // force names versions in force that apply by its own day.
-func setTextBreaches(passport legalv3.Legal) []string {
+func setTextBreaches(passport legalv4.Legal) []string {
 	var names []string
 	for id, s := range passport.Sets {
 		for _, v := range s.Versions {
-			if !setNames(passport, v.Notice, legalv3.TextPlaceSamplesPage, v) ||
-				!setNames(passport, v.Form, legalv3.TextPlaceForm, v) {
+			if !setNames(passport, v.Notice, legalv4.TextPlaceSamplesPage, v) ||
+				!setNames(passport, v.Form, legalv4.TextPlaceForm, v) {
 				names = append(names, "sets."+string(id))
 				break
 			}
@@ -263,7 +290,7 @@ func setTextBreaches(passport legalv3.Legal) []string {
 // setNames says whether the version set of a set names by ref a version that
 // exists, of a text of place, in force when the set's is and applying by its
 // day.
-func setNames(passport legalv3.Legal, ref legalv3.TextRef, place legalv3.TextPlace, set legalv3.SetVersion) bool {
+func setNames(passport legalv4.Legal, ref legalv4.TextRef, place legalv4.TextPlace, set legalv4.SetVersion) bool {
 	t, ok := passport.Texts[ref.Text]
 	if !ok || t.Place != place {
 		return false
@@ -272,11 +299,11 @@ func setNames(passport legalv3.Legal, ref legalv3.TextRef, place legalv3.TextPla
 		if v.Version != ref.Version {
 			continue
 		}
-		if set.Status != legalv3.StatusStatusInForce {
+		if set.Status != legalv4.StatusStatusInForce {
 			return true
 		}
 		// YYYY-MM-DD compares as text.
-		return v.Status == legalv3.StatusStatusInForce && dayOf(v.InForceSince) <= dayOf(set.InForceSince)
+		return v.Status == legalv4.StatusStatusInForce && dayOf(v.InForceSince) <= dayOf(set.InForceSince)
 	}
 	return false
 }
@@ -294,10 +321,10 @@ func dayOf(since *string) string {
 // version of it, a draft too, has the section "Who we are". The policy is named
 // by its ID when it is missing, elsewhere or not yet in force, and a version
 // without the section by its file; a translation needs none.
-func operatorBreaches(passport legalv3.Legal, files map[string][]byte, today string) []string {
+func operatorBreaches(passport legalv4.Legal, files map[string][]byte, today string) []string {
 	var names []string
 	policy, ok := passport.Texts[PrivacyPolicy]
-	if !ok || policy.Place != legalv3.TextPlaceApp {
+	if !ok || policy.Place != legalv4.TextPlaceApp {
 		names = append(names, "texts."+PrivacyPolicy)
 	} else if current, _ := pick(policy.Versions, today); current == 0 {
 		names = append(names, "texts."+PrivacyPolicy)
@@ -347,7 +374,7 @@ func WhoWeAre(source []byte) bool {
 // markdownBreaches is legal.markdown: each version and each translation begins
 // with a heading of the first level and holds no HTML, no image and no link.
 // legal.files has held, so every one has its file.
-func markdownBreaches(passport legalv3.Legal, files map[string][]byte) []string {
+func markdownBreaches(passport legalv4.Legal, files map[string][]byte) []string {
 	var names []string
 	for id, t := range passport.Texts {
 		for _, v := range t.Versions {
@@ -396,7 +423,7 @@ func Markdown(source []byte) bool {
 // text or a set whose entry changed or is gone is named by its ID; a file that
 // changed, by its path. The part before passed no schema here, so it is read
 // as a value of any shape.
-func changedBreaches(passport legalv3.Legal, part, previous Part) []string {
+func changedBreaches(passport legalv4.Legal, part, previous Part) []string {
 	var before struct {
 		Texts map[string]struct {
 			Place    any               `json:"place"`
@@ -418,7 +445,7 @@ func changedBreaches(passport legalv3.Legal, part, previous Part) []string {
 	_ = json.Unmarshal(part.Passport, &now)
 	var names []string
 	for id, then := range before.Texts {
-		t, there := passport.Texts[legalv3.ID(id)]
+		t, there := passport.Texts[legalv4.ID(id)]
 		for _, raw := range then.Versions {
 			entry, number, inForce := entryOf(raw)
 			if !inForce {
@@ -431,7 +458,7 @@ func changedBreaches(passport legalv3.Legal, part, previous Part) []string {
 			if !there || !found {
 				continue
 			}
-			var v legalv3.TextVersion
+			var v legalv4.TextVersion
 			if err := json.Unmarshal(raw, &v); err != nil {
 				continue
 			}
@@ -445,7 +472,7 @@ func changedBreaches(passport legalv3.Legal, part, previous Part) []string {
 		}
 	}
 	for id, then := range before.Sets {
-		_, there := passport.Sets[legalv3.SetID(id)]
+		_, there := passport.Sets[legalv4.SetID(id)]
 		for _, raw := range then.Versions {
 			entry, number, inForce := entryOf(raw)
 			if !inForce {
@@ -467,7 +494,7 @@ func entryOf(raw json.RawMessage) (any, any, bool) {
 	if err := json.Unmarshal(raw, &entry); err != nil {
 		return nil, nil, false
 	}
-	return entry, entry["version"], entry["status"] == string(legalv3.StatusStatusInForce)
+	return entry, entry["version"], entry["status"] == string(legalv4.StatusStatusInForce)
 }
 
 // keptEntry is the entry of versions numbered number, as a value.

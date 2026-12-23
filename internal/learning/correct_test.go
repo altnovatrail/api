@@ -17,7 +17,7 @@ import (
 
 	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/learning"
-	"github.com/altnovatrail/api/internal/legal"
+	"github.com/altnovatrail/api/internal/legal/legaltest"
 	"github.com/altnovatrail/api/internal/quota"
 )
 
@@ -76,7 +76,7 @@ func (ps *praisers) last() tutor.CorrectRequest {
 func newPraiseWorld(t *testing.T, ps *praisers, rs *readers, at time.Time) *world {
 	t.Helper()
 	// The texts are the tag's, as serve gives them to the attempts.
-	w := worldOf(t, gate(t, adultFacts, config.RungAuthor), []learning.Option{learning.WithCorrect(ps.tell), learning.WithTexts(legal.Spec()),
+	w := worldOf(t, gate(t, adultFacts, config.RungAuthor), []learning.Option{learning.WithCorrect(ps.tell), learning.WithTexts(legaltest.InForce(t)),
 		learning.WithReader(rs.read), learning.WithPrice(func(tutor.Call, tutor.Route) tutor.CallPrice {
 			return tutor.CallPrice{ExpectedUSD: expected.Dollars(), Expected: true}
 		})})
@@ -354,7 +354,7 @@ func TestAnOwnKeysLimitNamesWhichLimitRanOut(t *testing.T) {
 
 	ps, rs, ts := &praisers{}, &readers{}, &tellers{}
 	w := worldOf(t, gate(t, adultFacts, config.RungAuthor), []learning.Option{learning.WithCorrect(ps.tell),
-		learning.WithTexts(legal.Spec()), learning.WithReader(rs.read), learning.WithWords(ts.tell)})
+		learning.WithTexts(legaltest.InForce(t)), learning.WithReader(rs.read), learning.WithWords(ts.tell)})
 	w.clock.move(onPolicy3.Sub(time.Now()))
 	l := w.learner(t)
 	own := &v1.OwnKey{Provider: "anthropic", Key: "sk-own"}
