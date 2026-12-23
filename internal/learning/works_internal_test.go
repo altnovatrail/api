@@ -9,12 +9,10 @@ import (
 )
 
 // A work is handwriting when an answer slot of its task is checked, and a
-// drawing when none is checked: a task
-// of no item, of items with no answer slot, or with boxes that hold no check.
+// drawing when none is: a task of no item, or of items with no answer slot.
 func TestTheKindOfAWorkIsByItsTask(t *testing.T) {
 	t.Parallel()
 
-	box := formatv0.LinePartBindingBox
 	slot := func(kind formatv0.CheckKind) formatv0.AnswerSlot {
 		return formatv0.AnswerSlot{Binding: formatv0.AnswerSlotBindingAnywhere, Check: formatv0.Check{Kind: kind}}
 	}
@@ -22,11 +20,10 @@ func TestTheKindOfAWorkIsByItsTask(t *testing.T) {
 		items []formatv0.Item
 		want  string
 	}{
-		"no item":           {nil, store.WorkDrawing},
-		"no answer slot":    {[]formatv0.Item{{}}, store.WorkDrawing},
-		"a box of no check": {[]formatv0.Item{{Line: []formatv0.LinePart{{Binding: &box}}}}, store.WorkDrawing},
-		"a key":             {[]formatv0.Item{{AnswerSlots: []formatv0.AnswerSlot{slot(formatv0.CheckKindNumber)}}}, store.WorkHandwriting},
-		"a predicate":       {[]formatv0.Item{{}, {AnswerSlots: []formatv0.AnswerSlot{slot(formatv0.CheckKindPredicate)}}}, store.WorkHandwriting},
+		"no item":        {nil, store.WorkDrawing},
+		"no answer slot": {[]formatv0.Item{{}}, store.WorkDrawing},
+		"a key":          {[]formatv0.Item{{AnswerSlots: []formatv0.AnswerSlot{slot(formatv0.CheckKindNumber)}}}, store.WorkHandwriting},
+		"a predicate":    {[]formatv0.Item{{}, {AnswerSlots: []formatv0.AnswerSlot{slot(formatv0.CheckKindPredicate)}}}, store.WorkHandwriting},
 	} {
 		if got := workKind(formatv0.Task{Items: c.items}); got != c.want {
 			t.Errorf("%s: the kind = %s, want %s", name, got, c.want)

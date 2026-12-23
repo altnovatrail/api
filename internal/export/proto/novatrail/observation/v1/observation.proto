@@ -10,8 +10,7 @@ package novatrail.observation.v1;
 message Observation {
   // Every answer slot whose answer AI reads, each once, in the task's order: items by their place,
   // and answer slots by their place in the item. On a handwriting sheet these are the slots bound
-  // `anywhere` and `zone`; on a workbook, every box. A slot bound `choice` is tapped, not
-  // read, and is not here.
+  // `anywhere` and `zone`. A slot bound `choice` is tapped, not read, and is not here.
   repeated AnswerSlotObservation answer_slots = 1;
 }
 
@@ -34,7 +33,7 @@ message AnswerSlotObservation {
 }
 
 // An answer slot by its place, which has no ID: its item's place among the task's items, and its
-// place among the item's answer slots, each from 1. On a workbook an answer slot is a box.
+// place among the item's answer slots, each from 1.
 message AnswerSlotPlace {
   // The item's place among the task's items, from 1.
   int32 item = 1;
@@ -49,7 +48,7 @@ enum Unreadable {
   // No reason: never sent. An observation that holds it, or a reason its reader does not know, is
   // not valid.
   UNREADABLE_UNSPECIFIED = 0;
-  // Nothing is written in the slot. On a workbook, a box that sends no crop.
+  // Nothing is written in the slot.
   UNREADABLE_BLANK = 1;
   // Something is written, and it cannot be read.
   UNREADABLE_ILLEGIBLE = 2;

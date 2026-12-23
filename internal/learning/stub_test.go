@@ -291,9 +291,9 @@ func TestTheGateHearsNoEndingOfAnOwnKey(t *testing.T) {
 	}
 }
 
-// A workbook page, which no task is solved on, begins at no stage, the stage
-// full too: table neither begins nor enters the pool.
-func TestTheStubAtTheStageFullReadsNoWorkbook(t *testing.T) {
+// A number written in a zone, which AI does not read, begins at no stage, the
+// stage full too: table neither begins nor enters the pool.
+func TestTheStubAtTheStageFullReadsNoZone(t *testing.T) {
 	t.Parallel()
 
 	g := stubGateOf(t, childFacts, "API_ADMISSION_RUNG=full")

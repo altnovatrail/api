@@ -819,7 +819,7 @@ func TestASubmissionThatTheTaskDoesNotTakeIsRefused(t *testing.T) {
 		"a crop that is no PNG":         {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples, Work: sheet([]byte{1})}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
 		"a crop wider than tutor reads": {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples, Work: sheet(pngOf(t, 4097, 1))}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
 		"a crop cut short":              {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples, Work: sheet(crop(t)[:60])}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
-		"a workbook page on a sheet": {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples,
+		"the work of a workbook": {&v1.SubmitWorkRequest{ProfileId: second, AttemptId: secondApples,
 			Work: &v1.Work{Surface: &v1.Work_Workbook{Workbook: &v1.WorkbookWork{}}}}, connect.CodeInvalidArgument, v1.Cause_CAUSE_UNSPECIFIED},
 	} {
 		if name != "no key" {
@@ -1195,8 +1195,8 @@ const adultFacts = `anthropic:
 // A task of handwriting begins only where the gate admits its reading: by the
 // facts of the deployment, its stage and the learner's age category, or by the
 // own key of a provider whose models are admitted, and only in a form tutor
-// reads by a kind of call the gate admits: one answer slot bound anywhere on a
-// handwriting sheet. A workbook page, which no task is solved on, never begins.
+// reads by a kind of call the gate admits: one answer slot bound anywhere on the
+// sheet. A number written in a zone never begins.
 func TestATaskOfHandwritingAsksTheGate(t *testing.T) {
 	t.Parallel()
 
@@ -1223,14 +1223,14 @@ func TestATaskOfHandwritingAsksTheGate(t *testing.T) {
 			"an own key of Anthropic": {false, "apples", "anthropic", refused},
 		}},
 		"facts for an adult, the stage author": {adultFacts, config.RungAuthor, map[string]beginning{
-			"an adult":   {false, "apples", "", admitted},
-			"a child":    {true, "apples", "", refused},
-			"a zone":     {false, "parity", "", refused},
-			"a workbook": {false, "table", "", refused},
+			"an adult":           {false, "apples", "", admitted},
+			"a child":            {true, "apples", "", refused},
+			"a zone":             {false, "parity", "", refused},
+			"a number in a zone": {false, "table", "", refused},
 		}},
 		"facts for an adult, the stage full": {adultFacts, config.RungFull, map[string]beginning{
-			"an adult":   {false, "apples", "", refused},
-			"a workbook": {false, "table", "", refused},
+			"an adult":           {false, "apples", "", refused},
+			"a number in a zone": {false, "table", "", refused},
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

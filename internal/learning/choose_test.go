@@ -292,7 +292,7 @@ func TestAChoiceOnADatabaseThatFailsIsUnavailable(t *testing.T) {
 			l := w.learner(t)
 			// A goal, whose choice across the modules counts the choices before it.
 			w.exec(t, `INSERT INTO goals (profile_id, area, set_at, until) VALUES ($1, 'numbers', now(), now() + interval '30 days')`, l.adult)
-			// An open run of a lesson whose workbook page does not begin, whose
+			// An open run of a lesson whose task, of a zone, does not begin, whose
 			// ended segments the choice reads.
 			w.exec(t, `INSERT INTO lesson_runs (profile_id, lesson_id, module_id, module_version, package_digest, choice_id)
 				VALUES ($1, $2, $3, '1.0.0', $4, $5)`, l.adult, module+"/lesson/telling", module, string(w.current.Digest),

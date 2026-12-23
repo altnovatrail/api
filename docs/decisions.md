@@ -1389,7 +1389,7 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
     - the module is not connected — "not found", as the text of the cause `CAUSE_NOT_FOUND` prescribes: «no module connected with the ID named»;
     - there is no current version for the learner, or the task is not in it — "no current version";
     - the task does not suit the age category — "not suitable": by its own categories, and without them by the module's audience;
-    - AI would check the task, and the gate does not admit its kind of call for the profile on its route — "not admitted": a handwriting sheet with one answer slot `anywhere` asks `Reads(CallSheet)`; an answer slot in a zone, which `tutor` does not read, and a task whose canvas is no handwriting sheet — a workbook page a release still holds, which no screen shows any more — are always "not admitted";
+    - AI would check the task, and the gate does not admit its kind of call for the profile on its route — "not admitted": a handwriting sheet with one answer slot `anywhere` asks `Reads(CallSheet)`; an answer slot in a zone, which `tutor` does not read, is always "not admitted";
     - the open attempt is closed by the same transaction: "left", and an overdue one the way the check on request would close it, "unchecked" or "abandoned";
     - the seed is `crypto/rand`, the template's instance is `template.AttemptInstance` and `template.Instance` from the package's numbers.
 
@@ -1468,7 +1468,7 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
 - **What was decided:**
   - **the form of the submission:**
     - a sheet — a crop as PNG, whole and no more than 4096 px on a side, as `tutor` reads;
-    - no crop, `WorkbookWork`, which no screen sends any more, `PaperWork` on a task of a module, not PNG, a broken or larger PNG — `invalid_argument`.
+    - no crop, `WorkbookWork`, which the contract keeps as no longer used, `PaperWork` on a task of a module, not PNG, a broken or larger PNG — `invalid_argument`.
 
     If less than 6 s is left until the request's deadline, the submission is `deadline_exceeded` before the write and the call: a reading cut off by the deadline would stay under the key as "AI failure" forever. Taps go with the crop if the task has answer slots of choice. An adult's own key is the route `own_key` with `tutor.NewOwnKey`; it enters neither the fingerprint, nor the database, nor the log. `clock_offset_minutes` gives the family day of the quota;
   - **three parts** (`rpc.Across`):
@@ -2449,19 +2449,14 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
 
 ## No workbook page in code
 
-**R81. `api` begins no task on a workbook: a task whose canvas is no handwriting sheet is "not admitted" at the beginning and stays out of the engine's pool and the lessons' segments, `SubmitWork` with `WorkbookWork` is `invalid_argument`, and `api` makes no call of a page's reading, `CallWorkbook`, and reserves none. Every task of a module is solved on the sheet.**
-- **What was decided:**
-  - **the beginning and the pool** — the rule `admitted` of `internal/learning`, one for the beginning, the pool and the lessons, refuses a task whose canvas is no handwriting sheet before it asks the gate of anything: a workbook page that a release of `modules` still holds, its own module's or another's, is never begun, and a run whose next segment is such a task waits, as for any segment the code will not begin;
-  - **the submission** — the work of a task of a module is `SheetWork` alone; `WorkbookWork`, which no screen of `app` sends, and `PaperWork` are `invalid_argument`, before the record "going";
-  - **the kinds of call** `api` makes, of which an own key is open when one is admitted, are those of a sheet and the words; neither the quota nor the stub has a page's reading.
+**R81. The work of a task of a module is `SheetWork` alone: `SubmitWork` with `WorkbookWork`, which the contract keeps as no longer used, is `invalid_argument`, before the record "going", as `PaperWork` is on such a task. The module format has no canvas but the handwriting sheet, so neither the beginning, the engine's pool nor a lesson's segment asks what the task is solved on, and `api` makes no call of a page's reading and reserves none.**
 
-— *Why:* `spec` decided that every task of a module is solved on the sheet: the module format has no workbook any more, and `app` shows none. "Not admitted" at the beginning, not `invalid_argument`: the task comes from a release `api` serves, and the request that names it is well formed; the learner gets what the contract gives a task the code will not begin.
+— *Why:* `spec` decided that every task of a module is solved on the sheet, and its format has no workbook: a package with one does not pass `module-kit`, so none reaches `api`, and a check of the canvas would be code with no path.
 
 — *Rejected:*
-- reading a workbook page for the releases that still hold one until they are gone: no screen shows a page, and a reader that no request reaches is code with no path;
-- refusing such a task `invalid_argument` at the beginning: the request is well formed, and the refusal would tell the learner a fault that is not theirs.
+- a check of the task's canvas at the beginning and in the pool: nothing the image can hold fails it.
 
-— *Consequence:* `internal/learning/begin.go`; `internal/learning/attempt.go`; `internal/learning/quota.go`; `internal/quota/quota.go`; `internal/admission/admission.go`; `internal/tutorstub/tutorstub.go`; `docs/architecture.md`.
+— *Consequence:* `internal/learning/begin.go`; `internal/learning/task.go`; `internal/learning/attempt.go`; `internal/quota/quota.go`; `internal/tutorstub/tutorstub.go`; `docs/architecture.md`.
 
 ## The essay in code
 
@@ -2940,11 +2935,11 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
 
 ## The examples of a skill
 
-**R118. `api` gives the card of a skill on the skill map the examples of each skill of a package by `PackageService.GetSkillExamples`, built at start with the other open views, without a token and the same for every viewer: for each skill, up to three tasks of which it is a primary skill of an item, neither a template, nor a task with age categories of its own, nor a task on a workbook; those whose statement holds a picture first, and those with no picture and an answer slot bound `choice` last, then by the place of the band in the manifest's `bands`, the difficulty and the ID.**
+**R118. `api` gives the card of a skill on the skill map the examples of each skill of a package by `PackageService.GetSkillExamples`, built at start with the other open views, without a token and the same for every viewer: for each skill, up to three tasks of which it is a primary skill of an item, neither a template nor a task with age categories of its own; those whose statement holds a picture first, and those with no picture and an answer slot bound `choice` last, then by the place of the band in the manifest's `bands`, the difficulty and the ID.**
 - **The choice.** `catalog.New` sorts once the tasks of the package that may be an example, and gives each in turn to each skill of its `module.PrimarySkills` that has fewer than three. A task's open view is `openview.Task` of `module-kit`, with no seed, built once for all its skills; a view that does not build breaks the package, as any. A skill with no such task is no key, and a package with none gets an empty answer. The method is `NO_SIDE_EFFECTS` and open in the table of methods, refused and cached as the other open views.
 - **The fixture.** The module `choices` of `packagestest` holds a picture no task shows, `media/pictures/dot.png`: a test puts it in a statement by an edit, so the tasks the other tests read stay as they are.
 
-— *Why:* the card shows what the skill's tasks are like before the learner opens one; it reads the module's content, not a learner's data, so the answer stays open, cached and the same for everyone, as the examples of the page of a module. A template would need a seed, a task with age categories of its own could reach a viewer it does not suit, and a workbook task's lines stand in its items, which the card does not show. A picture shows a task at a glance; a choice's options are closed, so its statement alone reads as a bare question. The easiest first shows where the skill starts, and the ID makes the order total. Choosing at start leaves a request no work.
+— *Why:* the card shows what the skill's tasks are like before the learner opens one; it reads the module's content, not a learner's data, so the answer stays open, cached and the same for everyone, as the examples of the page of a module. A template would need a seed, and a task with age categories of its own could reach a viewer it does not suit. A picture shows a task at a glance; a choice's options are closed, so its statement alone reads as a bare question. The easiest first shows where the skill starts, and the ID makes the order total. Choosing at start leaves a request no work.
 
 — *Rejected:* the examples chosen on each request or by the viewer's band — the answer would differ by viewer and lose the cache; a band and a difficulty beside each example, as the page's examples carry — the card shows neither, and the format opens them for the manifest's examples alone; a new task of `choices` with a picture — it would change the counts and the engine's choices that the other tests read.
 

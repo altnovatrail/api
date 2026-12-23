@@ -115,7 +115,7 @@ func factsAt(t *testing.T, facts, rung string) *admission.Gate {
 
 // The pool of adding is the tasks the deployment gives the learner: with no AI
 // admitted, pick alone, which a tap checks — apples and parity, which AI reads,
-// and table, on a workbook page no task is solved on, are never given —, so
+// and table, of a zone, which it does not, are never given —, so
 // pick right passes it. Where AI reads handwriting for an adult, apples is an
 // adult's too, and pick alone passes it no more; a child's pool stays pick. The
 // pool counts the tasks given alone, and pick as the one with a try, solved.

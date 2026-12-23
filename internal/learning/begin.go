@@ -40,8 +40,7 @@ type begun struct {
 // same transaction: "left", or as the check of a request would have closed it.
 // The module must be connected and have a current version for the learner that
 // holds the task, and the task must suit the age category of the profile. A
-// task begins only on a handwriting sheet, which every task of a module is
-// solved on, never on a workbook. A task of handwriting begins when tutor reads
+// task of handwriting begins when tutor reads
 // its form — one answer slot bound anywhere — and it has answer options, which a
 // tap answers with no AI, or the gate of admission chooses models for its kind of
 // call, by platform AI or the own key named. A task
@@ -375,14 +374,10 @@ func skillIDs(task formatv0.Task) []string {
 // admitted says whether this code begins an attempt of the task for a learner
 // of category, by the own key of ownKey when it names a provider: the same rule
 // for a beginning and for the pool the engine chooses from. One AI would read
-// in a zone is not, as tutor does not read it; nor
-// is one on a workbook, which no task is solved on, or one of handwriting that a
+// in a zone is not, as tutor does not read it; nor is one of handwriting that a
 // tap does not answer and whose reading of a sheet the table, the facts, the
 // stage and the platform's keys of the deployment do not admit models for.
 func (s *Service) admitted(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory, ownKey string) bool {
-	if task.Canvas.Kind != formatv0.CanvasKindHandwritingSheet {
-		return false
-	}
 	return s.tapped(pkg, task) || sheetRead(task) && s.readsAdmitted(category, ownKey)
 }
 

@@ -43,7 +43,6 @@ type Catalog struct {
 // it has, nil for a part it has not, the tiers and areas of its skills, its example
 // tasks, the examples of each skill, how many tasks it holds, in all and by
 // skill, and how many lessons.
-// The solving steps of a package are no view of it: no screen leads them.
 type views struct {
 	manifest, skillGraph, techniques, classes, memo *v1.OpenView
 	tiers                                           map[string]int32
@@ -184,10 +183,9 @@ func skillExamplesOf(view formatv0.CanonicalView, version opened) (map[string]*v
 }
 
 // skillExampleTasks is, for each skill, up to skillExampleLimit tasks of which
-// it is a primary skill. A template would need a seed, a task with age
-// categories of its own would reach a viewer it does not suit, and a workbook
-// task shows its lines only in its items, so none of them is an example. The
-// order is fixed, so that every reader gets the same: a picture first, since the
+// it is a primary skill. A template would need a seed, and a task with age
+// categories of its own would reach a viewer it does not suit, so neither is an
+// example. The order is fixed, so that every reader gets the same: a picture first, since the
 // card shows the task at a glance, and a choice with no picture last, since its
 // options are closed and its statement alone reads as a bare question; then the
 // easiest first, by the place of the band in the manifest, the difficulty and
@@ -199,7 +197,7 @@ func skillExampleTasks(view formatv0.CanonicalView) map[formatv0.SkillID][]forma
 	}
 	var ids []formatv0.TaskID
 	for id, task := range view.Tasks {
-		if task.Template == nil && len(task.AgeCategories) == 0 && task.Canvas.Kind != formatv0.CanvasKindWorkbook {
+		if task.Template == nil && len(task.AgeCategories) == 0 {
 			ids = append(ids, id)
 		}
 	}

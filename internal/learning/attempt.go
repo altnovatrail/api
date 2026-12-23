@@ -337,8 +337,7 @@ type sending struct {
 
 // sent checks the submission's form on the attempt h, before anything is
 // called: the work goes when AI reads a
-// slot, and only then, as the crop of a sheet in PNG — the boxes of a workbook
-// page, which no task is solved on, are refused —; and every tap must be of a
+// slot, and only then, as the crop of a sheet in PNG; and every tap must be of a
 // slot bound choice, in order and once, but the one option of the answer
 // options tapped with no work, which goes alone. On the last answer, last, a
 // tap of the task's one slot takes only one of the options left. act is the

@@ -115,8 +115,8 @@ func TestTheOpenViewOfASkillGraphHoldsTheAreasWritten(t *testing.T) {
 }
 
 // The examples of a skill are the tasks it is primary to, by an item of its
-// own too, but for a template, a task with age categories of its own and a
-// workbook task: a picture first, a choice with no picture last, then by the
+// own too, but for a template and a task with age categories of its own: a
+// picture first, a choice with no picture last, then by the
 // place of the band, not its ID, the difficulty and the ID, up to three. A
 // skill with none of them is no key.
 func TestTheExamplesOfASkillAreChosenInAFixedOrder(t *testing.T) {
@@ -136,8 +136,6 @@ func TestTheExamplesOfASkillAreChosenInAFixedOrder(t *testing.T) {
 	template.Template = &formatv0.Template{}
 	adults := on("a", "first", 1)
 	adults.AgeCategories = []formatv0.AgeCategory{formatv0.AgeCategoryAdult}
-	workbook := on("a", "first", 1)
-	workbook.Canvas.Kind = formatv0.CanvasKindWorkbook
 	itemOwn := on("a", "first", 1)
 	itemOwn.Items = append(itemOwn.Items, formatv0.Item{Skills: &formatv0.Skills{Primary: []formatv0.SkillID{"b"}}})
 	templateOfD := on("d", "first", 1)
@@ -148,7 +146,7 @@ func TestTheExamplesOfASkillAreChosenInAFixedOrder(t *testing.T) {
 		Tasks: map[formatv0.TaskID]formatv0.Task{
 			"a-choice": choice, "a-later": on("a", "later", 1), "b-harder": on("a", "first", 2), "c-pictured": pictured,
 			"d-easy": on("a", "first", 1), "e-easy": on("a", "first", 1), "item-own": itemOwn,
-			"a-template": template, "a-adults": adults, "a-workbook": workbook, "c-only": on("c", "first", 1), "d-template": templateOfD,
+			"a-template": template, "a-adults": adults, "c-only": on("c", "first", 1), "d-template": templateOfD,
 		},
 	}
 	for _, step := range []struct {
