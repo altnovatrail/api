@@ -3,6 +3,7 @@ package sweep_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/altnovatrail/api/internal/logging"
 )
@@ -28,5 +29,29 @@ func TestThePassDeletesTheReportsPastTheirTerm(t *testing.T) {
 	}
 	if slices.Contains(logging.Steps, "consent_forms") {
 		t.Errorf("the steps %v hold one of the scans of forms", logging.Steps)
+	}
+}
+
+// The daily job deletes the ends of the goals older than 30 days, of a profile
+// nobody reads too, and with them a goal whose month ended as long ago.
+func TestThePassDeletesTheOldEndsOfTheGoals(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	now := time.Now().UTC()
+	dormant := w.profile(t, w.account(t, "uid-dormant", now.AddDate(0, -6, 0)), now.AddDate(0, -6, 0), true)
+	if _, err := w.pool.Exec(t.Context(), `INSERT INTO goal_ends (profile_id, area, reason, ended_at)
+		VALUES ($1, 'logic', 'reached', now() - interval '31 days'), ($1, 'space', 'removed', now() - interval '29 days')`, dormant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(t.Context(), `INSERT INTO goals (profile_id, area, set_at, until)
+		VALUES ($1, 'numbers', now() - interval '62 days', now() - interval '31 days')`, dormant); err != nil {
+		t.Fatal(err)
+	}
+	if s := step(t, w.run(t), logging.StepGoalEnds); !s.Finished || s.Done != 2 {
+		t.Errorf("%+v, want the old end and the old goal deleted", s)
+	}
+	if n, g := w.count(t, "goal_ends"), w.count(t, "goals"); n != 1 || g != 0 {
+		t.Errorf("%d ends and %d goals left, want the end of 29 days alone", n, g)
 	}
 }

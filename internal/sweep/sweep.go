@@ -4,7 +4,7 @@
 // months before and not returned, users of the sign-in service with
 // no account for 30 days, dangling tuples, the minimal records of consents for
 // children 5 years after the deletion, the counters of the quota a day after
-// their day, and the records of keys and OpenFGA's changelog after a day — and
+// their day, the ends of the goals after 30 days, and the records of keys and OpenFGA's changelog after a day — and
 // closes what a learner abandoned: an attempt with no action for 7 days, and a
 // lesson run with none for 30. Before them it closes "unchecked" the attempts
 // and lesson runs on the packages the image no longer gives, which are two
@@ -161,6 +161,7 @@ func (s *Sweeper) Run(ctx context.Context, now time.Time) Report {
 		logging.StepTuples:              s.tuples,
 		logging.StepConsentRecords:      s.consentRecords,
 		logging.StepProblemReports:      s.problemReports,
+		logging.StepGoalEnds:            s.goalEnds,
 		logging.StepQuota:               s.quota,
 		logging.StepKeys:                s.keys,
 		logging.StepChangelog:           s.changelog,
@@ -504,6 +505,18 @@ func (s *Sweeper) quota(ctx context.Context, now time.Time, step *Step) {
 // changelog deletes OpenFGA's changelog older than a day.
 func (s *Sweeper) changelog(ctx context.Context, now time.Time, step *Step) {
 	dropped, err := s.rights.DropChangelog(ctx, now.Add(-changelogTerm))
+	step.Done = dropped
+	if err != nil {
+		s.failed(ctx, step, err)
+		return
+	}
+	step.Finished = true
+}
+
+// goalEnds deletes the ends of the goals older than 30 days, of a profile
+// nobody reads too, and with them the goals whose month ended as long ago.
+func (s *Sweeper) goalEnds(ctx context.Context, now time.Time, step *Step) {
+	dropped, err := store.DropOldGoals(ctx, s.db, now)
 	step.Done = dropped
 	if err != nil {
 		s.failed(ctx, step, err)

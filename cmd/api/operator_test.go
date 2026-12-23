@@ -37,10 +37,13 @@ func TestTheOperatorReviewsTheReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	environ := []string{"API_DATABASE_URL=" + url}
-	code, stdout, _ := runCommand(t.Context(), environ, "reports", "list")
+	code, stdout, stderr := runCommand(t.Context(), environ, "reports", "list")
 	if code != exitOK || !strings.HasPrefix(stdout, id+"\t") || !strings.Contains(stdout, "rung 2\tharmful") ||
 		!strings.Contains(stdout, `"The words of the rung."`) || !strings.Contains(stdout, `"What we saw."`) {
 		t.Fatalf("reports list = %d, %q; want the report", code, stdout)
+	}
+	if !strings.Contains(stderr, "CyberTipline") || !strings.Contains(stderr, "emergency services") {
+		t.Errorf("reports list says on stderr %q; want what does not wait for the review", stderr)
 	}
 	if code, stdout, _ := runCommand(t.Context(), environ, "reports", "review", id); code != exitOK || stdout != id+" reviewed\n" {
 		t.Errorf("reports review = %d, %q", code, stdout)
@@ -48,8 +51,8 @@ func TestTheOperatorReviewsTheReports(t *testing.T) {
 	if code, stdout, _ := runCommand(t.Context(), environ, "reports", "review", id); code != exitFailure || !strings.Contains(stdout, "no report") {
 		t.Errorf("a second review = %d, %q; want 1 and no report", code, stdout)
 	}
-	if code, stdout, _ := runCommand(t.Context(), environ, "reports", "list"); code != exitOK || stdout != "" {
-		t.Errorf("reports list after = %d, %q; want nothing", code, stdout)
+	if code, stdout, stderr := runCommand(t.Context(), environ, "reports", "list"); code != exitOK || stdout != "" || stderr != "" {
+		t.Errorf("reports list after = %d, %q, %q; want nothing", code, stdout, stderr)
 	}
 }
 

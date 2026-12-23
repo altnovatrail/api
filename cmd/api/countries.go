@@ -16,9 +16,10 @@ import (
 // countriesUsage is what api countries says of itself.
 const countriesUsage = `Usage: api countries list | allow <XX> | remove <XX>
 
-The countries the deployment takes learners from before the DPIA, by ISO 3166-1
-alpha-2. None is taken until it is allowed; one of the EU, the EEA or the United
-Kingdom is never allowed before the DPIA.
+The countries the deployment takes learners from, by ISO 3166-1 alpha-2. None is
+taken until it is allowed; one of the EU, the EEA or the United Kingdom is never
+allowed until the operator appoints its representatives there, by Article 27 of
+the GDPR and of the UK GDPR.
 `
 
 // listCountries keeps the operator's list of the countries a deployment takes
@@ -87,7 +88,7 @@ func countriesAction(args []string) (action, country string, err error) {
 	case !countries.Valid(args[1]):
 		return "", "", fmt.Errorf("%q is no country of ISO 3166-1 alpha-2, two capital letters", args[1])
 	case args[0] == "allow" && countries.IsClosed(args[1]):
-		return "", "", fmt.Errorf("%s is of the EU, the EEA or the United Kingdom, which no learner comes from before the DPIA", args[1])
+		return "", "", fmt.Errorf("%s is of the EU, the EEA or the United Kingdom, which no learner comes from until the operator appoints representatives there", args[1])
 	}
 	return args[0], args[1], nil
 }

@@ -44,7 +44,7 @@ type GoalEnd struct {
 }
 
 // GoalEndsKept is how long an end of a goal is kept from its moment: one at it
-// or older is deleted when the ends are written or read.
+// or older is deleted when the ends are written or read, and by the daily job.
 const GoalEndsKept = 30 * 24 * time.Hour
 
 // HeldGoal is a profile's goal for the tutor with the profile's age category,
@@ -96,6 +96,22 @@ func EndGoal(ctx context.Context, tx pgx.Tx, profileID string, end GoalEnd, now 
 // their term by now.
 func DropGoalEnds(ctx context.Context, db Querier, accountID string, now time.Time) error {
 	return dropGoalEnds(ctx, db, `profile_id IN (SELECT id FROM profiles WHERE account_id = $1)`, accountID, now)
+}
+
+// DropOldGoals deletes the ends of the goals of every profile kept their term by
+// now, a batch at a time, and the goals whose month ended as long ago: a goal is
+// ended when its profile is read, by the time its month was over, so that of a
+// profile nobody reads it would leave no end that is kept.
+func DropOldGoals(ctx context.Context, db Querier, now time.Time) (int64, error) {
+	before := now.Add(-GoalEndsKept)
+	ends, err := inBatches(ctx, db, `DELETE FROM goal_ends WHERE ctid IN (
+		SELECT ctid FROM goal_ends WHERE ended_at <= $1 LIMIT $2)`, before, "drop the old ends of the goals")
+	if err != nil {
+		return ends, err
+	}
+	goals, err := inBatches(ctx, db, `DELETE FROM goals WHERE ctid IN (
+		SELECT ctid FROM goals WHERE until <= $1 LIMIT $2)`, before, "drop the goals whose month is long over")
+	return ends + goals, err
 }
 
 func dropGoalEnds(ctx context.Context, db Querier, where, id string, now time.Time) error {

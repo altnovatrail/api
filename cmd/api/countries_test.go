@@ -43,8 +43,8 @@ func TestTheCountriesCommandRefusesWhatItMayNotDo(t *testing.T) {
 		exit    int
 		says    string
 	}{
-		{"a country of the EU", []string{url}, []string{"allow", "DE"}, exitUsage, "DPIA"},
-		{"the United Kingdom", []string{url}, []string{"allow", "GB"}, exitUsage, "DPIA"},
+		{"a country of the EU", []string{url}, []string{"allow", "DE"}, exitUsage, "appoints representatives"},
+		{"the United Kingdom", []string{url}, []string{"allow", "GB"}, exitUsage, "appoints representatives"},
 		{"a country of no form", []string{url}, []string{"allow", "usa"}, exitUsage, "ISO 3166-1"},
 		{"no action", []string{url}, nil, exitUsage, "list, allow"},
 		{"an action unknown", []string{url}, []string{"open", "US"}, exitUsage, "list, allow"},
@@ -65,7 +65,7 @@ func TestTheCountriesCommandRefusesWhatItMayNotDo(t *testing.T) {
 	if code, _, stderr := runCommand(t.Context(), []string{url}, "countries", "remove", "DE"); code != exitOK {
 		t.Errorf("countries remove DE = %d, %q; want it done", code, stderr)
 	}
-	if code, _, stderr := runCommand(t.Context(), nil, "countries", "-h"); code != exitOK || !strings.Contains(stderr, "DPIA") {
+	if code, _, stderr := runCommand(t.Context(), nil, "countries", "-h"); code != exitOK || !strings.Contains(stderr, "Article 27") {
 		t.Errorf("countries -h = %d, %q; want its usage", code, stderr)
 	}
 }

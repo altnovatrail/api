@@ -185,3 +185,40 @@ func TestAGoalOnADatabaseThatFailsIsItsFailure(t *testing.T) {
 		t.Errorf("the goal after the failures = %+v, %v, %v; want %+v", got, held, err, goal)
 	}
 }
+
+// DropOldGoals deletes of every profile the ends kept their term and the goals
+// whose month ended as long ago, and leaves the younger ones.
+func TestTheOldGoalsOfEveryProfileGo(t *testing.T) {
+	t.Parallel()
+
+	pool := storetest.DB(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	due := now.Add(-store.GoalEndsKept)
+	for _, until := range []time.Time{due, due.Add(time.Second)} {
+		id := ownerProfile(t, pool, account(t, pool), time.Now())
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			return store.WriteGoal(ctx, tx, id, store.Goal{Area: "logic", SetAt: until.AddDate(0, -1, 0), Until: until})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO goal_ends (profile_id, area, reason, ended_at) VALUES ($1, 'space', 'reached', $2)`, id, until); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, failOn := range []string{"DELETE FROM goal_ends", "DELETE FROM goals"} {
+		err := pgx.BeginFunc(ctx, &flaky{Pool: pool, failOn: failOn}, func(tx pgx.Tx) error {
+			_, err := store.DropOldGoals(ctx, tx, now)
+			return err
+		})
+		if !errors.Is(err, errDown) {
+			t.Errorf("%s: %v, want the failure", failOn, err)
+		}
+	}
+	if n, err := store.DropOldGoals(ctx, pool, now); err != nil || n != 2 {
+		t.Errorf("DropOldGoals = %d, %v; want an end and a goal", n, err)
+	}
+	if ends, goals := count(t, pool, "goal_ends"), count(t, pool, "goals"); ends != 1 || goals != 1 {
+		t.Errorf("left %d ends and %d goals, want the younger of each", ends, goals)
+	}
+}
