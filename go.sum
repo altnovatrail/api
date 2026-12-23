@@ -48,8 +48,8 @@ github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyU
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
 github.com/Yiling-J/theine-go v0.6.3 h1:7njYTBjEBzop62sMQ1AeS66RCn0IJnUYEEdIkwqMVWg=
 github.com/Yiling-J/theine-go v0.6.3/go.mod h1:08QpMa5JZ2pKN+UJCRrCasWYO1IKCdl54Xa836rpmDU=
-github.com/altnovatrail/engine v0.1.27 h1:hrKt6gp/7KAQM8QN+0R+temypLH73ro360xbQTUG3TI=
-github.com/altnovatrail/engine v0.1.27/go.mod h1:Apgw3CcC1MozaR/PHi6uFtLATcaQZB1QqHPYi6k2+zU=
+github.com/altnovatrail/engine v0.1.29 h1:VDAgU49g3PVBG9RPLf9MlivYVyDVT14WhKiViyq2+ek=
+github.com/altnovatrail/engine v0.1.29/go.mod h1:ekGmMUVRZOBunLkfRpVegU1OBkdoqL6JLnQteamzzmQ=
 github.com/altnovatrail/learner-model v0.1.27 h1:ldQVlMwM+jomxGdxjr3kPIBWeQaboQcBcQI6nl81lFU=
 github.com/altnovatrail/learner-model v0.1.27/go.mod h1:RXiblPvAomqm/gZw1jRhGO7Ns8dI7m1uk5g9zmUkxEU=
 github.com/altnovatrail/module-kit v0.7.1 h1:TKC1KAwuHRZmnPKtySXHvq5firwb7i3GwjDaV4SWl5w=
