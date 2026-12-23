@@ -50,8 +50,8 @@ github.com/Yiling-J/theine-go v0.6.3 h1:7njYTBjEBzop62sMQ1AeS66RCn0IJnUYEEdIkwqM
 github.com/Yiling-J/theine-go v0.6.3/go.mod h1:08QpMa5JZ2pKN+UJCRrCasWYO1IKCdl54Xa836rpmDU=
 github.com/altnovatrail/engine v0.1.27 h1:hrKt6gp/7KAQM8QN+0R+temypLH73ro360xbQTUG3TI=
 github.com/altnovatrail/engine v0.1.27/go.mod h1:Apgw3CcC1MozaR/PHi6uFtLATcaQZB1QqHPYi6k2+zU=
-github.com/altnovatrail/learner-model v0.1.25 h1:EePxKPeXRWaR4BpO5lk/AZN7uOyz7JnJvXtbS0b2XR4=
-github.com/altnovatrail/learner-model v0.1.25/go.mod h1:RXiblPvAomqm/gZw1jRhGO7Ns8dI7m1uk5g9zmUkxEU=
+github.com/altnovatrail/learner-model v0.1.27 h1:ldQVlMwM+jomxGdxjr3kPIBWeQaboQcBcQI6nl81lFU=
+github.com/altnovatrail/learner-model v0.1.27/go.mod h1:RXiblPvAomqm/gZw1jRhGO7Ns8dI7m1uk5g9zmUkxEU=
 github.com/altnovatrail/module-kit v0.7.1 h1:TKC1KAwuHRZmnPKtySXHvq5firwb7i3GwjDaV4SWl5w=
 github.com/altnovatrail/module-kit v0.7.1/go.mod h1:UHxzZxWCW5syLCBGO3MImsHOfkRjNQEuoziklU+RnKk=
 github.com/altnovatrail/spec v0.37.0 h1:glxRMC9URbriNGAmaYRK2cSUQChNLkdgqH+y9WtgJtA=
