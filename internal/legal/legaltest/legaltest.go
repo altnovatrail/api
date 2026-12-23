@@ -16,9 +16,9 @@ import (
 	"github.com/altnovatrail/api/internal/legal"
 )
 
-// Since is the day the drafts come into force: the first after the tag's own
-// versions.
-const Since = "2026-12-18"
+// Since is the day the drafts come into force: that of the tag's versions which
+// name what a learner may send.
+const Since = "2026-12-23"
 
 // InForce is the texts of the tag, each draft of a version in force since Since:
 // version 3 of a learner's consents then names all that a learner may send.

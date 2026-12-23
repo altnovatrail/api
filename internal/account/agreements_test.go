@@ -357,11 +357,30 @@ func TestTheAgeIsGivenAgain(t *testing.T) {
 // A child who reached the age of digital consent of their country keeps the
 // parent's consent in force, and their profile waits for their own: the
 // learner confirms it by their own consent, which takes its place, or
-// withdraws it, which deletes the profile.
+// withdraws it, which deletes the profile. The storage of works the parent
+// consented to on its own is not the learner's: their works are kept only by a
+// version of their consent that names them.
 func TestAParentsConsentStandsUntilTheLearnerWhoReachedTheAgeGivesTheirOwn(t *testing.T) {
 	t.Parallel()
 
+	for name, tc := range map[string]struct {
+		on   time.Time
+		kept bool
+	}{"to a version that names the works kept": {after, true}, "to a version before it": {before, false}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ownInPlaceOfAParents(t, tc.on, tc.kept)
+		})
+	}
+}
+
+// ownInPlaceOfAParents is the way from a parent's consent to the learner's own
+// on the day, by whose text the learner's works are kept or not.
+func ownInPlaceOfAParents(t *testing.T, on time.Time, kept bool) {
+	t.Helper()
+
 	w := newWorld(t)
+	w.clock.set(on)
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
 	parentText := w.texts.On(w.clock.Now()).Refs(legal.ParentConsent)[0]
@@ -407,15 +426,15 @@ func TestAParentsConsentStandsUntilTheLearnerWhoReachedTheAgeGivesTheirOwn(t *te
 	}
 	_, err = w.client.GiveOwnConsent(ctx, &v1.GiveOwnConsentRequest{ProfileId: child.GetProfileId()})
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_TEXT_NOT_CURRENT)
-	given, err := w.client.GiveOwnConsent(ctx, &v1.GiveOwnConsentRequest{ProfileId: child.GetProfileId(), Text: text(legal.TeenConsent)})
+	own := w.current(legal.TeenConsent)[0]
+	given, err := w.client.GiveOwnConsent(ctx, &v1.GiveOwnConsentRequest{ProfileId: child.GetProfileId(), Text: own})
 	if c := given.GetProfile().GetConsent(); err != nil || c.GetGiver() != v1.ConsentGiver_CONSENT_GIVER_LEARNER ||
 		c.GetNeed() != v1.ConsentNeed_CONSENT_NEED_NONE || c.GetMethod() != v1.ConsentMethod_CONSENT_METHOD_UNSPECIFIED {
 		t.Fatalf("GiveOwnConsent = %v, %v; want the learner's own consent, given", given, err)
 	}
-	// The parent's consent to the storage is not the learner's: until a version
-	// that names the works, no new one is kept.
-	if p := given.GetProfile(); p.GetWorkStorage() || !slices.Contains(p.GetConsent().GetClosed(), v1.ConsentScope_CONSENT_SCOPE_STORED_WORKS) {
-		t.Errorf("the works after the learner's own consent = %v, want them not kept", p)
+	if p := given.GetProfile(); p.GetWorkStorage() != kept ||
+		slices.Contains(p.GetConsent().GetClosed(), v1.ConsentScope_CONSENT_SCOPE_STORED_WORKS) == kept {
+		t.Errorf("the works after the learner's own consent = %v, want them kept = %v", p, kept)
 	}
 	if n := w.count(t, "child_consent_records WHERE method = 'owner_statement'"); n != 1 {
 		t.Errorf("minimal records of the parent's consent = %d, want 1", n)
@@ -424,7 +443,7 @@ func TestAParentsConsentStandsUntilTheLearnerWhoReachedTheAgeGivesTheirOwn(t *te
 		t.Errorf("children's consents = %d, want the learner's alone", n)
 	}
 	if again, err := w.client.GiveOwnConsent(ctx, &v1.GiveOwnConsentRequest{ProfileId: child.GetProfileId(),
-		Text: text(legal.TeenConsent)}); err != nil || !proto.Equal(again.GetProfile(), given.GetProfile()) {
+		Text: own}); err != nil || !proto.Equal(again.GetProfile(), given.GetProfile()) {
 		t.Errorf("the repeat = %v, %v; want the same profile", again, err)
 	}
 

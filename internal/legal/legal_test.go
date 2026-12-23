@@ -185,7 +185,8 @@ func TestThePolicyOfTheTagByTheDay(t *testing.T) {
 		{"2026-11-27T00:00:00Z", 3, 5, "2026-11-28", time.Hour, "public, max-age=3600", false, true},
 		{"2026-11-27T23:30:00Z", 3, 5, "2026-11-28", 30 * time.Minute, "public, max-age=1800", false, true},
 		{"2026-11-28T00:00:00Z", 5, 6, "2026-12-17", time.Hour, "public, max-age=3600", false, false},
-		{"2026-12-17T00:00:00Z", 6, 0, "", time.Hour, "public, max-age=3600", false, false},
+		{"2026-12-17T00:00:00Z", 6, 7, "2026-12-23", time.Hour, "public, max-age=3600", false, false},
+		{"2026-12-23T00:00:00Z", 7, 0, "", time.Hour, "public, max-age=3600", false, false},
 		{"2026-11-27T01:00:00+02:00", 2, 3, "2026-11-27", time.Hour, "public, max-age=3600", true, false},
 	} {
 		now := at(t, tc.moment)
@@ -511,7 +512,7 @@ func TestAVersionThatSaysWhatIsNewAsksAnew(t *testing.T) {
 	t.Parallel()
 
 	texts := legaltest.InForce(t)
-	before, after := at(t, "2026-12-17T12:00:00Z"), at(t, "2026-12-18T12:00:00Z")
+	before, after := at(t, "2026-12-22T12:00:00Z"), at(t, "2026-12-23T12:00:00Z")
 	for _, tc := range []struct {
 		id       string
 		accepted int32
@@ -574,10 +575,10 @@ func TestTheTextsSayWhatIsNew(t *testing.T) {
 		}
 		return out
 	}
-	if news := give("2026-12-17T12:00:00Z", "en")[legal.ParentConsent].GetNews(); len(news) != 0 {
+	if news := give("2026-12-22T12:00:00Z", "en")[legal.ParentConsent].GetNews(); len(news) != 0 {
 		t.Errorf("before the day the news = %v, want none", news)
 	}
-	en, ru := give("2026-12-18T12:00:00Z", "en")[legal.ParentConsent].GetNews(), give("2026-12-18T12:00:00Z", "ru")[legal.ParentConsent].GetNews()
+	en, ru := give("2026-12-23T12:00:00Z", "en")[legal.ParentConsent].GetNews(), give("2026-12-23T12:00:00Z", "ru")[legal.ParentConsent].GetNews()
 	if len(en) == 0 || len(en) != len(ru) || en[0].GetVersion() != 3 || en[0].GetTitle() != "Works kept on our server" || ru[0].GetTitle() != "Работы хранятся на сервере" ||
 		en[0].GetText() == "" {
 		t.Errorf("the news = %v and %v, want version 3's in both languages", en, ru)

@@ -14,11 +14,11 @@ import (
 	"github.com/altnovatrail/api/internal/legal/legaltest"
 )
 
-// before is a day the texts say nothing new on, and after one past it, on which
+// before is a day the texts say nothing new on, and after the day they do, on which
 // each asks its learner and its owner anew.
 var (
-	before = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-	after  = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	before = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	after  = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 )
 
 // everyScope is what version 2 of a consent leaves closed.

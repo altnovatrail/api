@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
@@ -35,10 +36,32 @@ func (w *world) ownerProfile(t *testing.T, ctx context.Context) *v1.Profile {
 	return res.GetProfile()
 }
 
+// The owner's profile stands on the policy the account accepted: the first that
+// names the works kept leaves nothing closed, one before it their storage.
 func TestTheOwnersProfileIsAnAdultsWithItsConsentAndTuple(t *testing.T) {
 	t.Parallel()
 
+	for name, tc := range map[string]struct {
+		on     time.Time
+		closed []v1.ConsentScope
+	}{
+		"on a policy that names the works kept": {after, nil},
+		"on a policy before it":                 {before, []v1.ConsentScope{v1.ConsentScope_CONSENT_SCOPE_STORED_WORKS}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ownersProfile(t, tc.on, tc.closed)
+		})
+	}
+}
+
+// ownersProfile makes the owner's profile of an account made on the day, whose
+// consent leaves closed.
+func ownersProfile(t *testing.T, on time.Time, closed []v1.ConsentScope) {
+	t.Helper()
+
 	w := newWorld(t)
+	w.clock.set(on)
 	w.allow(t, "US")
 	ctx := w.owner(t, "uid-owner")
 	got := w.ownerProfile(t, ctx)
@@ -47,9 +70,8 @@ func TestTheOwnersProfileIsAnAdultsWithItsConsentAndTuple(t *testing.T) {
 		ProfileId: got.GetProfileId(), Owner: true, Pseudonym: "Owl", AgeCategory: "adult", Country: "US",
 		PresentationStyle: &v1.PresentationStyle{Voicing: &v1.Voicing{Enabled: &off, Speed: v1.VoicingSpeed_VOICING_SPEED_NORMAL}},
 		HintMode:          v1.HintMode_HINT_MODE_SHOW_WHERE,
-		// The policy the account accepted, of a version before the works kept.
-		Consent: &v1.ProfileConsent{Giver: v1.ConsentGiver_CONSENT_GIVER_OWNER, Need: v1.ConsentNeed_CONSENT_NEED_NONE,
-			Closed: []v1.ConsentScope{v1.ConsentScope_CONSENT_SCOPE_STORED_WORKS}},
+		WorkStorage:       len(closed) == 0,
+		Consent:           &v1.ProfileConsent{Giver: v1.ConsentGiver_CONSENT_GIVER_OWNER, Need: v1.ConsentNeed_CONSENT_NEED_NONE, Closed: closed},
 	}
 	if !proto.Equal(got, want) {
 		t.Errorf("CreateOwnerProfile = %v\nwant %v", got, want)

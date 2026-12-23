@@ -48,6 +48,17 @@ func (w *world) asked(t *testing.T, profile string) {
 		SELECT profile_id, giver, 1, now() FROM consents WHERE profile_id = $1`, profile)
 }
 
+// named makes version the one the profile's consent stands on: of the policy, at
+// the owner's profile, and of the text of the consent at a learner's.
+func (w *world) named(t *testing.T, l learner, profile string, version int) {
+	t.Helper()
+	if profile == l.adult {
+		w.exec(t, `UPDATE account_texts SET version = $2 WHERE account_id = $1 AND text_id = 'privacy-policy'`, l.accountID, version)
+		return
+	}
+	w.exec(t, `UPDATE consents SET text_version = $2 WHERE profile_id = $1`, profile, version)
+}
+
 func (w *world) put(l learner, profile string, work *v1.StoredWork) (*v1.StoredWorkInfo, error) {
 	res, err := w.works.PutWork(l.ctx, &v1.PutWorkRequest{ProfileId: profile, Work: work})
 	return res.GetWork(), err
@@ -174,9 +185,10 @@ func TestAWorkIsRefusedBySizeFormAndState(t *testing.T) {
 	l := w.learner(t)
 	digest := string(w.current.Digest)
 	a := w.attempt(t, l.adult, digest, "apples")
+	w.named(t, l, l.adult, 6)
 	_, err := w.put(l, l.adult, storedWork(a, `[]`))
 	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_IN_CONSENT)
-	w.asked(t, l.adult)
+	w.named(t, l, l.adult, 7)
 
 	largest := storedWork(a, `[]`)
 	largest.Picture = append(largest.Picture, make([]byte, learning.MaxWork-sizeOf(largest))...)
@@ -388,19 +400,11 @@ func TestTheWorksAreKeptWhereTheConsentNamesThem(t *testing.T) {
 	w := newWorld(t)
 	l := w.learner(t)
 	teen := w.child(t, l, "from_consent_to_18", true)
-	named := func(profile string, version int) {
-		t.Helper()
-		if profile == l.adult {
-			w.exec(t, `INSERT INTO account_texts (account_id, text_id, version, accepted_at)
-				VALUES ($1, 'privacy-policy', $2, now())`, l.accountID, version)
-			return
-		}
-		w.exec(t, `UPDATE consents SET text_version = $2 WHERE profile_id = $1`, profile, version)
-	}
 	for name, tc := range map[string]struct {
 		profile string
 		giver   string
-		names   int
+		// names is the first version that names the works.
+		names int
 	}{
 		"a parent's consent":       {l.child, "parent", 3},
 		"the learner's own":        {teen, "learner", 3},
@@ -416,9 +420,7 @@ func TestTheWorksAreKeptWhereTheConsentNamesThem(t *testing.T) {
 			t.Log(name, when)
 			refusedAs(t, put(), connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_IN_CONSENT)
 		}
-		if tc.profile != l.adult {
-			named(tc.profile, 2)
-		}
+		w.named(t, l, tc.profile, tc.names-1)
 		refuse("under a version that names no works")
 
 		// The storage of the one before the learner's own consent is not theirs.
@@ -439,7 +441,7 @@ func TestTheWorksAreKeptWhereTheConsentNamesThem(t *testing.T) {
 		w.exec(t, `UPDATE work_storage_consents SET off_at = now() WHERE profile_id = $1 AND off_at IS NULL`, tc.profile)
 		refuse("with it switched off since")
 
-		named(tc.profile, tc.names)
+		w.named(t, l, tc.profile, tc.names)
 		if err := put(); err != nil {
 			t.Errorf("%s: under a version that names them PutWork = %v, want it kept", name, err)
 		}
