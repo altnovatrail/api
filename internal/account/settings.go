@@ -71,6 +71,9 @@ func apply(p *store.Profile, s *v1.ProfileSettings, creating bool) error {
 	default:
 		return rpc.Malformed("hint_mode")
 	}
+	if s.AnswerByTap != nil {
+		p.AnswerByTap = s.GetAnswerByTap()
+	}
 	if s.InterfaceLanguage != nil {
 		switch tag := s.GetInterfaceLanguage(); {
 		case tag == "":

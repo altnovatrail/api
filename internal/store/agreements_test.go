@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altnovatrail/spec/types/exportv13"
+	"github.com/altnovatrail/spec/types/exportv14"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -89,6 +89,7 @@ func newRich(t *testing.T) rich {
 		t.Fatal(err)
 	}
 	exec(`INSERT INTO work_storage_consents (profile_id, giver, text_version, on_at, off_at) VALUES ($1, 'owner', 1, now(), now())`, r.profile)
+	exec(`UPDATE profiles SET answer_by_tap = true WHERE id = $1`, r.profile)
 	exec(`INSERT INTO account_quota (account_id, day_start, day_end, spent_micro_usd, reserved_micro_usd)
 		VALUES ($1, '2026-11-12T05:00:00Z', '2026-11-13T05:00:00Z', 21000, 9343)`, r.account)
 	exec(`INSERT INTO profile_quota (profile_id, day_start, day_end, spent_micro_usd) VALUES ($1, '2026-11-12T05:00:00Z', '2026-11-13T05:00:00Z', 21000)`,
@@ -122,7 +123,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	var e store.ExportedProfile
-	var a exportv13.Account
+	var a exportv14.Account
 	err := pgx.BeginFunc(t.Context(), r.pool, func(tx pgx.Tx) error {
 		var err error
 		if e, err = store.ExportProfile(t.Context(), tx, r.account, r.profile); err != nil {
@@ -135,8 +136,8 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := e.Profile
-	if p.Format != store.ExportFormat || p.ProfileID != exportv13.FileID(r.profile) || !p.Owner || p.Grade == nil || *p.Grade != 4 ||
-		p.Consent.Giver != exportv13.ConsentGiverOwner || len(p.Consent.Texts) != 2 {
+	if p.Format != store.ExportFormat || p.ProfileID != exportv14.FileID(r.profile) || !p.Owner || !p.AnswerByTap || p.Grade == nil || *p.Grade != 4 ||
+		p.Consent.Giver != exportv14.ConsentGiverOwner || len(p.Consent.Texts) != 2 {
 		t.Errorf("the profile = %+v", p)
 	}
 	if len(p.ConnectedModules) != 1 || len(p.LessonRuns) != 1 || p.LessonRuns[0].EndReason == nil || len(p.StorageConsents) != 1 ||
@@ -147,7 +148,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 	if p.PortraitLetter != nil {
 		t.Errorf("the letter of a profile with none = %+v", p.PortraitLetter)
 	}
-	if len(p.Choices) != 1 || p.Choices[0].ReasonCode != exportv13.ChoiceReasonCodeRotation || p.Choices[0].Task == nil ||
+	if len(p.Choices) != 1 || p.Choices[0].ReasonCode != exportv14.ChoiceReasonCodeRotation || p.Choices[0].Task == nil ||
 		*p.Choices[0].Task != "example/m/task/t1" || len(p.Choices[0].PackageDigests) != 2 || !p.Choices[0].PackageDigests[0].EngineModule ||
 		p.Choices[0].Grade == nil || !p.Choices[0].PoolWithoutAi || p.Choices[0].Skill == nil {
 		t.Errorf("the choices = %+v", p.Choices)
@@ -167,12 +168,12 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		t.Fatalf("attempts of paper = %+v", e.PaperAttempts)
 	}
 	pa := e.PaperAttempts[0]
-	if pa.Attempt.AttemptID != exportv13.ID(paper) || pa.Attempt.WrongAnswers != 1 ||
+	if pa.Attempt.AttemptID != exportv14.ID(paper) || pa.Attempt.WrongAnswers != 1 ||
 		pa.Attempt.BegunAt == "" || len(pa.Attempt.Rungs) != 1 || len(pa.Attempt.Submissions) != 1 || len(pa.Answers) != 1 ||
 		string(pa.Answers[0]) != "\x08" || len(e.Observations[paper]) != 1 {
 		t.Errorf("the attempt of paper = %+v, its observations %v", pa, e.Observations[paper])
 	}
-	if len(p.Works) != 1 || p.Works[0].AttemptID != exportv13.FileID(r.attempt) || p.Works[0].Kind != exportv13.WorkKindHandwriting ||
+	if len(p.Works) != 1 || p.Works[0].AttemptID != exportv14.FileID(r.attempt) || p.Works[0].Kind != exportv14.WorkKindHandwriting ||
 		p.Works[0].StoredAt == "" || p.Works[0].SizeBytes != 3 {
 		t.Errorf("the works = %+v", p.Works)
 	}
@@ -180,7 +181,7 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 		p.State.LastSeq != 1 || p.State.LearnerModelVersion != "v0.1.4" {
 		t.Errorf("the records of protobuf = %d observations, %d evidence, state %q, %+v", len(e.Observations[r.attempt]), len(e.Evidence), e.State, p.State)
 	}
-	if a.AccountID != exportv13.ID(r.account) || a.Tariff != "closed_slice" || a.UtcOffsetMinutes == nil || a.DayEndsAt == nil ||
+	if a.AccountID != exportv14.ID(r.account) || a.Tariff != "closed_slice" || a.UtcOffsetMinutes == nil || a.DayEndsAt == nil ||
 		len(a.ProfileIds) != 1 || len(a.Consents) != 3 || len(a.QuotaCounters) != 1 || a.QuotaCounters[0].DayStart != "2026-11-12T05:00:00Z" ||
 		a.QuotaCounters[0].SpentMicroUsd != 21000 || a.QuotaCounters[0].ReservedMicroUsd != 9343 || len(p.QuotaCounters) != 1 ||
 		p.QuotaCounters[0].SpentMicroUsd != 21000 {
@@ -189,10 +190,10 @@ func TestTheExportReadsAProfileAndItsAccount(t *testing.T) {
 	var parent, learner bool
 	for _, c := range a.Consents {
 		switch {
-		case c.Giver == exportv13.ConsentGiverParent && c.Method != nil && *c.Method == "owner_statement" && c.ConfirmedAt != nil &&
+		case c.Giver == exportv14.ConsentGiverParent && c.Method != nil && *c.Method == "owner_statement" && c.ConfirmedAt != nil &&
 			len(c.Texts) == 1 && c.Texts[0].ID == "parent-consent" && c.Texts[0].Version == 2:
 			parent = true
-		case c.Giver == exportv13.ConsentGiverLearner && c.Method == nil && len(c.Texts) == 1 && c.Texts[0].ID == "teen-consent":
+		case c.Giver == exportv14.ConsentGiverLearner && c.Method == nil && len(c.Texts) == 1 && c.Texts[0].ID == "teen-consent":
 			learner = true
 		}
 	}

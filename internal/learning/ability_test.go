@@ -66,7 +66,7 @@ func retiring(path string, data []byte) []byte {
 // areasWorld is the world of the module choices with two areas, current.
 func areasWorld(t *testing.T) *world {
 	t.Helper()
-	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", twoAreas)
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Then(packagestest.Written, twoAreas))
 	if pkg.View.SkillAreas["comparing"] != "logic" || pkg.View.SkillAreas["adding"] != "numbers" {
 		t.Fatalf("the areas of the module = %v, want comparing in logic and adding in numbers", pkg.View.SkillAreas)
 	}

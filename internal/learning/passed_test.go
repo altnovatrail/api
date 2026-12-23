@@ -493,7 +493,7 @@ func TestTheModelsOwnMasteryStaysAndTheTasksGiveTheirHighestBand(t *testing.T) {
 		if path == "tasks/apples.yaml" {
 			data = bytes.Replace(data, []byte("band: grades-1-2"), []byte("band: grades-5-6"), 1)
 		}
-		return threeBands(path, data)
+		return packagestest.Written(path, threeBands(path, data))
 	})
 	l := w.learner(t)
 	w.masterComparing(t, l, l.child)

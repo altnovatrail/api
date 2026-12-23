@@ -66,13 +66,17 @@ const unknown = "sha256:00000000000000000000000000000000000000000000000000000000
 var (
 	builtOnce        sync.Once
 	current, earlier *modulepackage.Package
+	// written is current with no answer options at the task apples.
+	written *modulepackage.Package
 )
 
-// built builds the packages of the module choices, current and earlier, once.
+// built builds the packages of the module choices, current, earlier and written,
+// once.
 func built(t *testing.T) {
 	t.Helper()
 	builtOnce.Do(func() {
 		current, earlier = packagestest.Own(t, "choices"), packagestest.Own(t, "choices", "0.9.0")
+		written = packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Written)
 	})
 }
 
@@ -211,14 +215,27 @@ func newGatedWorld(t *testing.T, g *admission.Gate, wrap ...func(*pgxpool.Pool) 
 // each learner connects it.
 func worldOf(t *testing.T, g *admission.Gate, opts []learning.Option, wrap ...func(*pgxpool.Pool) rpc.DB) *world {
 	t.Helper()
-
 	built(t)
+	return worldAt(t, current, g, opts, wrap...)
+}
+
+// writtenWorld is worldOf of the module whose task apples has no answer
+// options, so that nothing but AI checks it.
+func writtenWorld(t *testing.T, g *admission.Gate, opts []learning.Option) *world {
+	t.Helper()
+	built(t)
+	return worldAt(t, written, g, opts)
+}
+
+// worldAt is the world of the module choices at the package now.
+func worldAt(t *testing.T, now *modulepackage.Package, g *admission.Gate, opts []learning.Option, wrap ...func(*pgxpool.Pool) rpc.DB) *world {
+	t.Helper()
 	set := packagestest.Set(t,
-		packagestest.Entry{Pkg: current, Release: "v0.2.0"},
+		packagestest.Entry{Pkg: now, Release: "v0.2.0"},
 		packagestest.Entry{Pkg: earlier, Release: "v0.1.0", Withdrawn: "wrong_key"},
 	)
 	w := worldOn(t, set, g, opts, wrap...)
-	w.current, w.earlier, w.connected = current, earlier, []string{module}
+	w.current, w.earlier, w.connected = now, earlier, []string{module}
 	return w
 }
 
@@ -602,7 +619,7 @@ func TestANewAttemptLeavesTheOpenOneAndATemplateGetsItsInstance(t *testing.T) {
 func TestABeginningIsRefusedWhenItCannotBegin(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	w := writtenWorld(t, gate(t, "", config.RungFull), nil)
 	l := w.learner(t)
 	teen := w.child(t, l, "from_13_to_consent", true)
 	waiting := w.child(t, l, "under_13", false)
@@ -1218,7 +1235,7 @@ func TestATaskOfHandwritingAsksTheGate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			w := newGatedWorld(t, gate(t, tc.facts, tc.rung))
+			w := writtenWorld(t, gate(t, tc.facts, tc.rung), nil)
 			l := w.learner(t)
 			for name, b := range tc.cases {
 				profile := l.adult

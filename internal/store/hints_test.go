@@ -224,6 +224,11 @@ func TestTheLaddersStatementsFail(t *testing.T) {
 			_, err := store.LastAttempt(ctx, tx, e.profileID, id)
 			return err
 		},
+		"SELECT answer_by_tap": func(tx pgx.Tx) error {
+			_, err := store.AnswersByTap(ctx, tx, e.profileID)
+			return err
+		},
+		"rungs_raised +": func(tx pgx.Tx) error { return store.RaiseRung(ctx, tx, e.profileID, id, 1) },
 		"SELECT interface_language, hint_mode": func(tx pgx.Tx) error {
 			_, _, err := store.PaperWordsOf(ctx, tx, e.profileID)
 			return err
@@ -237,6 +242,27 @@ func TestTheLaddersStatementsFail(t *testing.T) {
 			t.Errorf("on %q: %v, want the failure", failOn, err)
 		}
 		_ = tx.Rollback(ctx)
+	}
+}
+
+// Whether the profile answers by a tap alone is off until an adult turns it on;
+// a profile that is not there is ErrNoProfile.
+func TestTheSettingOfTheAnswersIsRead(t *testing.T) {
+	t.Parallel()
+
+	e := newE3(t)
+	ctx := t.Context()
+	if on, err := store.AnswersByTap(ctx, e.pool, e.profileID); err != nil || on {
+		t.Errorf("a new profile's setting = %v, %v; want it off", on, err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE profiles SET answer_by_tap = true WHERE id = $1`, e.profileID); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := store.AnswersByTap(ctx, e.pool, e.profileID); err != nil || !on {
+		t.Errorf("the setting = %v, %v; want it on", on, err)
+	}
+	if _, err := store.AnswersByTap(ctx, e.pool, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, store.ErrNoProfile) {
+		t.Errorf("the setting of no profile = %v, want ErrNoProfile", err)
 	}
 }
 

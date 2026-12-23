@@ -42,15 +42,16 @@ type begun struct {
 // holds the task, and the task must suit the age category of the profile. A
 // task begins only on a handwriting sheet, which every task of a module is
 // solved on, never on a workbook. A task of handwriting begins when tutor reads
-// its form — one answer slot bound anywhere — and the gate of admission chooses
-// models for its kind of call, by platform AI or the own key named. A task
+// its form — one answer slot bound anywhere — and it has answer options, which a
+// tap answers with no AI, or the gate of admission chooses models for its kind of
+// call, by platform AI or the own key named. A task
 // segment of a lesson run begins on the run's package, once the run is checked
 // whole and every task segment before it has ended, and it has not; its open
 // attempt is given as it is, and waits, if the quota ran out on it. On platform
-// AI a task that AI checks begins only with room for a typical task left of the
+// AI a task that AI alone checks begins only with room for a typical task left of the
 // family day, of handwriting, and while the limit of its provider leaves
 // platform AI open: else "quota", with when the next day begins, or "platform
-// limit". A refusal of the admission, the quota or the limit leaves the run
+// limit"; one with answer options begins all the same, answered by a tap. A refusal of the admission, the quota or the limit leaves the run
 // open. The answer, the attempt with the open view of its task in the text
 // language that the request's screen finds, is what the key's record holds: it
 // names nothing the learner sent.
@@ -153,7 +154,7 @@ func (s *Service) begin(ctx context.Context, tx pgx.Tx, profileID string, catego
 			if err != nil {
 				return nil, err
 			}
-			return startOf(h)
+			return s.startOf(ctx, tx, profileID, category, ownKey, h, now)
 		}
 	}
 	pkg, err := s.packageOf(ctx, tx, profileID, category, b)
@@ -166,19 +167,21 @@ func (s *Service) begin(ctx context.Context, tx pgx.Tx, profileID string, catego
 		return nil, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION)
 	case !packages.Suits(pkg, task, category):
 		return nil, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_SUITABLE)
-	case !s.admitted(task, category, ownKey):
+	case !s.begins(pkg, task, category, ownKey, true):
 		return nil, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_ADMITTED)
 	}
-	if !byTap(task) && ownKey == "" {
-		// A new task that platform AI checks begins only with room for a typical task
-		// today, and only while the provider's limit leaves it open.
-		closed, err := s.closedTo(ctx, tx, profileID, quota.TypicalHandwriting, now)
+	readable := byTap(task)
+	if !readable {
+		// A new task that platform AI alone checks begins only with room for a typical
+		// task today, and only while the provider's limit leaves it open.
+		admitted, closed, err := s.aiClosed(ctx, tx, profileID, category, ownKey, now)
 		if err != nil {
 			return nil, err
 		}
-		if closed != nil {
+		if closed != nil && !s.tapped(pkg, task) {
 			return nil, closedRefusal(ctx, closed)
 		}
+		readable = admitted && closed == nil
 	}
 	if err := s.leave(ctx, tx, profileID, now); err != nil {
 		return nil, err
@@ -204,6 +207,12 @@ func (s *Service) begin(ctx context.Context, tx pgx.Tx, profileID string, catego
 	}
 	start := &v1.AttemptStart{Task: view, PackageDigest: string(pkg.Digest), AnswerOptions: h.saidAll(answerOptions(got, seed)),
 		SkillIds: skillIDs(got), WidgetSeed: decimal(a.WidgetSeed)}
+	if start.WordsNotAdmitted, err = s.wordless(ctx, tx, profileID, category, ownKey, now); err != nil {
+		return nil, err
+	}
+	if start.ByTap, err = tapAlone(ctx, tx, profileID, got, func() (bool, error) { return readable, nil }); err != nil {
+		return nil, err
+	}
 	if b.run != nil {
 		a.LessonRunID, a.Segment = &b.run.row.ID, &b.segment
 		start.Segment = &v1.SegmentPlace{LessonRunId: b.run.row.ID, Segment: int32(b.segment)}
@@ -258,22 +267,27 @@ func (s *Service) leave(ctx context.Context, tx pgx.Tx, profileID string, now ti
 // many wrong answers it has, the current rung with the words the attempt keeps
 // for it or its fallback text, and whether "explain differently" was asked for
 // on it, and the techniques given on request, with the leading question given
-// on request, and the last answer when it is on it. It reads, and so it is no
-// action on the attempt:
+// on request, and the last answer when it is on it. Whether a tap alone answers
+// it goes by the AI open now on the route the request names, by
+// own_key_provider. It reads, and so it is no action on the attempt:
 // its last action stays. Its texts are in the text language that the request's
 // screen finds; the words the attempt keeps stay as they were written.
 func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAttemptRequest) (*v1.GetOpenAttemptResponse, error) {
 	s := l.s
-	if _, err := s.learner(ctx, req.GetProfileId()); err != nil {
+	category, err := s.learner(ctx, req.GetProfileId())
+	if err != nil {
 		return nil, err
 	}
-	ctx, err := textAsked(ctx, req.GetScreenLanguage(), "screen_language")
+	if err := ownKeyFits(ctx, category, req.GetOwnKeyProvider() != ""); err != nil {
+		return nil, err
+	}
+	ctx, err = textAsked(ctx, req.GetScreenLanguage(), "screen_language")
 	if err != nil {
 		return nil, err
 	}
 	var open *v1.OpenAttempt
-	err = s.act(ctx, req.GetProfileId(), req.GetAttemptId(), func(tx pgx.Tx, h held, _ time.Time) error {
-		start, err := startOf(h)
+	err = s.act(ctx, req.GetProfileId(), req.GetAttemptId(), func(tx pgx.Tx, h held, now time.Time) error {
+		start, err := s.startOf(ctx, tx, req.GetProfileId(), category, req.GetOwnKeyProvider(), h, now)
 		if err != nil {
 			return err
 		}
@@ -309,18 +323,43 @@ func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAtt
 	return &v1.GetOpenAttemptResponse{Attempt: open}, nil
 }
 
-// startOf is the attempt as it began, in the text language of h.
-func startOf(h held) (*v1.AttemptStart, error) {
+// startOf is the attempt h of the profile as it began, in the text language of
+// h, and how a learner of category answers it at now, on the route of ownKey.
+func (s *Service) startOf(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, h held, now time.Time) (*v1.AttemptStart, error) {
 	view, err := openTask(h.pkg, h.spoken.Language, h.in)
 	if err != nil {
 		return nil, err
 	}
 	start := &v1.AttemptStart{AttemptId: h.row.ID, Task: view, PackageDigest: h.row.PackageDigest,
 		AnswerOptions: h.saidAll(answerOptions(h.task, h.row.Seed)), SkillIds: skillIDs(h.task), WidgetSeed: decimal(h.row.WidgetSeed)}
+	if start.WordsNotAdmitted, err = s.wordless(ctx, tx, profileID, category, ownKey, now); err != nil {
+		return nil, err
+	}
+	start.ByTap, err = tapAlone(ctx, tx, profileID, h.task, func() (bool, error) {
+		return s.sheetReadable(ctx, tx, profileID, category, ownKey, now)
+	})
+	if err != nil {
+		return nil, err
+	}
 	if h.row.LessonRunID != nil {
 		start.Segment = &v1.SegmentPlace{LessonRunId: *h.row.LessonRunID, Segment: int32(*h.row.Segment)}
 	}
 	return start, nil
+}
+
+// wordless says whether no model may word a hint for a learner of category on
+// the route of ownKey at now: none is admitted, or the account's tariff has no
+// caps on platform AI, which no next day opens. A family day spent and the
+// provider's limit, which open again, do not make it so.
+func (s *Service) wordless(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, now time.Time) (bool, error) {
+	if !s.teller.Words(false, category, ownKey) {
+		return true, nil
+	}
+	if ownKey != "" {
+		return false, nil
+	}
+	closed, err := s.closedTo(ctx, tx, profileID, 0, now)
+	return closed.GetCause() == v1.Cause_CAUSE_NOT_ADMITTED, err
 }
 
 // skillIDs is the local IDs of the task's primary skills, by which app goes on
@@ -337,22 +376,34 @@ func skillIDs(task formatv0.Task) []string {
 // of category, by the own key of ownKey when it names a provider: the same rule
 // for a beginning and for the pool the engine chooses from. One AI would read
 // in a zone is not, as tutor does not read it; nor
-// is one on a workbook, which no task is solved on, or one of handwriting whose
-// reading of a sheet the table, the facts, the stage and the platform's keys of
-// the deployment do not admit models for.
-func (s *Service) admitted(task formatv0.Task, category formatv0.AgeCategory, ownKey string) bool {
-	switch {
-	case task.Canvas.Kind != formatv0.CanvasKindHandwritingSheet:
+// is one on a workbook, which no task is solved on, or one of handwriting that a
+// tap does not answer and whose reading of a sheet the table, the facts, the
+// stage and the platform's keys of the deployment do not admit models for.
+func (s *Service) admitted(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory, ownKey string) bool {
+	if task.Canvas.Kind != formatv0.CanvasKindHandwritingSheet {
 		return false
-	case byTap(task):
-		return true
 	}
-	return sheetRead(task) && s.admits.Reads(tutor.CallSheet, category, ownKey)
+	return s.tapped(pkg, task) || sheetRead(task) && s.readsAdmitted(category, ownKey)
+}
+
+// sheetReadable says whether AI can read the sheet of an attempt of the profile,
+// of category, at now, on the route of ownKey: admitted, and on platform AI open,
+// with room for the reading in what is left of the family day.
+func (s *Service) sheetReadable(ctx context.Context, tx pgx.Tx, profileID string, category formatv0.AgeCategory, ownKey string, now time.Time) (bool, error) {
+	if !s.readsAdmitted(category, ownKey) {
+		return false, nil
+	}
+	if ownKey != "" {
+		return true, nil
+	}
+	route := routeOf(nil, category, nil)
+	closed, err := s.closedTo(ctx, tx, profileID, quota.Reserve(tutor.CallSheet, s.price(tutor.CallSheet, route)), now)
+	return closed == nil && err == nil, err
 }
 
 // readsAdmitted says whether AI that reads the work is admitted for a learner
-// of category on the route of ownKey — a sheet's call: what closes the pool to
-// the tasks a tap checks when it is not.
+// of category on the route of ownKey — a sheet's call: what narrows the pool to
+// the tasks a tap answers when it is not.
 func (s *Service) readsAdmitted(category formatv0.AgeCategory, ownKey string) bool {
 	return s.admits.Reads(tutor.CallSheet, category, ownKey)
 }

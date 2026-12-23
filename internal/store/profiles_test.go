@@ -94,13 +94,13 @@ func TestTheOwnersProfileIsOneWithItsConsent(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE accounts SET adult_stated_at = now() WHERE id = $1`, other); err != nil {
 		t.Fatal(err)
 	}
-	p.HintMode = "questions_only"
+	p.HintMode, p.AnswerByTap = "questions_only", true
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		created, err = store.CreateOwnerProfile(ctx, tx, other, p)
 		return err
 	})
-	if err != nil || created.HintMode != "questions_only" {
-		t.Errorf("a profile made with Questions only = %q, %v; want it kept", created.HintMode, err)
+	if err != nil || created.HintMode != "questions_only" || !created.AnswerByTap {
+		t.Errorf("a profile made with Questions only and an answer by a tap = %+v, %v; want both kept", created, err)
 	}
 }
 

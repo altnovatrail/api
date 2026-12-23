@@ -43,6 +43,8 @@ type Profile struct {
 	Grade             *int16
 	// HintMode is "show_where" or "questions_only".
 	HintMode string
+	// AnswerByTap says tasks with answer options are answered by a tap alone.
+	AnswerByTap bool
 	// WorkStorage says the storage of the learner's works on the server is on.
 	WorkStorage bool
 	// AgeStatedOn is the day the age was last given, by UTC: a year after it, the

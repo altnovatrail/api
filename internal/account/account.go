@@ -245,6 +245,7 @@ func (s *Service) profile(p store.Profile) *v1.Profile {
 		InterfaceLanguage: p.InterfaceLanguage,
 		WorkStorage:       p.WorkStorage,
 		HintMode:          hintModes[p.HintMode],
+		AnswerByTap:       p.AnswerByTap,
 		Deactivation:      deactivationOf(p.Deactivation),
 	}
 	if g := p.Goal; g != nil && s.now().Before(g.Until) {

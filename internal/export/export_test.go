@@ -354,8 +354,8 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	// The profile's goal is the one in force, its area with its month, beside the
 	// ends of 30 days; the goal set is an entry of the log with neither module nor package, and every other entry
 	// names both. The state names the module of the log, not the goal set's.
-	if g, ok := got["format"].(float64); !ok || g != 13 {
-		t.Errorf("the profile's format = %v, want 13", got["format"])
+	if g, ok := got["format"].(float64); !ok || g != 14 {
+		t.Errorf("the profile's format = %v, want 14", got["format"])
 	}
 	if g, ok := got["goal"].(map[string]any); !ok || g["area"] != "numbers" || g["set_at"] != setAt.Format(time.RFC3339) ||
 		g["until"] != setAt.AddDate(0, 0, 28).Format(time.RFC3339) {

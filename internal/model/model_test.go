@@ -366,6 +366,50 @@ func TestTheEvidenceHoldsTheAttemptsFacts(t *testing.T) {
 	}
 }
 
+// A task whose slot AI reads is evidence of a choice of its options when the
+// first verdict came by a tap, a submission with no observation, and of its own
+// check when AI read the first answer with a verdict; an attempt with no verdict
+// is of its own check too.
+func TestATapIsEvidenceOfAChoiceOfItsOptions(t *testing.T) {
+	t.Parallel()
+
+	m := base(t)
+	l := newLearner(t, storetest.DB(t), 2)
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	blank, wrong, right := answer(0, []slot{{"unreadable", "blank", ""}}), answer(1, []slot{{"not_yet", "", "3"}}), answer(1, []slot{{"correct", "", "7"}})
+	number := learnermodel.Slot{Check: learnermodel.CheckKindNumber}
+	choice := learnermodel.Slot{Check: learnermodel.CheckKindChoice, Options: 3, HasOptions: true}
+	want := map[string]learnermodel.Slot{}
+	for i, tc := range []struct {
+		reason   string
+		answers  [][]byte
+		observed []int
+		want     learnermodel.Slot
+	}{
+		{"correct", [][]byte{wrong, right}, nil, choice},
+		{"correct", [][]byte{blank, wrong, right}, []int{1}, choice},
+		{"correct", [][]byte{wrong, right}, []int{1}, number},
+		{"correct", [][]byte{blank, wrong, right}, []int{1, 2}, number},
+		{"unchecked", [][]byte{blank}, nil, number},
+		{"left", [][]byte{answer(1), wrong}, []int{2}, number},
+	} {
+		id := l.attempt(t, closed{pkg: current, task: "apples", reason: tc.reason, wrong: 1, at: at.Add(time.Duration(i) * time.Minute), answers: tc.answers})
+		for _, n := range tc.observed {
+			if _, err := l.pool.Exec(t.Context(), `UPDATE submissions SET observation = '\x00' WHERE attempt_id = $1 AND number = $2`, id, n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want[id] = tc.want
+	}
+	l.settle(t, m)
+	journal, _ := l.journal(t)
+	for id, slot := range want {
+		if got := journal[id].Task.Items[0].Slots[0]; got != slot {
+			t.Errorf("the slot = %+v, want %+v", got, slot)
+		}
+	}
+}
+
 // A slot whose check is a time of day is written as its own kind, and one with
 // the state of a widget, which learner-model does not know, as a kind not given.
 func TestATimeOfDayIsItsOwnKind(t *testing.T) {

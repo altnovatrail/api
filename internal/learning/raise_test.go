@@ -9,6 +9,9 @@ import (
 	"github.com/altnovatrail/tutor"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/altnovatrail/api/internal/config"
+	"github.com/altnovatrail/api/internal/learning"
 )
 
 // raise asks "More hint" on the attempt for the rung the learner reads, under
@@ -136,8 +139,8 @@ func TestMoreHintRaisesTheRungOfATaskOfAModule(t *testing.T) {
 // any kind gives the line marker, and a call that gives no words still
 // raises the rung, with its fallback text and the outcome. A raised rung speaks
 // of the answer slot of the rung before it, and a wrong answer after it of its
-// own submission's. With no model admitted, platform AI is refused "not
-// admitted" and the rung stays, and an own key gets the fallback text with the
+// own submission's. With no model admitted, on platform AI and on an own
+// key, the attempt goes to the last rung at once, with the simpler case and the
 // outcome.
 func TestMoreHintWithoutTheWork(t *testing.T) {
 	t.Parallel()
@@ -188,16 +191,37 @@ func TestMoreHintWithoutTheWork(t *testing.T) {
 		t.Errorf("More hint with the strokes on a task of taps = %v, %v; want the call with the crop and the line marker", res, err)
 	}
 
-	// No model admitted.
+	// Admitted to word the hint and not to read the work beside it: the call goes without the work, and the rung is the next.
+	hs := &tellers{}
+	o := worldOf(t, gate(t, adultFacts, config.RungAuthor), []learning.Option{learning.WithHintAlone(hs.tell)})
+	ol := o.learner(t)
+	f := o.begin(t, ol, ol.child, "pairs")
+	o.wrongs(t, ol, ol.child, f.GetAttemptId(), trapped)
+	hs.say("Which of the two numbers has more tens?", nil)
+	res, err = o.raise(ol, ol.child, f.GetAttemptId(), 1, sheet(crop(t)), uuid.NewString())
+	if err != nil || f.GetWordsNotAdmitted() || res.GetRung() != 2 || res.GetWords() != "Which of the two numbers has more tens?" || len(hs.last().Crop) != 0 {
+		t.Errorf("More hint with the work where the hint alone is admitted = %v, %v; want rung 2 in the model's words, without the crop", res, err)
+	}
+
+	// No model admitted: no call, and the last rung at once, on either route.
 	n := newWorld(t)
 	nl := n.learner(t)
 	c := n.begin(t, nl, nl.child, "pairs").GetAttemptId()
 	n.wrongs(t, nl, nl.child, c, trapped)
-	_, err = n.raise(nl, nl.child, c, 1, nil, uuid.NewString())
-	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_ADMITTED)
-	if n.raised(t, c) != 0 || n.hint(t, nl, nl.child, c).GetRung().GetRung() != 1 {
-		t.Errorf("the rung after a refusal = %d raised, want it kept", n.raised(t, c))
+	key := uuid.NewString()
+	res, err = n.raise(nl, nl.child, c, 1, nil, key)
+	if err != nil || res.GetRung() != 3 || res.GetWords() != simplerCase || len(res.GetMarks()) != 0 ||
+		res.GetOutcome().GetCause() != v1.Cause_CAUSE_NOT_ADMITTED {
+		t.Errorf("More hint with no model admitted = %v, %v; want the simpler case of rung 3, not admitted", res, err)
 	}
+	if again, err := n.raise(nl, nl.child, c, 1, nil, key); err != nil || again.GetRung() != 3 || again.GetWords() != simplerCase || !again.GetRepeated() {
+		t.Errorf("a repeat with no model admitted = %v, %v; want the words kept", again, err)
+	}
+	if h := n.hint(t, nl, nl.child, c).GetRung(); n.raised(t, c) != 2 || h.GetRung() != 3 || h.GetWords() != simplerCase {
+		t.Errorf("Hint after it = %v with %d rungs raised, want rung 3 and two", h, n.raised(t, c))
+	}
+	_, err = n.raise(nl, nl.child, c, 3, nil, uuid.NewString())
+	refusedAs(t, err, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 	_, err = n.attempts.RaiseRung(nl.ctx, &v1.RaiseRungRequest{ProfileId: nl.child, AttemptId: c, IdempotencyKey: uuid.NewString(),
 		Rung: 1, OwnKey: &v1.OwnKey{Provider: "anthropic", Key: "sk-test"}})
 	refusedAs(t, err, connect.CodeInvalidArgument, v1.Cause_CAUSE_KEY_NOT_FOR_PROFILE)
@@ -205,8 +229,8 @@ func TestMoreHintWithoutTheWork(t *testing.T) {
 	n.wrongs(t, nl, nl.adult, d, []*v1.TappedChoice{tap(1, 1, "five")})
 	res, err = n.attempts.RaiseRung(nl.ctx, &v1.RaiseRungRequest{ProfileId: nl.adult, AttemptId: d, IdempotencyKey: uuid.NewString(),
 		Rung: 1, OwnKey: &v1.OwnKey{Provider: "anthropic", Key: "sk-test"}})
-	if err != nil || res.GetRung() != 2 || res.GetWords() != trapAdvice || res.GetOutcome().GetCause() != v1.Cause_CAUSE_NOT_ADMITTED {
-		t.Errorf("More hint on an own key = %v, %v; want rung 2's fallback text, not admitted", res, err)
+	if err != nil || res.GetRung() != 3 || res.GetWords() != trapAdvice || res.GetOutcome().GetCause() != v1.Cause_CAUSE_NOT_ADMITTED {
+		t.Errorf("More hint on an own key = %v, %v; want rung 3's fallback text of a task with no simpler case, not admitted", res, err)
 	}
 
 	// A closed attempt is closed.

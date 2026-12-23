@@ -78,7 +78,7 @@ func ownSkills(path string, data []byte) []byte {
 
 // counts is the counts of the pool p alone, with no band.
 func counts(p pool) pool {
-	p.band = learnermodel.BandRef{}
+	p.band, p.forAI = learnermodel.BandRef{}, false
 	return p
 }
 
@@ -122,7 +122,7 @@ func factsAt(t *testing.T, facts, rung string) *admission.Gate {
 func TestATaskTheDeploymentDoesNotGiveHoldsNoSkillBack(t *testing.T) {
 	t.Parallel()
 
-	pkg := packagestest.Own(t, "choices")
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Written)
 	pick := closedOn(t, "pick", []string{adding}, learnermodel.VerdictCorrect)
 	want, alone := []string{adding}, pool{tasks: 1, tried: 1, right: 1, solved: 1}
 	for name, tc := range map[string]struct {
@@ -307,7 +307,7 @@ func TestTheModulesPoolsTogetherCountEachTaskOnce(t *testing.T) {
 	t.Parallel()
 
 	s := &Service{admits: gateTutor{noAI(t)}}
-	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", bothSkills)
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Then(packagestest.Written, bothSkills))
 	right := learnermodel.VerdictCorrect
 	both := closedOn(t, "pick", []string{adding, comparing}, right)
 	for name, tc := range map[string]struct {
@@ -358,16 +358,18 @@ func TestASkillWithNoTasksGoesToTheEngineAsPassed(t *testing.T) {
 }
 
 // A skill's state takes of its pool whether its tasks are passed, whether it
-// has none, how many it holds and how many of them are solved, not how many
+// has none and why, how many it holds and how many of them are solved, not how many
 // have a try; a skill with no pool counted keeps them unset, and is not taken
 // for one with no tasks.
 func TestASkillsStateTakesWhatItsPoolSays(t *testing.T) {
 	t.Parallel()
 
-	pass := passing{comparing: {tasks: 3, tried: 3, right: 2, solved: 1}, adding: {}, "example/choices/skill/halving": {tasks: 2, tried: 1}}
+	pass := passing{comparing: {tasks: 3, tried: 3, right: 2, solved: 1}, adding: {}, "example/choices/skill/halving": {tasks: 2, tried: 1},
+		"example/choices/skill/sharing": {forAI: true}}
 	for skill, want := range map[string]*v1.SkillState{
 		comparing:                       {TasksPassed: true, PoolTasks: 3, SolvedTasks: 1},
-		adding:                          {NoTasks: true},
+		adding:                          {NoTasks: true, NoTasksReason: v1.NoTasksReason_NO_TASKS_REASON_NONE_FITS},
+		"example/choices/skill/sharing": {NoTasks: true, NoTasksReason: v1.NoTasksReason_NO_TASKS_REASON_NEEDS_AI},
 		"example/choices/skill/halving": {PoolTasks: 2},
 		"example/choices/skill/unknown": {},
 	} {

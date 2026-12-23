@@ -159,14 +159,29 @@ func firstTriesOf(closed []store.ClosedAttempt, graphs learnermodel.Graphs) firs
 // attempt before the one that solved it, so neither count gives the other.
 // band is the highest band of the skill's tasks that suit the learner,
 // whichever route to AI reads them: the pool's highest, or above it where a
-// task only an own key gives stands higher.
+// task only an own key gives stands higher. forAI says a task that suits the
+// learner is left out of the pool only for AI that is not admitted.
 type pool struct {
 	tasks, tried, right, solved int32
 	band                        learnermodel.BandRef
+	forAI                       bool
 }
 
 // empty says whether the skill has no tasks: the pool holds none.
 func (p pool) empty() bool { return p.tasks == 0 }
+
+// reason is why the skill has no tasks: only AI, which is not admitted for the
+// learner, can check those that suit them, or none suits them; unspecified while
+// it has tasks.
+func (p pool) reason() v1.NoTasksReason {
+	switch {
+	case !p.empty():
+		return v1.NoTasksReason_NO_TASKS_REASON_UNSPECIFIED
+	case p.forAI:
+		return v1.NoTasksReason_NO_TASKS_REASON_NEEDS_AI
+	}
+	return v1.NoTasksReason_NO_TASKS_REASON_NONE_FITS
+}
 
 // done says whether the skill's tasks are all done: the learner solved each
 // task of the pool. An empty pool is not done.
@@ -198,7 +213,7 @@ func (p passing) issues(last map[string]engine.SkillIssue) {
 }
 
 // state sets, in the state of the skill of the full ID, what its pool says of
-// its tasks: whether they are passed, whether it has none, how many the pool
+// its tasks: whether they are passed, whether it has none and why, how many the pool
 // holds and how many of them the learner solved. A skill with no pool counted
 // keeps them unset.
 func (p passing) state(skill string, state *v1.SkillState) {
@@ -206,7 +221,7 @@ func (p passing) state(skill string, state *v1.SkillState) {
 	if !ok {
 		return
 	}
-	state.TasksPassed, state.NoTasks = c.passed(), c.empty()
+	state.TasksPassed, state.NoTasks, state.NoTasksReason = c.passed(), c.empty(), c.reason()
 	state.PoolTasks, state.SolvedTasks = c.tasks, c.solved
 }
 
@@ -300,7 +315,7 @@ func (s *Service) passedBefore(current []*modulepackage.Package, category format
 // and at more than half of them the try got the skill right, and it has no
 // tasks when the pool is empty. Of the same pool it counts the tasks the
 // learner solved, each once. A task the deployment gives is one that suits the
-// learner and that AI admitted for the category on platform AI may check, the
+// learner and that a tap answers, or AI admitted for the category on platform AI may check, the
 // quota and the platform's limit aside, so that neither comes and goes with a
 // day: a task the learner can never be given keeps no skill from passing by
 // the others. The pool's band is the highest of the tasks that suit the
@@ -356,6 +371,8 @@ func (s *Service) pools(current []*modulepackage.Package, category formatv0.AgeC
 						solved = true
 					}
 					pooled = true
+				} else if forAI(pkg, task, category) {
+					c.forAI = true
 				}
 				out[skill] = c
 			}

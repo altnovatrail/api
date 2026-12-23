@@ -15,6 +15,7 @@ package learning
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -106,6 +107,9 @@ type Service struct {
 	// chosen sees each input the engine chooses on and what it chose, nil but in
 	// a test.
 	chosen func(engine.Input, engine.Choice)
+	// optioned holds, of each task read by tapped, whether its every attempt
+	// shows answer options.
+	optioned *sync.Map
 }
 
 // Option sets what a Service runs on: for the tests, and the dev mode's stub.
@@ -214,7 +218,7 @@ func (g gateTutor) WriteLetter(ctx context.Context, r tutor.LetterRequest, _ str
 // of learner-model, which the mark of the learner model's cache names, or of
 // engine, which every choice keeps.
 func New(set *packages.Set, gate *admission.Gate, opts ...Option) (*Service, error) {
-	s := &Service{set: set, reader: gateTutor{gate}, teller: gateTutor{gate}, praiser: gateTutor{gate},
+	s := &Service{set: set, optioned: &sync.Map{}, reader: gateTutor{gate}, teller: gateTutor{gate}, praiser: gateTutor{gate},
 		admits: gateTutor{gate},
 		finder: gateTutor{gate}, paper: gateTutor{gate}, paperWords: gateTutor{gate}, drawer: gateTutor{gate}, letters: gateTutor{gate}, texts: legal.Spec(), now: time.Now, moduleKit: version.ModuleKit(),
 		engine: version.Engine(), goingFor: config.DefaultRequestTimeout,

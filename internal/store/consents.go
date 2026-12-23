@@ -54,13 +54,13 @@ func ConsentFor(ctx context.Context, tx pgx.Tx, accountID, consentID string) (Co
 func CreateChildProfile(ctx context.Context, tx pgx.Tx, accountID string, c Consent, p Profile) (Profile, error) {
 	created, err := scanProfile(tx.QueryRow(ctx, `INSERT INTO profiles (account_id, owner, pseudonym, avatar,
 			age_category, country, age_stated_on, voicing_enabled, voicing_speed, interface_language, grade, hint_mode,
-			active_on)
-		SELECT $1, false, $2, $3, age_category, country, (requested_at AT TIME ZONE 'UTC')::date, $4, $5, $6, $7, $9,
+			answer_by_tap, active_on)
+		SELECT $1, false, $2, $3, age_category, country, (requested_at AT TIME ZONE 'UTC')::date, $4, $5, $6, $7, $9, $10,
 			(now() AT TIME ZONE 'UTC')::date
 		FROM consents WHERE id = $8
 		RETURNING `+profileColumns,
 		accountID, p.Pseudonym, p.Avatar, p.VoicingEnabled, p.VoicingSpeed, p.InterfaceLanguage,
-		p.Grade, c.ID, hintModeOr(p.HintMode)))
+		p.Grade, c.ID, hintModeOr(p.HintMode), p.AnswerByTap))
 	if err != nil {
 		return Profile{}, fmt.Errorf("store: create the child's profile: %w", err)
 	}

@@ -208,6 +208,34 @@ func TestTheVoicingAloneIsSetFromATask(t *testing.T) {
 	}
 }
 
+// An answer by a tap alone is off on a new profile; an adult turns it on on the
+// profile's page, an owner's and a child's, and a change that does not name it
+// leaves it.
+func TestAnAdultSetsTheAnswerByATap(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.allow(t, "US")
+	ctx := w.owner(t, "uid-owner")
+	owner := w.ownerProfile(t, ctx)
+	for _, profile := range []string{owner.GetProfileId(), w.childOf(t, ctx, "key-tap", 8)} {
+		for _, step := range []struct {
+			settings *v1.ProfileSettings
+			want     bool
+		}{
+			{&v1.ProfileSettings{Avatar: ptr("fox")}, false},
+			{&v1.ProfileSettings{AnswerByTap: ptr(true)}, true},
+			{&v1.ProfileSettings{Avatar: ptr("owl")}, true},
+			{&v1.ProfileSettings{AnswerByTap: ptr(false)}, false},
+		} {
+			got, err := w.client.UpdateProfile(ctx, &v1.UpdateProfileRequest{ProfileId: profile, Settings: step.settings})
+			if err != nil || got.GetProfile().GetAnswerByTap() != step.want {
+				t.Errorf("UpdateProfile of %v = %v, %v; want the answer by a tap %v", step.settings, got, err, step.want)
+			}
+		}
+	}
+}
+
 func TestTheHintModeAloneIsSetFromTheMenu(t *testing.T) {
 	t.Parallel()
 

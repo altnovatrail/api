@@ -113,7 +113,7 @@ func (s *Service) choose(ctx context.Context, tx pgx.Tx, profileID string, categ
 			return nil, err
 		}
 	}
-	// The AI closed to a new task leaves the pool of the tasks a tap checks.
+	// The AI closed to a new task leaves the pool of the tasks a tap answers.
 	admitted, closed, err := s.aiClosed(ctx, tx, profileID, category, ownKey, now)
 	if err != nil {
 		return nil, err
@@ -311,11 +311,12 @@ func (s *Service) candidates(pkg *modulepackage.Package, graph learnermodel.Grap
 
 // begins says whether this code begins the task of pkg for a learner of
 // category now, by the own key of ownKey when it names a provider, as a
-// beginning by that route would: one that suits the learner and that AI may
-// check, and, while the AI is closed to a new task, only one a tap checks. The
+// beginning by that route would: one that suits the learner and that a tap
+// answers or AI may check, and, while the AI is closed to a new task, only one
+// a tap answers. The
 // pool, the lessons and the open runs the engine gets all go by it.
 func (s *Service) begins(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory, ownKey string, aiOpen bool) bool {
-	return packages.Suits(pkg, task, category) && s.admitted(task, category, ownKey) && (aiOpen || byTap(task))
+	return packages.Suits(pkg, task, category) && s.admitted(pkg, task, category, ownKey) && (aiOpen || s.tapped(pkg, task))
 }
 
 // forAI says whether a task that does not begin is left out only for AI that is

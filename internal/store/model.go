@@ -96,8 +96,8 @@ func WriteSkillState(ctx context.Context, tx pgx.Tx, profileID string, s SkillSt
 // techniques given on request, whether a hint asked for gave the
 // task's leading question, how many times "explain differently" was asked for,
 // how many rungs "More hint" raised,
-// whether the solution of its task reached the device before it began, and the
-// answers of its submissions, in order.
+// whether the solution of its task reached the device before it began, and its
+// submissions, in order.
 type Owed struct {
 	ID                  string
 	PackageDigest       string
@@ -112,7 +112,10 @@ type Owed struct {
 	ExplainedAgain      int
 	RungsRaised         int
 	SolutionSeenBefore  bool
-	Answers             [][]byte
+	// Answers is the answers of the submissions, and Observed says of each whether
+	// it keeps an observation of what AI read.
+	Answers  [][]byte
+	Observed []bool
 }
 
 // givesEvidence is the attempts a of a module that give evidence: closed
@@ -145,7 +148,9 @@ func OwedAttempts(ctx context.Context, tx pgx.Tx, profileID string, digests []st
 				AND p.task_id = a.task_id AND p.close_reason IN ('correct', 'solution_shown')
 				AND p.closed_at <= a.started_at),
 			ARRAY(SELECT s.answer FROM submissions s WHERE s.profile_id = a.profile_id AND s.attempt_id = a.id
-				ORDER BY s.number)
+				ORDER BY s.number),
+			ARRAY(SELECT s.observation IS NOT NULL FROM submissions s WHERE s.profile_id = a.profile_id
+				AND s.attempt_id = a.id ORDER BY s.number)
 		FROM attempts a WHERE a.profile_id = $1 AND `+owedWhere("$2")+` ORDER BY a.closed_at, a.id`, profileID, digests)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the attempts that owe evidence: %w", err)
@@ -154,7 +159,7 @@ func OwedAttempts(ctx context.Context, tx pgx.Tx, profileID string, digests []st
 		var o Owed
 		err := row.Scan(&o.ID, &o.PackageDigest, &o.ModuleID, &o.TaskID, &o.Instance, &o.CloseReason, &o.WrongAnswers,
 			&o.LastActionAt, &o.RequestedTechniques, &o.LeadingQuestion, &o.ExplainedAgain, &o.RungsRaised, &o.SolutionSeenBefore,
-			&o.Answers)
+			&o.Answers, &o.Observed)
 		return o, err
 	})
 	if err != nil {

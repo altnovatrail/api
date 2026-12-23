@@ -84,7 +84,7 @@ func TestTheResultOnASkillIsOfItsItems(t *testing.T) {
 func TestThePoolIsWhatABeginningTakes(t *testing.T) {
 	t.Parallel()
 
-	pkg := packagestest.Own(t, "choices")
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Written)
 	g := noAI(t)
 	s := &Service{admits: gateTutor{g}}
 	m, narrowed, err := s.candidates(pkg, learnermodel.Graph{}, formatv0.AgeCategoryUnder13, "", true)
@@ -126,7 +126,7 @@ func TestThePoolIsWhatABeginningTakes(t *testing.T) {
 func TestThePoolGoesByTheRoute(t *testing.T) {
 	t.Parallel()
 
-	pkg := packagestest.Own(t, "choices")
+	pkg := packagestest.OwnEdited(t, "choices", "1.0.0", packagestest.Written)
 	for _, tc := range []struct {
 		rung     string
 		ownKey   string

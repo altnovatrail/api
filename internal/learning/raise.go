@@ -23,9 +23,14 @@ import (
 // module words it by one call of AI, as GetRungWords does, with the work of the
 // last submission when the request sends it, and then with the line marker
 // under "Show where", between two transactions (rpc.Across); on platform AI a
-// deployment that admits no model, or a quota that does not hold the call,
-// refuses, and the rung stays. A call that gives no words still raises the
-// rung, with its fallback text and the outcome. A repeat under the key gets the
+// quota that does not hold the call refuses, and the rung stays. A call that
+// gives no words still raises the rung, with its fallback text and the outcome.
+// Where no model may word it, on either route — none is admitted, or the
+// account's tariff has no caps on platform AI —, no call is made, and
+// the attempt goes to the last rung at once, with its fallback text, the
+// simpler case, and that outcome: without AI the rungs between say again what
+// the learner reads. A work that no model is admitted to read beside the words
+// stays out of the call. A repeat under the key gets the
 // words the attempt keeps, with no AI and no marks.
 func (a *AttemptService) RaiseRung(ctx context.Context, req *v1.RaiseRungRequest) (*v1.RaiseRungResponse, error) {
 	s := a.s
@@ -67,24 +72,36 @@ func (a *AttemptService) RaiseRung(ctx context.Context, req *v1.RaiseRungRequest
 	act := s.debugged(ctx, v1.DebugActionKind_DEBUG_ACTION_KIND_WORDS, attemptID)
 	defer act.End()
 	route := routeOf(act, category, req.GetOwnKey())
-	admitted := s.teller.Words(known && req.GetWork() != nil, category, req.GetOwnKey().GetProvider())
+	withWork := known && req.GetWork() != nil
+	admitted := s.teller.Words(withWork, category, req.GetOwnKey().GetProvider())
+	if withWork && !admitted {
+		withWork = false
+		admitted = s.teller.Words(false, category, req.GetOwnKey().GetProvider())
+	}
 	prepare := func(tx pgx.Tx) (telling, error) {
 		h, err := s.holdAny(ctx, tx, profileID, attemptID, s.clock())
 		if err != nil {
 			return telling{}, err
 		}
-		t, err := s.raiseAsked(ctx, tx, h, req, route, admitted)
+		t, err := s.raiseAsked(ctx, tx, h, req, route, admitted, withWork)
 		if err == nil {
 			t.day, err = s.familyDay(ctx, tx, route, req.ClockOffsetMinutes)
 		}
 		if err == nil && admitted {
 			t.reserve, err = s.reserveFor(ctx, tx, profileID, route, wordsCall(t), t.day)
 		}
-		if err == nil && t.reserve.refused != nil {
-			// No call goes without the reserve, and the rung stays.
-			err = refusal(ctx, t.reserve.refused)
+		switch refused := t.reserve.refused; {
+		case err != nil || refused == nil:
+			return t, err
+		case refused.GetCause() == v1.Cause_CAUSE_NOT_ADMITTED:
+			// No next day opens a tariff with no caps: the last rung, with no call,
+			// as where no model is admitted.
+			last, err := s.raiseAsked(ctx, tx, h, req, route, false, false)
+			last.day, last.reserve = t.day, t.reserve
+			return last, err
 		}
-		return t, err
+		// No call goes without the reserve, and the rung stays.
+		return t, refusal(ctx, t.reserve.refused)
 	}
 	var answer *v1.RaiseRungResponse
 	switch {
@@ -99,22 +116,12 @@ func (a *AttemptService) RaiseRung(ctx context.Context, req *v1.RaiseRungRequest
 				return s.raiseTold(ctx, tx, profileID, t)
 			},
 		})
-	case req.GetOwnKey() == nil:
-		// On platform AI no call goes without the admission, and the rung stays.
-		answer, err = rpc.Once(ctx, s.db, key, req, func(tx pgx.Tx, _ string) (*v1.RaiseRungResponse, store.KeyTarget, error) {
-			if _, err := prepare(tx); err != nil {
-				return nil, store.KeyTarget{}, err
-			}
-			return nil, store.KeyTarget{}, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_ADMITTED)
-		})
 	default:
-		// On the own key it is an outcome: the rung is raised, with its fallback text.
 		answer, err = rpc.Once(ctx, s.db, key, req, func(tx pgx.Tx, _ string) (*v1.RaiseRungResponse, store.KeyTarget, error) {
 			t, err := prepare(tx)
 			if err != nil {
 				return nil, store.KeyTarget{}, err
 			}
-			t.answer = tutor.WordsAnswer{Outcome: tutor.Outcome{Kind: tutor.NotAdmitted}}
 			return s.raiseTold(ctx, tx, profileID, t)
 		})
 	}
@@ -147,19 +154,27 @@ func raisable(ctx context.Context, h held, named int32, last int) (int, error) {
 
 // raiseAsked checks "More hint" on the attempt h of a task of a module before
 // anything is called (raisable), and the work of the last submission, the
-// strokes on the sheet of a task of any kind, as its crop. The next rung speaks of the answer slot of the
-// rung before it. When the words are admitted, it gives their call.
-func (s *Service) raiseAsked(ctx context.Context, tx pgx.Tx, h held, req *v1.RaiseRungRequest, route tutor.Route, admitted bool) (telling, error) {
+// strokes on the sheet of a task of any kind, as its crop. The next rung, the last
+// when the words are not admitted, speaks of the answer slot of the rung before
+// it. When the words are admitted, it gives their call, with the crop when
+// withWork; when not, the answer "not admitted" that takes its place.
+func (s *Service) raiseAsked(ctx context.Context, tx pgx.Tx, h held, req *v1.RaiseRungRequest, route tutor.Route, admitted, withWork bool) (telling, error) {
 	rung, err := raisable(ctx, h, req.GetRung(), lastRung)
 	t := telling{h: h, rung: rung + 1, wrong: h.row.WrongAnswers, raised: h.row.RungsRaised}
 	if err != nil {
 		return t, err
+	}
+	if !admitted {
+		t.rung, t.answer = lastRung, tutor.WordsAnswer{Outcome: tutor.Outcome{Kind: tutor.NotAdmitted}}
 	}
 	var crop []byte
 	if work := req.GetWork(); work != nil {
 		if crop = work.GetSheet().GetCrop(); !cropTaken(crop) {
 			return t, rpc.Malformed("work")
 		}
+	}
+	if !withWork {
+		crop = nil
 	}
 	if t.at, err = spotOf(ctx, tx, req.GetProfileId(), h, rung); err != nil || !admitted {
 		return t, err
@@ -180,7 +195,7 @@ func (s *Service) raiseTold(ctx context.Context, tx pgx.Tx, profileID string, t 
 			return nil, store.KeyTarget{}, err
 		}
 	}
-	if err := store.RaiseRung(ctx, tx, profileID, t.h.row.ID); err != nil {
+	if err := store.RaiseRung(ctx, tx, profileID, t.h.row.ID, t.rung-rungOf(t.h.row)); err != nil {
 		return nil, store.KeyTarget{}, err
 	}
 	var answer *v1.RaiseRungResponse
@@ -225,7 +240,7 @@ func (s *Service) paperRaise(ctx context.Context, req *v1.RaiseRungRequest, key 
 		if _, err := raisable(ctx, h, req.GetRung(), ladderLast(check)); err != nil {
 			return nil, target, err
 		}
-		if err := store.RaiseRung(ctx, tx, profileID, h.row.ID); err != nil {
+		if err := store.RaiseRung(ctx, tx, profileID, h.row.ID, 1); err != nil {
 			return nil, target, err
 		}
 		h.row.RungsRaised++

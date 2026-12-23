@@ -80,7 +80,7 @@ const expected quota.Micro = 20_000
 // admitted for every learner, where every call costs the price expected.
 func newQuotaWorld(t *testing.T, ts *tellers, rs *readers) *world {
 	t.Helper()
-	return worldOf(t, gate(t, adultFacts, config.RungAuthor), []learning.Option{learning.WithWords(ts.tell),
+	return writtenWorld(t, gate(t, adultFacts, config.RungAuthor), []learning.Option{learning.WithWords(ts.tell),
 		learning.WithReader(rs.read), learning.WithPrice(func(tutor.Call, tutor.Route) tutor.CallPrice {
 			return tutor.CallPrice{ExpectedUSD: expected.Dollars(), Expected: true}
 		})})
@@ -384,11 +384,21 @@ func TestAnOwnKeyARepeatAndNoTariff(t *testing.T) {
 	}
 
 	w.exec(t, `UPDATE accounts SET tariff = NULL WHERE id = $1`, l.accountID)
-	c := w.begin(t, l, l.child, "pairs").GetAttemptId()
+	start := w.begin(t, l, l.child, "pairs")
+	c := start.GetAttemptId()
+	if !start.GetWordsNotAdmitted() || !w.startOf(t, l, l.child, c, "").GetWordsNotAdmitted() {
+		t.Error("the words are open to an account with no tariff")
+	}
 	w.wrongs(t, l, l.child, c, trapped)
 	words, err := w.rungWords(l, l.child, c, 1)
 	if err != nil || words.GetOutcome().GetCause() != v1.Cause_CAUSE_NOT_ADMITTED || words.GetOutcome().GetNextFamilyDay() != nil {
 		t.Errorf("the words of an account with no tariff = %v (%v); want not admitted", words, err)
+	}
+	// "More hint" gives the last rung at once, as where no model is admitted.
+	calls := ts.count()
+	last, err := w.raise(l, l.child, c, 1, nil, uuid.NewString())
+	if err != nil || last.GetRung() != 3 || last.GetWords() == "" || last.GetOutcome().GetCause() != v1.Cause_CAUSE_NOT_ADMITTED || ts.count() != calls {
+		t.Errorf("More hint of an account with no tariff = %v (%v); want the last rung, not admitted, and no call", last, err)
 	}
 	if !strings.Contains(w.log.String(), `"quota_cap":"tariff"`) {
 		t.Error("the log does not say the tariff had no caps")
@@ -414,7 +424,7 @@ func TestTheTariffOfDevCheckIsClosedDeployed(t *testing.T) {
 		if !deployed {
 			opts = append(opts, learning.OffDeployment())
 		}
-		w := worldOf(t, gate(t, adultFacts, config.RungAuthor), opts)
+		w := writtenWorld(t, gate(t, adultFacts, config.RungAuthor), opts)
 		l := w.learner(t)
 		w.exec(t, `UPDATE accounts SET tariff = $2 WHERE id = $1`, l.accountID, quota.DevCheck)
 		ts.give(tutor.WordsAnswer{Question: "Which of the two numbers has more tens?", Outcome: tutor.Outcome{Kind: tutor.Answered,
@@ -520,7 +530,8 @@ func TestARunWhoseNextSegmentDoesNotBeginWaits(t *testing.T) {
 		}
 		return data
 	}
-	handwritten, withdrawn := packagestest.OwnEdited(t, "choices", "1.1.0", edit), packagestest.OwnEdited(t, "choices", "1.0.5", edit)
+	handwritten, withdrawn := packagestest.OwnEdited(t, "choices", "1.1.0", packagestest.Then(packagestest.Written, edit)),
+		packagestest.OwnEdited(t, "choices", "1.0.5", packagestest.Then(packagestest.Written, edit))
 	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: handwritten, Release: "v0.2.0"},
 		packagestest.Entry{Pkg: withdrawn, Release: "v0.1.0", Withdrawn: "wrong_key"}), gate(t, adultFacts, config.RungAuthor), nil)
 	w.current, w.earlier, w.connected = handwritten, withdrawn, []string{module}
@@ -644,7 +655,7 @@ func TestAnOwnKeyChoosesByItsRoute(t *testing.T) {
 	built(t)
 	// basics on a sheet of a tap, then of handwriting; grown, the adult's other
 	// lesson, of handwriting, so that no new lesson begins on platform AI closed.
-	handwritten := packagestest.OwnEdited(t, "choices", "1.1.0", func(path string, data []byte) []byte {
+	handwritten := packagestest.OwnEdited(t, "choices", "1.1.0", packagestest.Then(packagestest.Written, func(path string, data []byte) []byte {
 		switch path {
 		case "lessons/basics.yaml":
 			return bytes.Replace(data, []byte("task: pairs"), []byte("task: apples"), 1)
@@ -653,7 +664,7 @@ func TestAnOwnKeyChoosesByItsRoute(t *testing.T) {
 			return bytes.Replace(data, []byte("task: grown-ups"), []byte("task: apples"), 1)
 		}
 		return data
-	})
+	}))
 	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: handwritten, Release: "v0.2.0"}), gate(t, adultFacts, config.RungAuthor), nil)
 	w.current, w.connected = handwritten, []string{module}
 	l := w.learner(t)
