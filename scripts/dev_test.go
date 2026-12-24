@@ -599,6 +599,21 @@ func TestALocalRunTakesProductionsListOfModules(t *testing.T) {
 			t.Errorf("%s: listed = %q, %q, %v; want %q", tc.name, stdout, stderr, err, tc.want)
 		}
 	}
+	// A new profile starts with the modules of the list listed exports, unless
+	// the run names its own.
+	show = ` && bash -c 'printf %s "${API_NEW_PROFILE_MODULES-unset}"'`
+	for _, tc := range []struct {
+		name, set, want string
+	}{
+		{"nothing set", "unset API_CATALOG_MODULES API_NEW_PROFILE_MODULES", "novatrail/check-board,novatrail/olympiad-tasks-1"},
+		{"a new profile's modules set empty", "unset API_CATALOG_MODULES && export API_NEW_PROFILE_MODULES=", ""},
+		{"a list set", "unset API_NEW_PROFILE_MODULES && export API_CATALOG_MODULES=novatrail/olympiad-tasks-1", "unset"},
+	} {
+		stdout, stderr, err := bash(t, nil, tc.set+` && listed "`+fewer+`"`+show)
+		if err != nil || stdout != tc.want {
+			t.Errorf("%s: the modules of a new profile = %q, %q, %v; want %q", tc.name, stdout, stderr, err, tc.want)
+		}
+	}
 	broken := write("broken.json", "not JSON")
 	if _, stderr, err := bash(t, nil, `unset API_CATALOG_MODULES && listed "`+broken+`"`); err == nil || !strings.Contains(stderr, "is not one of modules") {
 		t.Errorf("listed of an index that is not JSON = %q, %v; want it stopped", stderr, err)

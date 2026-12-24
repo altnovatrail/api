@@ -103,6 +103,8 @@ type Serve struct {
 	Admission Admission
 	// Catalog is the deployment's list of modules, nil for the whole index.
 	Catalog []string
+	// NewProfile is the modules a new profile starts with, nil for none.
+	NewProfile []string
 }
 
 // ServeFrom reads what serve opens from a set of KEY=VALUE strings, as
@@ -140,7 +142,7 @@ func ServeFrom(environ []string, cfg *Config) (*Serve, error) {
 		problems = append(problems, err)
 	}
 	serve.Admission = admission
-	if serve.Catalog, err = catalogModules(env); err != nil {
+	if serve.Catalog, serve.NewProfile, err = moduleLists(env); err != nil {
 		problems = append(problems, err)
 	}
 	if serve.Agreements, err = AgreementsFrom(environ); err != nil {

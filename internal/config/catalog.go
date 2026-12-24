@@ -11,24 +11,34 @@ import (
 // empty, the catalog gives the whole pinned index. On novatrail, infra sets it.
 const VarCatalogModules = "API_CATALOG_MODULES"
 
+// VarNewProfileModules is the modules a new profile starts with: the IDs of the
+// modules connected to it as it is made, each that suits its learner, separated
+// by commas. Unset or empty, a new profile has none connected. On novatrail,
+// infra sets it.
+const VarNewProfileModules = "API_NEW_PROFILE_MODULES"
+
 func init() {
 	declared[VarCatalogModules] = struct{}{}
+	declared[VarNewProfileModules] = struct{}{}
 }
 
-// Catalog is what api check reads of the deployment's list of modules.
+// Catalog is what api check reads of the deployment's lists of modules.
 type Catalog struct {
-	// Modules is each ID of the list, in its order, or nil when the variable is
-	// unset or empty: the whole index.
+	// Modules is each ID of the catalog's list, in its order, or nil when the
+	// variable is unset or empty: the whole index.
 	Modules []string
+	// NewProfile is each ID of the list of a new profile's modules, in its order,
+	// or nil when the variable is unset or empty: none.
+	NewProfile []string
 	// PackagesDir is the absolute path of the folder of the packages, whose
-	// index the list is checked against; empty with no list.
+	// index the lists are checked against; empty with no list.
 	PackagesDir string
 	// PackagesLocal reads that folder by the pin it holds: VarPackagesLocal.
 	PackagesLocal bool
 }
 
-// CatalogFrom reads the deployment's list of modules from a set of KEY=VALUE
-// strings, with the folder of the packages whose index the caller checks it
+// CatalogFrom reads the deployment's lists of modules from a set of KEY=VALUE
+// strings, with the folder of the packages whose index the caller checks them
 // against: whether the pinned index holds each ID is no matter of the
 // variables. With no list the folder is neither read nor checked.
 func CatalogFrom(environ []string) (Catalog, error) {
@@ -39,22 +49,40 @@ func CatalogFrom(environ []string) (Catalog, error) {
 	if err != nil {
 		return Catalog{}, err
 	}
-	modules, err := catalogModules(env)
-	if err != nil || modules == nil {
+	modules, newProfile, err := moduleLists(env)
+	if err != nil || modules == nil && newProfile == nil {
 		return Catalog{}, err
 	}
 	dir, err := packagesDir(env)
 	if err != nil {
 		return Catalog{}, err
 	}
-	return Catalog{Modules: modules, PackagesDir: dir, PackagesLocal: local}, nil
+	return Catalog{Modules: modules, NewProfile: newProfile, PackagesDir: dir, PackagesLocal: local}, nil
 }
 
-// catalogModules is the list env names, nil when it names none. The list is
-// refused when it has an empty ID or names one twice: each would be a
-// typo, and a typo hides a module without a word.
-func catalogModules(env environment) ([]string, error) {
-	list, set := env[VarCatalogModules]
+// moduleLists is the catalog's list and the list of a new profile's modules. A
+// module of the second that the first leaves out is refused: the catalog would
+// not give it, so no profile would ever get it.
+func moduleLists(env environment) (catalog, newProfile []string, err error) {
+	if catalog, err = moduleList(env, VarCatalogModules); err != nil {
+		return nil, nil, err
+	}
+	if newProfile, err = moduleList(env, VarNewProfileModules); err != nil {
+		return nil, nil, err
+	}
+	for _, id := range newProfile {
+		if catalog != nil && !slices.Contains(catalog, id) {
+			return nil, nil, fmt.Errorf("%w: %s names %q, which %s leaves out", ErrInvalid, VarNewProfileModules, id, VarCatalogModules)
+		}
+	}
+	return catalog, newProfile, nil
+}
+
+// moduleList is the list the variable name holds in env, nil when it holds
+// none. The list is refused when it has an empty ID or names one twice: each
+// would be a typo, and a typo leaves a module out without a word.
+func moduleList(env environment, name string) ([]string, error) {
+	list, set := env[name]
 	if !set {
 		return nil, nil
 	}
@@ -62,10 +90,10 @@ func catalogModules(env environment) ([]string, error) {
 	for id := range strings.SplitSeq(list, ",") {
 		id = strings.TrimSpace(id)
 		if id == "" {
-			return nil, fmt.Errorf("%w: %s must list module IDs separated by commas, got %q", ErrInvalid, VarCatalogModules, list)
+			return nil, fmt.Errorf("%w: %s must list module IDs separated by commas, got %q", ErrInvalid, name, list)
 		}
 		if slices.Contains(ids, id) {
-			return nil, fmt.Errorf("%w: %s names %q twice", ErrInvalid, VarCatalogModules, id)
+			return nil, fmt.Errorf("%w: %s names %q twice", ErrInvalid, name, id)
 		}
 		ids = append(ids, id)
 	}

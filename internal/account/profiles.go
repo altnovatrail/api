@@ -6,6 +6,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
+	"github.com/altnovatrail/spec/types/formatv0"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/altnovatrail/api/internal/rpc"
@@ -21,7 +22,8 @@ var errCountry = errors.New("account: the country is not accepted")
 var errAdultSets = errors.New("account: an adult sets this of a child's profile")
 
 // CreateOwnerProfile creates the owner's profile, of the category adult by the
-// owner's statement, with its consent, and its tuple before the COMMIT. A
+// owner's statement, with its consent and the modules a new profile starts with,
+// and its tuple before the COMMIT. A
 // profile of the owner there already comes before the country, so that a repeat
 // is told it is there.
 func (s *Service) CreateOwnerProfile(ctx context.Context, req *v1.CreateOwnerProfileRequest) (*v1.CreateOwnerProfileResponse, error) {
@@ -44,6 +46,9 @@ func (s *Service) CreateOwnerProfile(ctx context.Context, req *v1.CreateOwnerPro
 		if err != nil {
 			return err
 		}
+		if err := s.connectNew(ctx, tx, created); err != nil {
+			return err
+		}
 		if p, err = store.ProfileWithConsent(ctx, tx, caller.AccountID, created.ID); err != nil {
 			return err
 		}
@@ -53,6 +58,22 @@ func (s *Service) CreateOwnerProfile(ctx context.Context, req *v1.CreateOwnerPro
 		return nil, refusedProfile(ctx, err)
 	}
 	return &v1.CreateOwnerProfileResponse{Profile: s.profile(p)}, nil
+}
+
+// connectNew connects to p, a profile made in tx, the modules a new profile
+// starts with, each that the catalog gives its learner. They are connected at
+// one time, so the profile has them in the order of their IDs. From then on they
+// are as any module connected: the learner may disconnect each.
+func (s *Service) connectNew(ctx context.Context, tx pgx.Tx, p store.Profile) error {
+	for _, id := range s.newProfile {
+		if _, ok := s.offers.OfferedFor(id, formatv0.AgeCategory(p.AgeCategory)); !ok {
+			continue
+		}
+		if err := store.ConnectModule(ctx, tx, p.ID, string(id)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // UpdateProfile changes the settings sent, and leaves the others. The checks

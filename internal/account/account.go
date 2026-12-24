@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
+	"github.com/altnovatrail/spec/types/formatv0"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/altnovatrail/api/internal/authz"
@@ -35,6 +37,9 @@ type Service struct {
 	export  *export.Exporter
 	ownKeys OwnKeys
 	goals   Goals
+	// offers and newProfile are the modules a new profile starts with.
+	offers     Offers
+	newProfile []formatv0.ModuleID
 	// unlimitedChecks lifts the limit of the checks of a key.
 	unlimitedChecks bool
 	// offDeployment says api runs off a deployment, where alone a tariff of the
@@ -78,6 +83,19 @@ type Goals interface {
 // WithGoals is what sets the goals for the tutor and checks their ends; with
 // none, SetGoal is refused unimplemented and GetAccount checks no end.
 func WithGoals(g Goals) Option { return func(s *Service) { s.goals = g } }
+
+// Offers says which modules the catalog gives a learner of an age category:
+// packages.Set.
+type Offers interface {
+	OfferedFor(id formatv0.ModuleID, category formatv0.AgeCategory) (*modulepackage.Package, bool)
+}
+
+// WithNewProfileModules is the modules a new profile starts with: those of ids
+// that offers gives its learner; with none, a new profile has no module
+// connected.
+func WithNewProfileModules(offers Offers, ids []formatv0.ModuleID) Option {
+	return func(s *Service) { s.offers, s.newProfile = offers, ids }
+}
 
 // OffDeployment says api runs off a deployment, as serve does on the dev
 // projects: a tariff of the dev projects alone has its caps there alone

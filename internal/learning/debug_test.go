@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -37,6 +38,17 @@ var paperCalls = []tutor.Call{tutor.CallFinding, tutor.CallStatement, tutor.Call
 
 // listModel is the model of the list the stub records a call of a module by.
 var listModel = admission.Model{Provider: "anthropic", ID: "claude-haiku-5-5", Effort: "medium"}
+
+// chosenModel is the model of the debug mode's choice, the catalog's Sonnet: its
+// version is tutor's.
+var chosenModel = func() string {
+	for _, m := range debug.Models() {
+		if strings.HasPrefix(m.GetId(), "claude-sonnet-") {
+			return m.GetId()
+		}
+	}
+	panic("the catalog has no Sonnet")
+}()
 
 // recorded records the call c of the stub's method on the route r, by readers
 // models, each with its place, or by one with none.
@@ -137,7 +149,7 @@ func TestTheDebugModeRecordsATaskFromPaper(t *testing.T) {
 	w := worldOf(t, g, []learning.Option{learning.WithTutor(&debugStub{Stub: tutorstub.New(g), t: t}), learning.WithDebug(store)})
 	l := w.learner(t)
 	if _, err := store.SetChoice(l.accountID, &v1.DebugChoice{
-		First: &v1.DebugModelChoice{Model: "claude-sonnet-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_LOW},
+		First: &v1.DebugModelChoice{Model: chosenModel, Effort: v1.DebugEffort_DEBUG_EFFORT_LOW, Thinking: true},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +184,7 @@ func TestTheDebugModeRecordsATaskFromPaper(t *testing.T) {
 			t.Errorf("action %d = %v, want %v on %s with one call of %v", i+1, a, want[i].action, want[i].attempt, want[i].call)
 			continue
 		}
-		if c := calls[0]; c.GetCostMicroUsd() != 12300 || c.GetInputTokens() != 1000 || c.GetModel() != "claude-sonnet-5-5" ||
+		if c := calls[0]; c.GetCostMicroUsd() != 12300 || c.GetInputTokens() != 1000 || c.GetModel() != chosenModel ||
 			c.GetEffort() != v1.DebugEffort_DEBUG_EFFORT_LOW || c.GetAttempt() != 1 {
 			t.Errorf("the call of action %d = %v, want Sonnet at low, its tokens and 12300 micro-dollars", i+1, c)
 		}
@@ -193,7 +205,7 @@ func TestTheDebugModeRecordsGrownUpMode(t *testing.T) {
 		learning.WithAdmits(func(tutor.Call) bool { return false })})
 	l := w.learner(t)
 	if _, err := store.SetChoice(l.accountID, &v1.DebugChoice{
-		First: &v1.DebugModelChoice{Model: "claude-sonnet-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_LOW},
+		First: &v1.DebugModelChoice{Model: chosenModel, Effort: v1.DebugEffort_DEBUG_EFFORT_LOW, Thinking: true},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +233,7 @@ func TestTheDebugModeIsAnAccountsByItsRight(t *testing.T) {
 	w := worldOf(t, g, []learning.Option{learning.WithTutor(ds), learning.WithDebug(store)})
 	l := w.learner(t)
 	if _, err := store.SetChoice(l.accountID, &v1.DebugChoice{
-		First: &v1.DebugModelChoice{Model: "claude-sonnet-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_LOW},
+		First: &v1.DebugModelChoice{Model: chosenModel, Effort: v1.DebugEffort_DEBUG_EFFORT_LOW, Thinking: true},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +283,7 @@ func TestTheDebugModeRecordsEveryCallOfAModel(t *testing.T) {
 	w := worldOf(t, g, []learning.Option{learning.WithTutor(ds), learning.WithDebug(store)})
 	l := w.learner(t)
 	if _, err := store.SetChoice(l.accountID, &v1.DebugChoice{
-		First: &v1.DebugModelChoice{Model: "claude-sonnet-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_LOW},
+		First: &v1.DebugModelChoice{Model: chosenModel, Effort: v1.DebugEffort_DEBUG_EFFORT_LOW, Thinking: true},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +388,7 @@ func TestTheDebugModeRecordsEveryCallOfAModel(t *testing.T) {
 			}
 			// The choice serves a task from paper alone.
 			if paper := *tc.attempt == page || tc.action == v1.DebugActionKind_DEBUG_ACTION_KIND_FIND_TASKS ||
-				c.GetKind() == drawn; (c.GetModel() == "claude-sonnet-5-5") != paper {
+				c.GetKind() == drawn; (c.GetModel() == chosenModel) != paper {
 				t.Errorf("%s: call %d is by %s", tc.name, i+1, c.GetModel())
 			}
 		}

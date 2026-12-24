@@ -2,15 +2,21 @@ package account_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
+	"github.com/altnovatrail/spec/types/formatv0"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/altnovatrail/api/internal/account"
 	"github.com/altnovatrail/api/internal/authz"
+	"github.com/altnovatrail/api/internal/packages/packagestest"
+	"github.com/altnovatrail/api/internal/store"
 )
 
 // allow takes learners from the countries, as the operator's command does.
@@ -340,5 +346,92 @@ func TestNoPseudonymIsInTheLog(t *testing.T) {
 	if log := w.log.String(); strings.Contains(log, "Owl") || strings.Contains(log, "Quokka") || strings.Contains(log, id) ||
 		!strings.Contains(log, "UpdateProfile") {
 		t.Errorf("the log %s holds a pseudonym or the profile's ID, or no line of the requests", log)
+	}
+}
+
+// A new profile starts with the modules the deployment names, those that suit
+// its learner, connected as it is made, in the order of their IDs; its learner
+// may disconnect each, and a refused repeat connects none again.
+func TestANewProfileStartsWithTheModulesNamed(t *testing.T) {
+	t.Parallel()
+
+	set := packagestest.Set(t,
+		packagestest.Entry{Pkg: packagestest.OwnEdited(t, "posts", "1.0.0", packagestest.As("example/all", "[under_13, from_13_to_consent, from_consent_to_18, adult]")), Release: "v0.1.0"},
+		packagestest.Entry{Pkg: packagestest.OwnEdited(t, "posts", "1.0.0", packagestest.As("example/grown", "[adult]")), Release: "v0.1.0"},
+		packagestest.Entry{Pkg: packagestest.OwnEdited(t, "posts", "1.0.0", packagestest.As("example/unnamed", "[under_13, adult]")), Release: "v0.1.0"})
+	w := newWorldWith(t, []account.Option{account.WithExport(exporter(t)),
+		account.WithNewProfileModules(set, []formatv0.ModuleID{"example/grown", "example/all"})})
+	w.allow(t, "US")
+	ctx := w.owner(t, "uid-owner")
+	connected := func(profileID string) []string {
+		t.Helper()
+		rows, err := store.ConnectedModules(t.Context(), w.pool, profileID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.ModuleID)
+		}
+		return ids
+	}
+
+	owner := w.ownerProfile(t, ctx).GetProfileId()
+	if got := connected(owner); !slices.Equal(got, []string{"example/all", "example/grown"}) {
+		t.Errorf("the owner's profile starts with %q, want both modules named", got)
+	}
+	for name, age := range map[string]int32{"a child": 8, "a teenager": 15} {
+		consent, err := w.askConsent(t, ctx, "key-"+name, age, "US")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := w.client.CreateChildProfile(ctx, &v1.CreateChildProfileRequest{ConsentId: consent.GetConsentId(),
+			Settings: &v1.ProfileSettings{Pseudonym: ptr("Fox")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := connected(res.GetProfile().GetProfileId()); !slices.Equal(got, []string{"example/all"}) {
+			t.Errorf("the profile of %s starts with %q, want the module that suits them alone", name, got)
+		}
+	}
+
+	if err := store.DisconnectModule(t.Context(), w.pool, owner, "example/all"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := w.client.CreateOwnerProfile(ctx, &v1.CreateOwnerProfileRequest{Country: "US", Settings: &v1.ProfileSettings{Pseudonym: ptr("Elk")}})
+	refusedAs(t, err, connect.CodeAlreadyExists, v1.Cause_CAUSE_ALREADY_EXISTS)
+	if got := connected(owner); !slices.Equal(got, []string{"example/grown"}) {
+		t.Errorf("after a module is disconnected the profile has %q, want example/grown alone", got)
+	}
+}
+
+// everyModule offers each module it is asked for.
+type everyModule struct{}
+
+func (everyModule) OfferedFor(formatv0.ModuleID, formatv0.AgeCategory) (*modulepackage.Package, bool) {
+	return nil, true
+}
+
+// A profile and the modules it starts with are made together: where one does not
+// connect, here for an ID longer than the table takes, there is no profile left.
+func TestANewProfileIsNotMadeWithoutItsModules(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldWith(t, []account.Option{account.WithExport(exporter(t)),
+		account.WithNewProfileModules(everyModule{}, []formatv0.ModuleID{"example/all", formatv0.ModuleID(strings.Repeat("m", 129))})})
+	w.allow(t, "US")
+	ctx := w.owner(t, "uid-owner")
+	if _, err := w.client.CreateOwnerProfile(ctx, &v1.CreateOwnerProfileRequest{Country: "US",
+		Settings: &v1.ProfileSettings{Pseudonym: ptr("Owl")}}); err == nil {
+		t.Fatal("a profile was made with a module that does not connect")
+	}
+	for _, table := range []string{"profiles", "connected_modules"} {
+		var rows int
+		if err := w.pool.QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		if rows != 0 {
+			t.Errorf("%s has %d rows after the refusal, want none", table, rows)
+		}
 	}
 }

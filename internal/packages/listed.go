@@ -11,13 +11,13 @@ import (
 	"github.com/altnovatrail/spec/types/formatv0"
 )
 
-// ErrNotListed is an ID of the deployment's list of modules that the pinned
-// index does not hold: a typo would hide a module without a word, so it is a
+// ErrNotListed is an ID of a deployment's list of modules that the pinned index
+// does not hold: a typo would leave a module out without a word, so it is a
 // failed start, as a fact the admission table does not name is.
-var ErrNotListed = errors.New("packages: a module of the catalog's list is not in the pinned index")
+var ErrNotListed = errors.New("packages: a module of the list is not in the pinned index")
 
 // NotInIndex refuses each of ids that index does not hold, naming them in their
-// order: whether the deployment's list names only modules of the pinned index.
+// order: whether a deployment's list names only modules of the pinned index.
 func NotInIndex(index formatv0.ModuleIndex, ids []formatv0.ModuleID) error {
 	var missing []string
 	for _, id := range ids {
