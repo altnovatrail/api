@@ -60,7 +60,7 @@ func TestCatalogRefusesAListWithATypo(t *testing.T) {
 			t.Errorf("CatalogFrom(%q) error = %v, want a refusal naming %s", environ, err, want)
 		}
 	}
-	if got, err := config.CatalogFrom([]string{"API_PACKAGES_DIR=packages"}); err != nil || got.Modules != nil {
+	if got, err := config.CatalogFrom([]string{"API_PACKAGES_DIR=packages"}); err != nil || got.Modules != nil || got.NewProfile != nil {
 		t.Errorf("CatalogFrom with no list and a relative folder = %+v, %v; want no list and no refusal", got, err)
 	}
 	if _, err := config.ServeFrom(append(serveEnviron, "API_CATALOG_MODULES=a/b,a/b"), loaded(t, nil)); !errors.Is(err, config.ErrInvalid) ||
@@ -86,6 +86,44 @@ func TestCatalogReadsALocalFolderOffADeploymentAlone(t *testing.T) {
 	for _, environ := range [][]string{{"API_PACKAGES_LOCAL=1", "CLOUD_RUN_JOB=check"}, {"API_CATALOG_MODULES=a/b", "API_PACKAGES_LOCAL=1", "K_SERVICE=api"}} {
 		if _, err := config.CatalogFrom(environ); !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), "API_PACKAGES_LOCAL") {
 			t.Errorf("CatalogFrom(%v) = %v, want a refusal naming API_PACKAGES_LOCAL", environ, err)
+		}
+	}
+}
+
+// The modules a new profile starts with are read as the catalog's list is, with
+// the folder of the packages, and none at all when the variable is unset or
+// empty.
+func TestCatalogReadsTheModulesOfANewProfile(t *testing.T) {
+	t.Parallel()
+
+	got, err := config.CatalogFrom([]string{"API_NEW_PROFILE_MODULES= c/d , a/b", "API_PACKAGES_DIR=/srv/packages"})
+	if err != nil || got.Modules != nil || !slices.Equal(got.NewProfile, []string{"c/d", "a/b"}) || got.PackagesDir != "/srv/packages" {
+		t.Errorf("CatalogFrom = %+v, %v; want c/d, a/b of the whole index, and the folder", got, err)
+	}
+	if got, err := config.CatalogFrom([]string{"API_CATALOG_MODULES=a/b", "API_NEW_PROFILE_MODULES="}); err != nil || got.NewProfile != nil {
+		t.Errorf("CatalogFrom of an empty list = %+v, %v; want none", got, err)
+	}
+	serve, err := config.ServeFrom(append(serveEnviron, "API_CATALOG_MODULES=a/b,c/d", "API_NEW_PROFILE_MODULES=c/d"), loaded(t, nil))
+	if err != nil || !slices.Equal(serve.Catalog, []string{"a/b", "c/d"}) || !slices.Equal(serve.NewProfile, []string{"c/d"}) {
+		t.Errorf("ServeFrom = %+v, %v; want both lists", serve, err)
+	}
+}
+
+// A typo in the modules of a new profile is refused by their variable, and so is
+// a module the catalog's list leaves out, which no profile would get.
+func TestCatalogRefusesTheModulesOfANewProfile(t *testing.T) {
+	t.Parallel()
+
+	for _, environ := range [][]string{
+		{"API_NEW_PROFILE_MODULES=a/b,"},
+		{"API_NEW_PROFILE_MODULES=a/b,a/b"},
+		{"API_NEW_PROFILE_MODULES=a/b,c/d", "API_CATALOG_MODULES=a/b"},
+	} {
+		if _, err := config.CatalogFrom(environ); !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), "API_NEW_PROFILE_MODULES") {
+			t.Errorf("CatalogFrom(%q) error = %v, want a refusal naming API_NEW_PROFILE_MODULES", environ, err)
+		}
+		if _, err := config.ServeFrom(append(slices.Clone(serveEnviron), environ...), loaded(t, nil)); !errors.Is(err, config.ErrInvalid) {
+			t.Errorf("ServeFrom(%q) error = %v, want a refusal", environ, err)
 		}
 	}
 }

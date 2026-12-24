@@ -101,10 +101,11 @@ func textVersion(ref *v1.LegalTextRef) *int32 {
 }
 
 // CreateChildProfile creates a child's profile by its consent, of its category
-// and country, and its tuple before the COMMIT: a parent's consent once it is
-// confirmed; the learner's own at once, and the profile waits for it. A consent
-// with its profile already is CAUSE_ALREADY_EXISTS before its state is looked
-// at, so that a repeat is told the profile is there.
+// and country, with the modules a new profile starts with, and its tuple before
+// the COMMIT: a parent's consent once it is confirmed; the learner's own at
+// once, and the profile waits for it. A consent with its profile already is
+// CAUSE_ALREADY_EXISTS before its state is looked at, so that a repeat is told
+// the profile is there.
 func (s *Service) CreateChildProfile(ctx context.Context, req *v1.CreateChildProfileRequest) (*v1.CreateChildProfileResponse, error) {
 	consentID := req.GetConsentId()
 	if !store.CanonicalID(consentID) {
@@ -127,6 +128,9 @@ func (s *Service) CreateChildProfile(ctx context.Context, req *v1.CreateChildPro
 			return err
 		}
 		if p, err = store.CreateChildProfile(ctx, tx, caller.AccountID, c, p); err != nil {
+			return err
+		}
+		if err := s.connectNew(ctx, tx, p); err != nil {
 			return err
 		}
 		if p, err = store.ProfileWithConsent(ctx, tx, caller.AccountID, p.ID); err != nil {

@@ -135,7 +135,9 @@ debugged() {
 # listed exports API_CATALOG_MODULES as the IDs of dev_modules that the index $1 holds, in their
 # order, unless it is set already, even empty: an ID the index does not hold would stop serve at
 # its start. With no index at $1, or one that holds none of them, it sets nothing, and the run reads
-# the whole index: an empty list is read as none, so it says so rather than export one.
+# the whole index: an empty list is read as none, so it says so rather than export one. Where it
+# exports the list, a new profile starts with the same modules, as production's does, unless
+# API_NEW_PROFILE_MODULES is set already, even empty.
 listed() {
     [[ -z ${API_CATALOG_MODULES+set} && -f $1 ]] || return 0
     local ids
@@ -146,6 +148,7 @@ listed() {
         return 0
     fi
     export API_CATALOG_MODULES=$ids
+    [[ -n ${API_NEW_PROFILE_MODULES+set} ]] || export API_NEW_PROFILE_MODULES=$ids
 }
 
 # b64url is base64url with no padding, as a JWT writes its parts.
@@ -786,6 +789,17 @@ check() {
         done
         taken_back "$work/account.json"
         child_profile
+        # A new profile starts with the modules the run names for it that the child's catalog gives.
+        call ModuleService/ListCatalog < <(PROFILE=$child jq -cn '{profile_id: env.PROFILE}')
+        expect ListCatalog
+        local starts
+        starts=$(NAMED=${API_NEW_PROFILE_MODULES:-} jq -c '[.modules[]?.module_id | select(. as $id | env.NAMED | split(",") | index($id))] | sort' \
+            "$work/answer.json")
+        call ModuleService/ListConnectedModules < <(PROFILE=$child jq -cn '{profile_id: env.PROFILE}')
+        expect ListConnectedModules
+        jq -e --argjson want "$starts" '[.modules[]?.module_id] == $want' "$work/answer.json" > /dev/null ||
+            die "the child's profile starts with $(jq -c '[.modules[]?.module_id]' "$work/answer.json"), want $starts"
+        echo "$who: a child's profile starts with $starts"
         call ModuleService/ConnectModule < <(PROFILE=$child MODULE=$course jq -cn '{profile_id: env.PROFILE, module_id: env.MODULE}')
         expect ConnectModule
         handwriting "$child"

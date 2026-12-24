@@ -436,6 +436,7 @@ func TestWhatDoesNotOpenIsAFailedStart(t *testing.T) {
 		{"the sign-in service", []string{"API_FIREBASE_PROJECT_ID=broken"}, nil},
 		{"the packages, with no index", []string{"API_PACKAGES_DIR=" + t.TempDir()}, nil},
 		{"a module of the list the index does not hold", []string{"API_CATALOG_MODULES=example/missing"}, nil},
+		{"a module of a new profile the index does not hold", []string{"API_NEW_PROFILE_MODULES=example/missing"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -71,7 +71,12 @@ func serve(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 	// The deployment's list of modules narrows what the set offers, and an ID the
 	// pinned index does not hold is a failed start.
 	if err := set.List(moduleIDs(opens.Catalog)); err != nil {
-		return startupFailed(ctx, log, listRefused(err))
+		return startupFailed(ctx, log, listRefused(config.VarCatalogModules, err))
+	}
+	// So is one of the list of a new profile's modules.
+	newProfile := moduleIDs(opens.NewProfile)
+	if err := packages.NotInIndex(set.Index, newProfile); err != nil {
+		return startupFailed(ctx, log, listRefused(config.VarNewProfileModules, err))
 	}
 	// Their open views are built once, here.
 	cat, err := catalog.New(set)
@@ -102,7 +107,7 @@ func serve(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 	options := []learning.Option{learning.WithRequestTimeout(cfg.RequestTimeout), learning.WithPaperRequestTimeout(cfg.PaperRequestTimeout),
 		learning.WithGrownUpRequestTimeout(cfg.GrownUpRequestTimeout), learning.WithTexts(texts)}
 	accounts := []account.Option{account.WithTexts(texts), account.WithExport(exporter),
-		account.WithOwnKeys(gate)}
+		account.WithOwnKeys(gate), account.WithNewProfileModules(set, newProfile)}
 	if declared.Stub {
 		options = append(options, learning.WithTutor(tutorstub.New(gate)), learning.WithoutKeyCheckLimit())
 		accounts = append(accounts, account.WithoutKeyCheckLimit())
@@ -250,7 +255,7 @@ func readPackages(dir string, local bool) (*packages.Set, error) {
 	return packages.Read(dir, modules)
 }
 
-// moduleIDs is the deployment's list of modules as the format types its IDs,
+// moduleIDs is a deployment's list of modules as the format types its IDs,
 // nil for no list.
 func moduleIDs(list []string) []formatv0.ModuleID {
 	if list == nil {
@@ -263,10 +268,10 @@ func moduleIDs(list []string) []formatv0.ModuleID {
 	return ids
 }
 
-// listRefused is the refusal of the deployment's list of modules, by its
-// variable, as the configuration's refusals name theirs.
-func listRefused(err error) error {
-	return fmt.Errorf("%w: %s: %w", config.ErrInvalid, config.VarCatalogModules, err)
+// listRefused is the refusal of the list of modules the variable name holds, as
+// the configuration's refusals name theirs.
+func listRefused(name string, err error) error {
+	return fmt.Errorf("%w: %s: %w", config.ErrInvalid, name, err)
 }
 
 // newSignin builds the port to the sign-in service; a test of serve puts a fake

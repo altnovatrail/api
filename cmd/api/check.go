@@ -14,7 +14,7 @@ import (
 // check checks what the deployment declares for admission to AI and serves
 // nothing: the file of facts by the admission table of this release, and the
 // least stage; a copy's folder of legal texts by the rules of the part; and
-// the deployment's list of modules against the pinned index the image laid.
+// the deployment's lists of modules against the pinned index the image laid.
 // The rollout of infra runs it as a Cloud Run job of the same image before the
 // migrations, so that a dictionary of facts that this release does not know,
 // or a module its index does not hold, stops the rollout before anything
@@ -46,13 +46,13 @@ func check(_ context.Context, args, environ []string, stdout, stderr io.Writer) 
 	if _, err := legalTexts(agreements); err != nil {
 		return err
 	}
-	// The deployment's list of modules is checked against the pinned index the
-	// image laid, as serve checks it at its start.
+	// The deployment's lists of modules are checked against the pinned index the
+	// image laid, as serve checks them at its start.
 	catalog, err := config.CatalogFrom(environ)
 	if err != nil {
 		return err
 	}
-	if catalog.Modules != nil {
+	if catalog.Modules != nil || catalog.NewProfile != nil {
 		modules, err := modulesConfig()
 		if catalog.PackagesLocal {
 			modules, err = packages.LocalPin(catalog.PackagesDir)
@@ -65,7 +65,10 @@ func check(_ context.Context, args, environ []string, stdout, stderr io.Writer) 
 			return err
 		}
 		if err := packages.NotInIndex(index, moduleIDs(catalog.Modules)); err != nil {
-			return listRefused(err)
+			return listRefused(config.VarCatalogModules, err)
+		}
+		if err := packages.NotInIndex(index, moduleIDs(catalog.NewProfile)); err != nil {
+			return listRefused(config.VarNewProfileModules, err)
 		}
 	}
 	logAdmission(logging.New(stdout, cfg.LogLevel), report, agreements)

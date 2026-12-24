@@ -45,6 +45,7 @@ The binary reads its configuration from the environment, and only these variable
 | `API_ADMISSION_RUNG` | `full` | the least stage of tutor's rule of admission of models, `author` or `full`, which the operator names: `author` where the author alone learns — the first app and the deployment `novatrail` |
 | `API_READING_MODE` | `single` | how tutor reads the handwriting of a sheet: `pair`, the platform's two readers, whose observations module-kit joins, or `single`, Claude Haiku 5.5 at `medium` alone, whose one observation module-kit gives the verdict on. Either holds at either stage; at `full`, which admits no model of the pair, a reading is not admitted. Another value stops `serve` at its start and `api check` |
 | `API_CATALOG_MODULES` | — | the deployment's list of modules: the IDs whose current version the catalog may give, separated by commas, as `novatrail/olympiad-tasks-1,novatrail/check-board`. A module it leaves out is offered no more, as one with no current version, while what is open on it goes on; unset or empty, the whole pinned index. An ID the pinned index does not hold stops `serve` at its start and `api check` |
+| `API_NEW_PROFILE_MODULES` | — | the modules a new profile starts with: the IDs, separated by commas, connected to it as it is made, each whose current version suits its learner; unset or empty, none. An ID the pinned index does not hold, or `API_CATALOG_MODULES` leaves out, stops `serve` at its start and `api check` |
 | `API_LEGAL_DIR` | — | a self-hosted copy's folder of its operator's legal texts, outside any git working tree: `VERSION`, `legal.yaml` and `texts/` alone, of version 3 of spec's part `legal/`, read at the start by its rules on that day: with no privacy policy whose day has come, or a version of it without its section "Who we are", api does not start (`legal.operator`); unset, the texts of the tag of spec |
 | `API_ANTHROPIC_KEY` | — | the platform's key of Anthropic, a secret, or `API_ANTHROPIC_KEY_FILE`, the absolute path of a file outside git that holds it: on Cloud Run a volume of a secret of Secret Manager. Unset, platform AI has no route to Anthropic, whose models alone the admission table admits, for reading handwriting and for the tutor's words; Anthropic's is the one adapter api gives tutor |
 | `API_OPENAI_KEY` | — | refused when set, and so is `API_OPENAI_KEY_FILE`: api gives tutor no adapter of OpenAI, and its binary holds no SDK of it |
@@ -85,7 +86,7 @@ A rollout runs these as Cloud Run jobs of the image it deploys, by the part each
 
 | Part | Command | When | Reads |
 |---|---|---|---|
-| `check` | `api check` | before the migrations | `API_ADMISSION_FACTS_FILE`, `API_ADMISSION_RUNG`, `API_READING_MODE`, `API_CATALOG_MODULES`, `API_PACKAGES_DIR` |
+| `check` | `api check` | before the migrations | `API_ADMISSION_FACTS_FILE`, `API_ADMISSION_RUNG`, `API_READING_MODE`, `API_CATALOG_MODULES`, `API_NEW_PROFILE_MODULES`, `API_PACKAGES_DIR` |
 | `migrate` | `api migrate` | before the revision takes requests | `API_MIGRATE_DATABASE_URL`, `API_MIGRATE_OPENFGA_DATABASE_URL` |
 | `after` | `api after` | once the revision takes all traffic | `API_DATABASE_URL`, `API_PACKAGES_DIR` |
 | by the clock | `api sweep` | daily | what `serve` opens but `API_APP_ORIGIN`, and the time limits of the requests |
