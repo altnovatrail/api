@@ -466,7 +466,7 @@ func TestTheStubAdmitsAndPricesAndCallsNothing(t *testing.T) {
 		}
 	}
 	dial := admission.StubAdapters()["anthropic"]
-	m, err := dial("claude-opus-5-5", "sk-never")
+	m, err := dial(table.Admitted[0].Models[0].ID, "sk-never")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,10 +536,10 @@ func TestTheWordsAfterACorrectAnswerOpenNoOtherOwnKey(t *testing.T) {
 	}
 }
 
-// The check of a key asks Opus 5.5, Haiku 5.5 and Sonnet 5.5, each once: the
-// words after a correct answer are on Opus 5.5, as the words, so they add no
-// model to check, and Sonnet is an attempt of the cascade of a task from
-// paper.
+// The check of a key asks an Opus, a Haiku and a Sonnet, each once: the words
+// after a correct answer are on the Opus of the words, so they add no model to
+// check, and Sonnet is an attempt of the cascade of a task from paper. Which
+// versions they are is tutor's list.
 func TestTheCheckOfAKeyAsksTheSameModels(t *testing.T) {
 	t.Parallel()
 
@@ -574,9 +574,19 @@ func TestTheCheckOfAKeyAsksTheSameModels(t *testing.T) {
 		t.Fatalf("CheckKey = %v, %v, want accepted", got, err)
 	}
 	slices.Sort(dialed)
-	if want := []string{"claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"}; !slices.Equal(dialed, want) {
-		t.Errorf("the check dialled %v, want %v", dialed, want)
+	families := slices.Clone(dialed)
+	for i, id := range families {
+		families[i] = family(id)
 	}
+	if want := []string{"claude-haiku", "claude-opus", "claude-sonnet"}; !slices.Equal(families, want) {
+		t.Errorf("the check dialled %v, want one model of each of %v", dialed, want)
+	}
+}
+
+// family is the model of an ID or of its name with the effort, without its
+// version: claude-opus of claude-opus-5-6.
+func family(id string) string {
+	return strings.Join(strings.SplitN(id, "-", 3)[:2], "-")
 }
 
 // The own key is open where tutor admits it for a kind of call api makes: an
@@ -953,9 +963,9 @@ func TestTheGateOfTheDebugMode(t *testing.T) {
 	for _, call := range []tutor.Call{tutor.CallFinding, tutor.CallStatement, tutor.CallChecking} {
 		var got []string
 		for _, m := range g.Admitted(call) {
-			got = append(got, m.Name())
+			got = append(got, family(m.ID)+" "+m.Effort)
 		}
-		if strings.Join(got, ", ") != "claude-haiku-5-5 high, claude-sonnet-5-5 medium, claude-opus-5-5 medium" {
+		if strings.Join(got, ", ") != "claude-haiku high, claude-sonnet medium, claude-opus medium" {
 			t.Errorf("Admitted(%s) = %v; want the cascade of Haiku, Sonnet and Opus", call, got)
 		}
 	}

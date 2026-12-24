@@ -3,6 +3,7 @@ package debug_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,10 +12,24 @@ import (
 	"github.com/altnovatrail/tutor"
 	"github.com/altnovatrail/tutor/admission"
 	"github.com/altnovatrail/tutor/provider"
+	"github.com/altnovatrail/tutor/provider/claude/catalog"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/altnovatrail/api/internal/debug"
 )
+
+// modelOf is the ID of the model of the catalog of a family, as "claude-opus":
+// its version is tutor's.
+func modelOf(t *testing.T, family string) string {
+	t.Helper()
+	for _, m := range debug.Models() {
+		if strings.HasPrefix(m.GetId(), family+"-") {
+			return m.GetId()
+		}
+	}
+	t.Fatalf("the catalog has no %s", family)
+	return ""
+}
 
 // The models are tutor's catalog of Claude, cheapest first, by their names
 // without "Claude", with their prices per million tokens in micro-dollars, and
@@ -27,11 +42,17 @@ func TestTheModels(t *testing.T) {
 		models[0].GetInputMicroUsd() != 100000 || models[0].GetOutputMicroUsd() != 500000 || len(models[0].GetEfforts()) != 5 {
 		t.Fatalf("the models = %v", models)
 	}
-	for _, m := range models {
-		off := len(m.GetThinkingOffEfforts())
-		if want := map[string]int{"claude-haiku-5-5": 3, "claude-sonnet-5-5": 3}[m.GetId()]; off != want {
+	for i, m := range models {
+		want := 0
+		if catalog.Models[i].ThinkingOff != "" {
+			want = 3
+		}
+		if off := len(m.GetThinkingOffEfforts()); m.GetId() != catalog.Models[i].ID || off != want {
 			t.Errorf("%s turns thinking off at %d efforts, want %d", m.GetId(), off, want)
 		}
+	}
+	if len(models[0].GetThinkingOffEfforts()) != 3 {
+		t.Error("Haiku does not turn thinking off")
 	}
 }
 
@@ -41,11 +62,11 @@ func TestTheModels(t *testing.T) {
 func TestTheChoice(t *testing.T) {
 	t.Parallel()
 
-	s := debug.New(false)
+	s, opus := debug.New(false), modelOf(t, "claude-opus")
 	if c := s.Choice("a"); c.GetFirst() != nil || c.GetSecond() != nil {
 		t.Fatalf("a new account's choice = %v, want none", c)
 	}
-	set, err := s.SetChoice("a", &v1.DebugChoice{First: &v1.DebugModelChoice{Model: "claude-opus-5-5", Thinking: true},
+	set, err := s.SetChoice("a", &v1.DebugChoice{First: &v1.DebugModelChoice{Model: opus, Thinking: true},
 		Second: &v1.DebugModelChoice{Model: "claude-opus-9"}})
 	if err != nil || set.GetFirst().GetEffort() != v1.DebugEffort_DEBUG_EFFORT_MEDIUM || set.GetSecond() != nil {
 		t.Fatalf("SetChoice = %v, %v; want Opus at medium", set, err)
@@ -56,14 +77,14 @@ func TestTheChoice(t *testing.T) {
 	for name, c := range map[string]*v1.DebugModelChoice{
 		"no model":          {Model: "claude-opus-9", Thinking: true},
 		"no effort":         {Model: "claude-haiku-5-5", Effort: 9, Thinking: true},
-		"Opus not thinking": {Model: "claude-opus-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_LOW},
+		"Opus not thinking": {Model: opus, Effort: v1.DebugEffort_DEBUG_EFFORT_LOW},
 		"Haiku at xhigh":    {Model: "claude-haiku-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_XHIGH},
 	} {
 		if _, err := s.SetChoice("a", &v1.DebugChoice{First: c}); !errors.Is(err, debug.ErrChoice) {
 			t.Errorf("%s: SetChoice error = %v, want ErrChoice", name, err)
 		}
 	}
-	if c := s.Choice("a"); c.GetFirst().GetModel() != "claude-opus-5-5" {
+	if c := s.Choice("a"); c.GetFirst().GetModel() != opus {
 		t.Errorf("the choice after a refusal = %v, want Opus kept", c)
 	}
 }
@@ -86,29 +107,29 @@ func TestAnAction(t *testing.T) {
 
 	s := debug.New(false)
 	if _, err := s.SetChoice("a", &v1.DebugChoice{
-		First: &v1.DebugModelChoice{Model: "claude-sonnet-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH},
+		First: &v1.DebugModelChoice{Model: "claude-haiku-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	a := s.Begin("a", v1.DebugActionKind_DEBUG_ACTION_KIND_CHECK, "attempt", time.Unix(100, 0))
 	r := a.Route(tutor.Route{AI: admissionv0.AiRouteOwnKey})
-	sonnet := admission.Model{Provider: "anthropic", ID: "claude-sonnet-5-5", Effort: "high", NoThinking: true}
+	haiku := admission.Model{Provider: "anthropic", ID: "claude-haiku-5-5", Effort: "high", NoThinking: true}
 	if !s.Chosen("a") || s.Chosen("b") || !a.Chosen() {
 		t.Error("the first model chosen is not the account's alone")
 	}
-	if r.Debug == nil || *r.Debug.First != sonnet {
+	if r.Debug == nil || *r.Debug.First != haiku {
 		t.Fatalf("the route = %+v", r.Debug)
 	}
-	r.Debug.Record(tutor.DebugCall{Call: tutor.CallChecking, Attempt: 1, Model: sonnet, Answer: "{}",
-		Usage: &tutor.Usage{Model: "claude-sonnet-5-5-20261101", InputTokens: 7, CacheWrites: []provider.CacheWrite{{Tokens: 3}, {Tokens: 4}},
+	r.Debug.Record(tutor.DebugCall{Call: tutor.CallChecking, Attempt: 1, Model: haiku, Answer: "{}",
+		Usage: &tutor.Usage{Model: "claude-haiku-5-5-20261101", InputTokens: 7, CacheWrites: []provider.CacheWrite{{Tokens: 3}, {Tokens: 4}},
 			OutputTokens: 5, USD: 0.0000011, Latency: 1500 * time.Millisecond, Retries: 1}})
 	// The attempts of a cascade keep their places.
 	for i, err := range []error{&provider.LimitError{}, fmt.Errorf("x: %w", provider.ErrKeyRefused)} {
-		r.Debug.Record(tutor.DebugCall{Call: tutor.CallStatement, Attempt: i + 1, Model: sonnet, Err: err})
+		r.Debug.Record(tutor.DebugCall{Call: tutor.CallStatement, Attempt: i + 1, Model: haiku, Err: err})
 	}
 	// A call that broke off before the provider named its model.
-	r.Debug.Record(tutor.DebugCall{Call: tutor.CallStatement, Attempt: 3, Model: sonnet, Err: errors.New("down"), Usage: &tutor.Usage{OutputTokens: 2}})
-	r.Debug.Record(tutor.DebugCall{Call: tutor.CallPaperHint, Attempt: 1, Model: sonnet, Answer: "{}"})
+	r.Debug.Record(tutor.DebugCall{Call: tutor.CallStatement, Attempt: 3, Model: haiku, Err: errors.New("down"), Usage: &tutor.Usage{OutputTokens: 2}})
+	r.Debug.Record(tutor.DebugCall{Call: tutor.CallPaperHint, Attempt: 1, Model: haiku, Answer: "{}"})
 	a.End()
 	s.Begin("a", v1.DebugActionKind_DEBUG_ACTION_KIND_FIND_TASKS, "", time.Now()).End()
 
@@ -118,12 +139,12 @@ func TestAnAction(t *testing.T) {
 	}
 	want := &v1.DebugAction{Kind: v1.DebugActionKind_DEBUG_ACTION_KIND_CHECK, AttemptId: "attempt", At: taken[0].GetAt(),
 		Calls: []*v1.DebugCall{
-			{Kind: v1.DebugCallKind_DEBUG_CALL_KIND_TASK_CHECKING, Attempt: 1, Model: "claude-sonnet-5-5-20261101", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH,
+			{Kind: v1.DebugCallKind_DEBUG_CALL_KIND_TASK_CHECKING, Attempt: 1, Model: "claude-haiku-5-5-20261101", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH,
 				Answer: "{}", InputTokens: 7, CacheWriteTokens: 7, OutputTokens: 5, DurationMs: 1500, Retries: 1, CostMicroUsd: 2},
-			{Kind: v1.DebugCallKind_DEBUG_CALL_KIND_STATEMENT_READING, Attempt: 1, Model: "claude-sonnet-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH, Failure: v1.Cause_CAUSE_LIMIT_REACHED},
-			{Kind: v1.DebugCallKind_DEBUG_CALL_KIND_STATEMENT_READING, Attempt: 2, Model: "claude-sonnet-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH, Failure: v1.Cause_CAUSE_KEY_REFUSED},
-			{Kind: v1.DebugCallKind_DEBUG_CALL_KIND_STATEMENT_READING, Attempt: 3, Model: "claude-sonnet-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH, OutputTokens: 2, Failure: v1.Cause_CAUSE_AI_FAILURE},
-			{Kind: v1.DebugCallKind_DEBUG_CALL_KIND_TUTOR_WORDS, Attempt: 1, Model: "claude-sonnet-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH, Answer: "{}"},
+			{Kind: v1.DebugCallKind_DEBUG_CALL_KIND_STATEMENT_READING, Attempt: 1, Model: "claude-haiku-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH, Failure: v1.Cause_CAUSE_LIMIT_REACHED},
+			{Kind: v1.DebugCallKind_DEBUG_CALL_KIND_STATEMENT_READING, Attempt: 2, Model: "claude-haiku-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH, Failure: v1.Cause_CAUSE_KEY_REFUSED},
+			{Kind: v1.DebugCallKind_DEBUG_CALL_KIND_STATEMENT_READING, Attempt: 3, Model: "claude-haiku-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH, OutputTokens: 2, Failure: v1.Cause_CAUSE_AI_FAILURE},
+			{Kind: v1.DebugCallKind_DEBUG_CALL_KIND_TUTOR_WORDS, Attempt: 1, Model: "claude-haiku-5-5", Effort: v1.DebugEffort_DEBUG_EFFORT_HIGH, Answer: "{}"},
 		}}
 	if taken[0].GetAt().AsTime().Unix() != 100 || !proto.Equal(taken[0], want) {
 		t.Errorf("the action =\n%v\nwant\n%v", taken[0], want)
