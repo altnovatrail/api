@@ -232,6 +232,17 @@ func OpenAttemptsOn(ctx context.Context, db Lister, digests []string, after stri
 		ORDER BY t.id LIMIT $3`, digests, from(after), limit)
 }
 
+// OpenAttemptsOf is OpenAttemptsOn for the open attempts, of a module and of a
+// module's on the sheet, of the tasks whose modules and local IDs stand at the
+// same places of modules and tasks, at whatever version.
+func OpenAttemptsOf(ctx context.Context, db Lister, modules, tasks []string, after string, limit int) ([]OpenOn, error) {
+	return openOn(ctx, db, "the attempts of the stopped tasks", `SELECT t.id, t.profile_id, p.account_id FROM attempts t
+		JOIN profiles p ON p.id = t.profile_id JOIN accounts a ON a.id = p.account_id
+		WHERE t.closed_at IS NULL AND a.deleting_at IS NULL AND t.id > $3
+			AND (coalesce(t.module_id, t.sheet_module), coalesce(t.task_id, t.sheet_task)) IN (SELECT * FROM unnest($1::text[], $2::text[]))
+		ORDER BY t.id LIMIT $4`, modules, tasks, from(after), limit)
+}
+
 // OpenRunsOn is OpenAttemptsOn for the open lesson runs.
 func OpenRunsOn(ctx context.Context, db Lister, digests []string, after string, limit int) ([]OpenOn, error) {
 	return openOn(ctx, db, "the lesson runs", `SELECT r.id, r.profile_id, p.account_id FROM lesson_runs r

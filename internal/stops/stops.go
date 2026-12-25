@@ -6,12 +6,23 @@
 package stops
 
 import (
+	"cmp"
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/altnovatrail/spec/types/formatv0"
 
 	"github.com/altnovatrail/api/internal/store"
 )
+
+// Reasons are the reasons a task is stopped for, in the words of the module
+// index's withdrawals of tasks: those the table takes.
+var Reasons = []string{
+	string(formatv0.TaskWithdrawalReasonWrongKey),
+	string(formatv0.TaskWithdrawalReasonAnswerLeak),
+	string(formatv0.TaskWithdrawalReasonUnsuitableContent),
+}
 
 // Set is the tasks stopped at a moment. The zero Set has none.
 type Set struct {
@@ -46,7 +57,7 @@ func Of(rows []store.StoppedTask) Set {
 		s.number = max(s.number, r.Number)
 		of := task{module: r.ModuleID, id: r.TaskID}
 		s.tasks[of] = true
-		if r.Reason == string(formatv0.WithdrawalReasonWrongKey) {
+		if r.Reason == string(formatv0.TaskWithdrawalReasonWrongKey) {
 			s.wrongKey[versioned{of, r.ModuleVersion}] = true
 		}
 	}
@@ -60,6 +71,17 @@ func (s Set) Number() int64 { return s.number }
 // Has says whether the task of the module, by its local ID, is stopped, at
 // whatever version: one mended takes an ID of its own.
 func (s Set) Has(module, id string) bool { return s.tasks[task{module, id}] }
+
+// Tasks is the module and the local ID of every task stopped, each once and at
+// the same place of the two lists: what a job closes the open attempts of.
+func (s Set) Tasks() (modules, ids []string) {
+	for _, of := range slices.SortedFunc(maps.Keys(s.tasks), func(a, b task) int {
+		return cmp.Or(cmp.Compare(a.module, b.module), cmp.Compare(a.id, b.id))
+	}) {
+		modules, ids = append(modules, of.module), append(ids, of.id)
+	}
+	return modules, ids
+}
 
 // WrongKey says whether the task of the module was stopped at the version for a
 // wrong key, so that the verdicts of its attempts there are wrong.

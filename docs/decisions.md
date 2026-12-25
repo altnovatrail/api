@@ -1166,7 +1166,7 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
   2. `idle_accounts` — accounts without requests for more than 12 months, by the same route as `DeleteAccount`, without a fresh sign-in (`deletion.IdleAccount`);
   3. `idle_profiles` — profiles without activity for more than 12 months, by the same route as `DeleteProfile` (`deletion.IdleProfile`), but for a deactivated one and one of a deactivated account;
   4. `deactivated_accounts` and `deactivated_profiles` — an account and a child's profile 12 months from their deactivation, by the same routes (`deletion.DeactivatedAccount`, `deletion.DeactivatedProfile`);
-  5. `gone_attempts` and `gone_runs` — the steps of the job after a deployment too: the attempts and lesson runs on packages that the image no longer gives are closed "unchecked", before `abandoned_attempts` would close them "abandoned";
+  5. `gone_attempts` and `gone_runs` — the steps of the job after a deployment too: the attempts and lesson runs on packages that the image no longer gives are closed "unchecked", before `abandoned_attempts` would close them "abandoned"; and after them `stopped_attempts`, the step of `api tasks stop` too, the open attempts of the stopped tasks, "task_stopped";
   6. `abandoned_attempts` — an attempt without actions for 7 days is closed "abandoned";
   7. `evidence` — the evidence the closed attempts owe, those this pass closed among them;
   8. `abandoned_runs` — a lesson run without actions for 30 days ends "abandoned";
@@ -1673,7 +1673,7 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
 
 ## Deployment jobs in code
 
-**R51. The release of `api` names to the deployment of `infra` four commands by the roles of its record `api_jobs`: `api check` — before the migrations, `api migrate` — the migrations of both databases, `api after` — when the new revision has taken all the traffic, and `api sweep` — on a schedule. `api after` deletes the learners' data of a module that left `modules` — one the image's index no longer names —, then closes "unchecked" the open attempts and lesson runs on packages that the image no longer gives, one at a time, in the order of a request, and writes the evidence of those whose package the image holds. The two steps that close go in the daily `api sweep` too, before the closing of the abandoned ones; the deletion does not.**
+**R51. The release of `api` names to the deployment of `infra` four commands by the roles of its record `api_jobs`: `api check` — before the migrations, `api migrate` — the migrations of both databases, `api after` — when the new revision has taken all the traffic, and `api sweep` — on a schedule. `api after` deletes the learners' data of a module that left `modules` — one the image's index no longer names —, then closes "unchecked" the open attempts and lesson runs on packages that the image no longer gives, one at a time, in the order of a request, and writes the evidence of those whose package the image holds. The two steps that close go in the daily `api sweep` too, before the closing of the abandoned ones; the deletion does not. `api tasks list` and `api tasks stop` are a job the operator runs by hand: the stop of a task closes what is open on it by a step that `after` and `sweep` take too.**
 - **What was decided:**
   - **the deployment commands.** `docs/build.md` names them at the release's tag, and `infra` runs them by role, not by name:
 
@@ -1683,26 +1683,30 @@ That canvas-api went without Centrifugo in one of its epics is no argument: it k
     | `migrate` | `api migrate` | before the revision takes requests | the direct strings of both databases |
     | `after` | `api after` | when the revision has taken all the traffic | the pooler string of the database of `api` and the image's packages |
     | — | `api sweep` | on a schedule | what `serve` opens, but for the origin of `app` |
-  - **`api after`** is one pass of three steps, `gone_modules`, `gone_attempts` and `gone_runs` — `logging.AfterSteps`, — with the flag `-for`, as for `sweep`: 9 minutes by default. It reads `API_LOG_LEVEL`, `API_DATABASE_URL` with `_FILE` and `API_PACKAGES_DIR`; it opens neither OpenFGA nor the sign-in service. It reads the packages as `serve` does, and what the image "no longer gives" it judges by their index. The log is a line `swept` per step, with counters; exit 1 if the pass is not clean;
+    | — | `api tasks` | by the operator's hand | what `api after` reads |
+  - **`api after`** is one pass of four steps, `gone_modules`, `gone_attempts`, `gone_runs` and `stopped_attempts` — `logging.AfterSteps`, — with the flag `-for`, as for `sweep`: 9 minutes by default. It reads `API_LOG_LEVEL`, `API_DATABASE_URL` with `_FILE` and `API_PACKAGES_DIR`; it opens neither OpenFGA nor the sign-in service. It reads the packages as `serve` does, and what the image "no longer gives" it judges by their index. The log is a line `swept` per step, with counters; exit 1 if the pass is not clean;
   - **"no longer gives"** — the image's index knows the digest, but the version is withdrawn or outside the window. A digest that the index does not know the job does not touch, as the check on request does not: it is a package of the previous image, and the index is cumulative;
   - **closing one at a time** — each attempt and each lesson run in a transaction of its own, which holds the rows the same way as a request: the account `FOR KEY SHARE` with a check of the mark "being deleted", the lesson run, then the attempt. The attempt is closed "unchecked", the words of its hints are deleted by the trigger, and its lesson run is ended by the trigger `attempts_end_run`. A lesson run without an open attempt is ended "unchecked" by itself, and an open attempt that the first step did not reach is closed with it. The job holds the attempt and reads it again before closing: the daily job closes the abandoned ones in a batch without holding their lesson runs, and an attempt that it closed "abandoned" while the job held the lesson run stays "abandoned", and the lesson run is ended "unchecked" by itself. What a request closed while the job was choosing, and an account that a deletion marked, are neither work nor a failure;
   - **the evidence** is written by the catch-up `model.Settle` in the same transaction, as with a closing in a request. An attempt on a package outside the window does not get it: the package is no longer in the image (Д27);
   - **an end of a lesson run that the job found** asks for no engine choice: nobody will get it, as with the end of a lesson run of another choice at `OpenLesson`;
   - **in `api sweep`** the same steps go after the deletion of profiles by period and before `abandoned_attempts`, in the order of `logging.Steps`: an attempt that neither the job after the deployment nor a request reached the pass will close "unchecked", not "abandoned";
+  - **`api tasks stop`** changes nothing without `-confirm`, and prints what would change; with it the rows of `stopped_tasks` go in one transaction, and a pass of the one step `stopped_attempts` closes the open attempts of every stopped task, not of this alone, so that any later pass finishes one cut short. With no version named it takes the versions whose package the image holds with the task, and those that left the image and have attempts of it: of the others the image cannot say that they held the task, and there is no work on them to cut. A task that only attempts on the sheet hold, which keep no version, is stopped at a version the operator names. A version the index does not name is taken with a warning, a release of `modules` that this `api` does not pin; a module or a task nobody knows, and a version whose package has no such task, are refused with nothing written. What it prints is counts, for a job's output stays in the log;
   - **`dev-check`** calls `api after` after stopping the server, on the dev database of Neon.
 
 — *Why:*
 - one at a time, in the order of a request: a batch `UPDATE … SKIP LOCKED`, as for abandoned attempts, would hold the attempt before the lesson run that the trigger takes, and a request holds them in the reverse order, and they would deadlock;
 - a command of its own, not a flag of `sweep`: the job needs one pooler string, and `sweep` also opens OpenFGA and the sign-in service — the job of `infra` would have to be given their secrets;
+- a stop by two runs, a count and then `-confirm`: it cannot be taken back, and the operator sees what it touches before they decide;
 - the steps in `sweep`: the daily job is the safety net, and without the steps the safety net would close such attempts "abandoned" — another outcome in the evidence.
 
 — *Rejected:*
 - a batch `UPDATE … SKIP LOCKED` — an order of locks reverse to that of a request;
+- naming with a stop every version of the index that left the image, whether it held the task or not: the list would say for ever that the index lacks those stops, for `modules` records none of a version without the task;
 - a flag `api sweep -after` — the job needs neither the rights nor the sign-in service;
 - closing only by the job after the deployment, without the steps of `sweep`: a failed job would leave the attempts until the check on request, and otherwise until "abandoned" after 7 days;
 - closing also the attempts on a digest that the image's index does not know: the previous image during a deployment would close the attempts of the new one.
 
-— *Consequence:* `cmd/api/after.go`; `cmd/api/sweep.go`; `internal/sweep/`; `internal/logging/`; `scripts/dev.sh`; `docs/build.md`; `docs/architecture.md`.
+— *Consequence:* `cmd/api/after.go`; `cmd/api/sweep.go`; `cmd/api/tasks.go`; `cmd/api/taskplan.go`; `internal/sweep/`; `internal/logging/`; `scripts/dev.sh`; `docs/build.md`; `docs/architecture.md`.
 
 ## The `spec` tag: v0.15.0
 

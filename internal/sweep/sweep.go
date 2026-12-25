@@ -7,10 +7,11 @@
 // their day, the ends of the goals after 30 days, and the records of keys and OpenFGA's changelog after a day — and
 // closes what a learner abandoned: an attempt with no action for 7 days, and a
 // lesson run with none for 30. Before them it closes "unchecked" the attempts
-// and lesson runs on the packages the image no longer gives, which are two
-// steps of the job after a rollout too. A pass keeps no state for the next:
-// each step chooses its work again by a query, so a pass cut short is taken up
-// by the next one. Its log is counts alone.
+// and lesson runs on the packages the image no longer gives, and "task_stopped"
+// the attempts of the stopped tasks: steps of the job after a rollout too, and
+// the last of them the pass that follows the operator's stop of a task. A pass
+// keeps no state for the next: each step chooses its work again by a query, so a
+// pass cut short is taken up by the next one. Its log is counts alone.
 package sweep
 
 import (
@@ -74,7 +75,7 @@ type Signin interface {
 	Users(ctx context.Context) iter.Seq2[authn.User, error]
 }
 
-// job is what both jobs share: the database, the learner model, which writes
+// job is what the jobs share: the database, the learner model, which writes
 // the evidence the closed attempts owe, the digests the image no longer gives,
 // whose attempts and lesson runs they close, and the log.
 type job struct {
@@ -87,8 +88,8 @@ type job struct {
 	// nothing so.
 	kept []string
 	log  *slog.Logger
-	// moment is what a line of a failure names: the daily job or the job after a
-	// rollout.
+	// moment is what a line of a failure names: the daily job, the job after a
+	// rollout or the operator's command.
 	moment string
 }
 
@@ -141,8 +142,9 @@ type stepFunc func(ctx context.Context, now time.Time, step *Step)
 
 // Run runs one pass at now, until ctx ends: the steps of logging.Steps in their
 // order, so that the tuples and the changelog the deletions leave go in the
-// same pass, and the attempts the image no longer gives close "unchecked"
-// before the abandoned ones close "abandoned". A step that fails goes on to the
+// same pass, and the attempts the image no longer gives close "unchecked" and
+// those of the stopped tasks "task_stopped" before the abandoned ones close
+// "abandoned". A step that fails goes on to the
 // next item, and the next step runs all the same; once ctx is done, every step
 // left stops before its first item.
 func (s *Sweeper) Run(ctx context.Context, now time.Time) Report {
@@ -154,6 +156,7 @@ func (s *Sweeper) Run(ctx context.Context, now time.Time) Report {
 		logging.StepDeactivatedProfiles: s.deactivatedProfiles,
 		logging.StepGoneAttempts:        s.goneAttempts,
 		logging.StepGoneRuns:            s.goneRuns,
+		logging.StepStoppedAttempts:     s.stoppedAttempts,
 		logging.StepAbandonedAttempts:   s.abandonedAttempts,
 		logging.StepEvidence:            s.evidence,
 		logging.StepAbandonedRuns:       s.abandonedRuns,

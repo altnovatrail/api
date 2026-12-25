@@ -217,13 +217,14 @@ const (
 	MomentTariff    = "tariff"
 	MomentReopen    = "reopen"
 	MomentDebug     = "debug_access"
+	MomentTasks     = "tasks"
 	// MomentProgress is the note of a later model of a Check going, a warning:
 	// the Check goes on.
 	MomentProgress = "check_progress"
 )
 
-// The steps of the daily job and of the job after a rollout: the value set of
-// FieldStep.
+// The steps of the daily job, of the job after a rollout and of the pass after
+// the stop of a task: the value set of FieldStep.
 const (
 	StepMarks               = "marks"
 	StepIdleAccounts        = "idle_accounts"
@@ -233,6 +234,7 @@ const (
 	StepGoneModules         = "gone_modules"
 	StepGoneAttempts        = "gone_attempts"
 	StepGoneRuns            = "gone_runs"
+	StepStoppedAttempts     = "stopped_attempts"
 	StepAbandonedAttempts   = "abandoned_attempts"
 	StepEvidence            = "evidence"
 	StepAbandonedRuns       = "abandoned_runs"
@@ -247,14 +249,19 @@ const (
 )
 
 // Steps is every step of the daily job, in the order it takes them.
-var Steps = []string{StepMarks, StepIdleAccounts, StepIdleProfiles, StepDeactivatedAccounts, StepDeactivatedProfiles, StepGoneAttempts, StepGoneRuns, StepAbandonedAttempts, StepEvidence, StepAbandonedRuns, StepUsers, StepTuples, StepConsentRecords, StepProblemReports, StepGoalEnds, StepQuota, StepKeys, StepChangelog}
+var Steps = []string{StepMarks, StepIdleAccounts, StepIdleProfiles, StepDeactivatedAccounts, StepDeactivatedProfiles, StepGoneAttempts, StepGoneRuns, StepStoppedAttempts, StepAbandonedAttempts, StepEvidence, StepAbandonedRuns, StepUsers, StepTuples, StepConsentRecords, StepProblemReports, StepGoalEnds, StepQuota, StepKeys, StepChangelog}
 
 // AfterSteps is every step of the job after a rollout, in the order it takes
 // them: the deletion of the rows of the modules that left, which only the new
 // image, once it takes all traffic, may judge — a daily pass on an image older
 // than a rollout would take a module new since for one that left —, and the
-// steps of the daily job that close what the image no longer gives.
-var AfterSteps = []string{StepGoneModules, StepGoneAttempts, StepGoneRuns}
+// steps of the daily job that close what the image no longer gives and what is
+// open on the stopped tasks.
+var AfterSteps = []string{StepGoneModules, StepGoneAttempts, StepGoneRuns, StepStoppedAttempts}
+
+// StopSteps is every step of the pass that follows the operator's stop of a
+// task.
+var StopSteps = []string{StepStoppedAttempts}
 
 // The databases api migrates: the value set of FieldDatabase.
 const (
@@ -306,7 +313,7 @@ var fields = map[string]rule{
 	FieldDeployed:         {kind: slog.KindBool},
 	FieldStarted:          {kind: slog.KindBool},
 	FieldCutShort:         {kind: slog.KindBool},
-	FieldMoment:           {kind: slog.KindString, values: []string{MomentStartup, MomentServe, MomentShutdown, MomentMigrate, MomentInvite, MomentCountries, MomentSweep, MomentPackages, MomentAfter, MomentReports, MomentTariff, MomentReopen, MomentDebug, MomentProgress}},
+	FieldMoment:           {kind: slog.KindString, values: []string{MomentStartup, MomentServe, MomentShutdown, MomentMigrate, MomentInvite, MomentCountries, MomentSweep, MomentPackages, MomentAfter, MomentReports, MomentTariff, MomentReopen, MomentDebug, MomentTasks, MomentProgress}},
 	FieldErrorKind:        {kind: slog.KindLogValuer},
 	FieldPanicKind:        {kind: slog.KindLogValuer},
 	FieldApplied:          {kind: slog.KindInt64},

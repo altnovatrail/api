@@ -2,6 +2,7 @@ package stops_test
 
 import (
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -52,6 +53,9 @@ func TestASetSaysWhatIsStopped(t *testing.T) {
 		if has, wrong := set.Has(tc.module, tc.task), set.WrongKey(tc.module, tc.version, tc.task); has != tc.has || wrong != tc.wrong {
 			t.Errorf("%s %s %s: stopped %v, a wrong key %v; want %v and %v", tc.module, tc.version, tc.task, has, wrong, tc.has, tc.wrong)
 		}
+	}
+	if modules, ids := set.Tasks(); !slices.Equal(modules, []string{"example/m", "example/m"}) || !slices.Equal(ids, []string{"pick", "sum"}) {
+		t.Errorf("the tasks stopped = %v, %v; want each once", modules, ids)
 	}
 	if before := stops.Of(added[:1]); before.Number() != added[0].Number || !before.Has("example/m", "sum") ||
 		before.WrongKey("example/m", "0.2.0", "sum") || before.Has("example/m", "pick") {

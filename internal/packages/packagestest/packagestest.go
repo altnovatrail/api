@@ -373,6 +373,9 @@ type Entry struct {
 	Digest    formatv0.Digest
 	Release   string
 	Withdrawn string
+	// WithdrawnTasks is the version's withdrawn tasks with their reasons, absent
+	// when empty.
+	WithdrawnTasks map[string]string
 }
 
 // Course is a course entry of a test's index: the course of the format api
@@ -417,6 +420,9 @@ func IndexWith(t testing.TB, courses []Course, entries ...Entry) []byte {
 		}
 		if e.Withdrawn != "" {
 			value["withdrawn"] = e.Withdrawn
+		}
+		if len(e.WithdrawnTasks) > 0 {
+			value["withdrawn_tasks"] = e.WithdrawnTasks
 		}
 		if modules[id] == nil {
 			modules[id] = map[string]map[string]any{}
