@@ -27,7 +27,8 @@ const tasksUsage = `Usage: api tasks list
 
 list counts the adults' reports of the tasks of modules, by the task and the
 reason, and names the stopped tasks and whether the pinned index of modules
-holds each stop. It gives no text of a report and no ID of a person.
+holds each stop, then the tasks that index withdraws and no stop names, which
+are given to nobody either. It gives no text of a report and no ID of a person.
 
 stop takes a task from every learner at every version of its module, from the
 next request. Without -confirm it changes nothing, and counts what it would.
@@ -138,7 +139,8 @@ func tasksArgs(args []string, stderr io.Writer) (*stopArgs, error) {
 	return &stop, nil
 }
 
-// listTasks prints the reports of tasks, counted, and the stopped tasks.
+// listTasks prints the reports of tasks, counted, the stopped tasks, and those
+// the index alone withdraws.
 func listTasks(ctx context.Context, o *opened, w io.Writer) error {
 	reports, err := store.ReportsOfTasks(ctx, o.pool, store.ReviewWithin)
 	if err != nil {
@@ -160,12 +162,16 @@ func listTasks(ctx context.Context, o *opened, w io.Writer) error {
 	fmt.Fprintf(w, "tasks stopped, by the version and the reason: %d\n", len(stopped))
 	for _, s := range stopped {
 		holds := "no"
-		entry := o.set.Index.Modules[formatv0.ModuleID(s.ModuleID)][formatv0.ModuleVersion(s.ModuleVersion)]
-		if string(entry.WithdrawnTasks[formatv0.TaskID(s.TaskID)]) == s.Reason {
+		if withdrawnFor(o.set, s.ModuleID, s.ModuleVersion, s.TaskID) == s.Reason {
 			holds = "yes"
 		}
 		fmt.Fprintf(w, "%s %s, task %s: %s, stopped on %s, in the index of modules %s: %s\n", s.ModuleID, s.ModuleVersion, s.TaskID,
 			s.Reason, day(s.StoppedAt), o.set.Release, holds)
+	}
+	alone := withdrawnAlone(o.set, stopped)
+	fmt.Fprintf(w, "tasks withdrawn by the index of modules %s alone: %d\n", o.set.Release, len(alone))
+	for _, s := range alone {
+		fmt.Fprintf(w, "%s %s, task %s: %s\n", s.ModuleID, s.ModuleVersion, s.TaskID, s.Reason)
 	}
 	return nil
 }

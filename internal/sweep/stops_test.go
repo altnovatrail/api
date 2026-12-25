@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/altnovatrail/api/internal/logging"
+	"github.com/altnovatrail/api/internal/model"
+	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/store"
 	"github.com/altnovatrail/api/internal/sweep"
 )
@@ -108,6 +110,30 @@ func TestTheDailyJobClosesTheStoppedBeforeTheAbandoned(t *testing.T) {
 	if w.ended(t, run) != "open" || w.closed(t, deletingAttempt) != "open" || w.count(t, "evidence") != 0 {
 		t.Errorf("the run %s, the attempt of the account being deleted %s, evidence %d; want both open and none",
 			w.ended(t, run), w.closed(t, deletingAttempt), w.count(t, "evidence"))
+	}
+}
+
+// The job after a rollout of an image whose index withdraws a task closes what is
+// open on it, with no stop of the operator.
+func TestTheJobAfterARolloutClosesTheTasksItsIndexWithdraws(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.set = packagestest.Set(t, packagestest.Entry{Pkg: choices, Release: "v0.1.0", WithdrawnTasks: map[string]string{"pick": "wrong_key"}})
+	m, err := model.New(w.set, "v0.1.6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.model = m
+	today := time.Now().UTC()
+	profile := w.profile(t, w.account(t, "uid-learner", today), today, true)
+	attempt := w.attempt(t, profile, string(choices.Digest), "", "1 hour")
+	report := w.after(t)
+	if s := step(t, report, logging.StepStoppedAttempts); !report.Clean() || s.Done != 1 || w.closed(t, attempt) != "task_stopped" {
+		t.Errorf("report = %+v, the attempt %s; want it closed by the withdrawal of its task", report, w.closed(t, attempt))
+	}
+	if s := step(t, w.run(t), logging.StepStoppedAttempts); !s.Finished || s.Done != 0 {
+		t.Errorf("%+v by the daily job, want nothing left", s)
 	}
 }
 

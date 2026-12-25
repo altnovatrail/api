@@ -20,7 +20,7 @@ func stopped(m *model.Model, stop ...[3]string) *model.Model {
 	for i, s := range stop {
 		rows = append(rows, store.StoppedTask{Number: int64(i + 1), ModuleID: "example/choices", ModuleVersion: s[0], TaskID: s[1], Reason: s[2]})
 	}
-	return m.With(stops.Of(rows))
+	return m.With(stops.Withdrawn{}.With(rows))
 }
 
 // recomputed is the cache of the learner recomputed of the whole journal on m.
@@ -118,6 +118,55 @@ func TestAStopForAWrongKeyCutsTheEvidenceOfItsTaskAlone(t *testing.T) {
 	read, err := cut.Before(l.logOf(t, cut), time.Now(), []string{"example/choices"})
 	if err != nil || !reflect.DeepEqual(counts(read), map[string]int{adding: 2, comparing: 1}) {
 		t.Errorf("the log replayed = %v, %v; want the task left out", counts(read), err)
+	}
+}
+
+// A task that the index of the next image withdraws for a wrong key is cut as one
+// stopped is, at the version the index names alone, with no row of the table: the
+// release in the mark recomputes the cache. The operator's stop of the same task
+// stays beside it and changes nothing.
+func TestAWithdrawalOfATaskCutsAsAStopDoes(t *testing.T) {
+	t.Parallel()
+
+	m := base(t)
+	pool := storetest.DB(t)
+	l := newLearner(t, pool, 1)
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	for i, task := range []string{"pick", "greater", "pairs"} {
+		var instance any
+		if task == "greater" {
+			instance = 0
+		}
+		l.attempt(t, closed{pkg: current, task: task, instance: instance, reason: "correct", at: at.Add(time.Duration(i) * time.Minute), answers: right(task)})
+	}
+	l.settle(t, m)
+	next := func(release, here, before string) *model.Model {
+		set := packagestest.Set(t, packagestest.Entry{Pkg: current, Release: "v0.2.0", WithdrawnTasks: map[string]string{"greater": here}},
+			packagestest.Entry{Pkg: earlier, Release: "v0.1.0", Withdrawn: "wrong_key", WithdrawnTasks: map[string]string{"greater": before}})
+		set.Release = release
+		m, err := model.New(set, version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	const adding, comparing = "example/choices/skill/adding", "example/choices/skill/comparing"
+	leaked, cut := next("v9.1.0", "answer_leak", "wrong_key"), next("v9.2.0", "wrong_key", "answer_leak")
+	if got := evidenceCounts(t, leaked, l.settle(t, leaked)); got[adding] != 1 || got[comparing] != 2 {
+		t.Errorf("the evidence after a withdrawal for a leak = %v, want it whole", got)
+	}
+	if got := evidenceCounts(t, cut, l.settle(t, cut)); got[adding] != 1 || got[comparing] != 1 {
+		t.Errorf("the evidence after a withdrawal for a wrong key = %v, want the other tasks' alone", got)
+	}
+	withdrawn := l.cache(t)
+	if withdrawn.Mark.Release != "v9.2.0" || withdrawn.Mark.Stops != 0 {
+		t.Errorf("the cache is under %+v, want the release and no stop", withdrawn.Mark)
+	}
+	if byStop := l.recomputed(t, stopped(m, [3]string{"1.0.0", "greater", "wrong_key"})); !bytes.Equal(byStop.State, withdrawn.State) {
+		t.Error("the state by the index differs from the state by the operator's stop")
+	}
+	if both := l.recomputed(t, stopped(cut, [3]string{"1.0.0", "greater", "wrong_key"})); !bytes.Equal(both.State, withdrawn.State) || both.Mark.Stops != 1 {
+		t.Errorf("the cache on both, under %+v, differs from that by the index", both.Mark)
 	}
 }
 

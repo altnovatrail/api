@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -63,6 +64,11 @@ func planStop(ctx context.Context, tx pgx.Tx, set *packages.Set, args stopArgs) 
 	if err := plan.settleVersions(set, held, known, onSheet); err != nil {
 		return stopPlan{}, err
 	}
+	for _, s := range withdrawnAlone(set, nil) {
+		if s.ModuleID == args.module && s.TaskID == args.task {
+			plan.notes = append(plan.notes, fmt.Sprintf("the index of modules %s withdraws the task already, at %s, for %s", set.Release, s.ModuleVersion, s.Reason))
+		}
+	}
 	left := slices.DeleteFunc(known, func(version string) bool { return slices.Contains(plan.versions, version) })
 	for _, version := range plan.cutOf(set, left) {
 		plan.notes = append(plan.notes, fmt.Sprintf("version %s has the task too and is not named: the work on it there still counts", version))
@@ -77,7 +83,7 @@ func planStop(ctx context.Context, tx pgx.Tx, set *packages.Set, args stopArgs) 
 		}
 	}
 	if pkg, ok := set.Current(formatv0.ModuleID(args.module)); ok {
-		plan.emptied = emptiedBy(pkg, task, stops.Of(rows))
+		plan.emptied = emptiedBy(pkg, task, set.Withdrawn.With(rows))
 	}
 	return plan, nil
 }
@@ -144,7 +150,7 @@ func (p *stopPlan) settleVersions(set *packages.Set, held map[string]*modulepack
 
 // cutOf is those of versions whose attempts of the task still count and would
 // not, were they stopped for the reason: none but for a wrong key, and neither
-// one stopped so already nor one the index withdraws whole for its wrong key.
+// one stopped so already nor one the index withdraws for it, whole or the task.
 func (p *stopPlan) cutOf(set *packages.Set, versions []string) []string {
 	cut := []string{}
 	if !p.cuts() {
@@ -153,11 +159,45 @@ func (p *stopPlan) cutOf(set *packages.Set, versions []string) []string {
 	for _, version := range versions {
 		withdrawn := set.Index.Modules[formatv0.ModuleID(p.module)][formatv0.ModuleVersion(version)].Withdrawn
 		_, stopped := p.already[version]
+		stopped = stopped || withdrawnFor(set, p.module, version, p.task) == p.reason
 		if !stopped && (withdrawn == nil || *withdrawn != formatv0.WithdrawalReasonWrongKey) {
 			cut = append(cut, version)
 		}
 	}
 	return cut
+}
+
+// withdrawnFor is the reason the index of set withdraws the task of the module
+// for at the version, empty when it does not.
+func withdrawnFor(set *packages.Set, id, version, task string) string {
+	entry := set.Index.Modules[formatv0.ModuleID(id)][formatv0.ModuleVersion(version)]
+	return string(entry.WithdrawnTasks[formatv0.TaskID(task)])
+}
+
+// withdrawnAlone is what the index of set withdraws of tasks and no stop of rows
+// is for, by the module, the task and the version, the oldest first.
+func withdrawnAlone(set *packages.Set, rows []store.StoppedTask) []store.StoppedTask {
+	type stop struct{ module, version, task, reason string }
+	stopped := map[stop]bool{}
+	for _, r := range rows {
+		stopped[stop{r.ModuleID, r.ModuleVersion, r.TaskID, r.Reason}] = true
+	}
+	var out []store.StoppedTask
+	for id, versions := range set.Index.Modules {
+		for version, entry := range versions {
+			for task, reason := range entry.WithdrawnTasks {
+				s := stop{string(id), string(version), string(task), string(reason)}
+				if !stopped[s] {
+					out = append(out, store.StoppedTask{ModuleID: s.module, ModuleVersion: s.version, TaskID: s.task, Reason: s.reason})
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b store.StoppedTask) int {
+		return cmp.Or(cmp.Compare(a.ModuleID, b.ModuleID), cmp.Compare(a.TaskID, b.TaskID),
+			slices.Compare(numbersOf(a.ModuleVersion), numbersOf(b.ModuleVersion)))
+	})
+	return out
 }
 
 // lessonsWith is each lesson of the packages held, by its local ID, that has a
@@ -245,15 +285,17 @@ func day(at time.Time) string { return at.UTC().Format(time.DateOnly) }
 
 // inOrder is versions, X.Y.Z, each once, the oldest first.
 func inOrder(versions []string) []string {
-	numbers := func(version string) []int {
-		var out []int
-		for part := range strings.SplitSeq(version, ".") {
-			n, _ := strconv.Atoi(part)
-			out = append(out, n)
-		}
-		return out
-	}
 	return slices.Compact(slices.SortedFunc(slices.Values(versions), func(a, b string) int {
-		return slices.Compare(numbers(a), numbers(b))
+		return slices.Compare(numbersOf(a), numbersOf(b))
 	}))
+}
+
+// numbersOf is the numbers of a version, X.Y.Z, by which versions are ordered.
+func numbersOf(version string) []int {
+	var out []int
+	for part := range strings.SplitSeq(version, ".") {
+		n, _ := strconv.Atoi(part)
+		out = append(out, n)
+	}
+	return out
 }

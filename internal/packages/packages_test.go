@@ -388,30 +388,43 @@ func TestTheNewestReleaseWithdrawsWhatThePinnedOneGives(t *testing.T) {
 
 	pinned, newest := vectorIndexes(t, "withdrawal")
 	cfg := packages.Config{Release: "v0.3.0", Index: packagestest.DigestOf(pinned)}
-	got, err := packages.Withdrawals(cfg, pinned, newest)
+	got, tasks, err := packages.Withdrawals(cfg, pinned, newest)
 	// The times tables 0.1.0 were withdrawn already: the pinned index gives them no more.
 	want := []packages.Withdrawal{{ID: "example/smallest", Version: "0.1.0", Reason: formatv0.WithdrawalReasonUnsuitableContent, Current: true}}
-	if err != nil || !slices.Equal(got, want) {
-		t.Errorf("Withdrawals of the vector withdrawal = %+v, %v; want %+v", got, err, want)
+	if err != nil || !slices.Equal(got, want) || len(tasks) != 0 {
+		t.Errorf("Withdrawals of the vector withdrawal = %+v, %+v, %v; want %+v and no task", got, tasks, err, want)
 	}
-	if got, err := packages.Withdrawals(cfg, pinned, pinned); err != nil || len(got) != 0 {
-		t.Errorf("Withdrawals with the pinned index as the newest = %+v, %v; want none", got, err)
+	if got, tasks, err := packages.Withdrawals(cfg, pinned, pinned); err != nil || len(got)+len(tasks) != 0 {
+		t.Errorf("Withdrawals with the pinned index as the newest = %+v, %+v, %v; want none", got, tasks, err)
+	}
+
+	// The template missing-factor was withdrawn already, and no version is withdrawn
+	// anew.
+	pinned, newest = vectorIndexes(t, "task-withdrawal")
+	cfg = packages.Config{Release: "v0.2.0", Index: packagestest.DigestOf(pinned)}
+	got, tasks, err = packages.Withdrawals(cfg, pinned, newest)
+	wantTasks := []packages.TaskWithdrawal{
+		{ID: "example/times-tables", Version: "0.1.0", Task: "seven-by-eight", Reason: formatv0.TaskWithdrawalReasonWrongKey},
+		{ID: "example/times-tables", Version: "0.2.0", Task: "seven-by-eight", Reason: formatv0.TaskWithdrawalReasonWrongKey},
+	}
+	if err != nil || len(got) != 0 || !slices.Equal(tasks, wantTasks) {
+		t.Errorf("Withdrawals of the vector task-withdrawal = %+v, %+v, %v; want %+v alone", got, tasks, err, wantTasks)
 	}
 
 	pinned, newest = vectorIndexes(t, "next-release")
 	cfg = packages.Config{Release: "v0.1.0", Index: packagestest.DigestOf(pinned)}
-	if got, err := packages.Withdrawals(cfg, pinned, newest); err != nil || len(got) != 0 {
-		t.Errorf("Withdrawals of the vector next-release = %+v, %v; want none", got, err)
+	if got, tasks, err := packages.Withdrawals(cfg, pinned, newest); err != nil || len(got)+len(tasks) != 0 {
+		t.Errorf("Withdrawals of the vector next-release = %+v, %+v, %v; want none", got, tasks, err)
 	}
 	// The newest the other way round: an index of a release before the pinned one.
 	older := packages.Config{Release: "v0.2.0", Index: packagestest.DigestOf(newest)}
-	if _, err := packages.Withdrawals(older, newest, pinned); !errors.Is(err, moduleindex.ErrLatest) {
+	if _, _, err := packages.Withdrawals(older, newest, pinned); !errors.Is(err, moduleindex.ErrLatest) {
 		t.Errorf("Withdrawals of an older newest = %v, want moduleindex.ErrLatest", err)
 	}
-	if _, err := packages.Withdrawals(cfg, newest, newest); !errors.Is(err, packages.ErrIndex) {
+	if _, _, err := packages.Withdrawals(cfg, newest, newest); !errors.Is(err, packages.ErrIndex) {
 		t.Errorf("Withdrawals of another pinned index = %v, want ErrIndex", err)
 	}
-	if _, err := packages.Withdrawals(cfg, pinned, []byte("[]")); !errors.Is(err, packages.ErrNewestIndex) {
+	if _, _, err := packages.Withdrawals(cfg, pinned, []byte("[]")); !errors.Is(err, packages.ErrNewestIndex) {
 		t.Errorf("Withdrawals of a newest that is no index = %v, want ErrNewestIndex", err)
 	}
 }
@@ -433,10 +446,37 @@ func TestAWithdrawalOfAVersionThatIsNotCurrentOrNotInTheWindow(t *testing.T) {
 	pinned := packagestest.Index(t, entries("")...)
 	newest := packagestest.Index(t, entries("wrong_key")...)
 	cfg := packages.Config{Release: "v0.2.0", Index: packagestest.DigestOf(pinned)}
-	got, err := packages.Withdrawals(cfg, pinned, newest)
+	got, tasks, err := packages.Withdrawals(cfg, pinned, newest)
 	want := []packages.Withdrawal{{ID: "example/smallest", Version: "0.1.0", Reason: formatv0.WithdrawalReasonWrongKey}}
-	if err != nil || !slices.Equal(got, want) {
-		t.Errorf("Withdrawals = %+v, %v; want %+v", got, err, want)
+	if err != nil || !slices.Equal(got, want) || len(tasks) != 0 {
+		t.Errorf("Withdrawals = %+v, %+v, %v; want %+v and no task", got, tasks, err, want)
+	}
+}
+
+// A task is named at each version of a module both releases name, one out of the
+// window and one only the newest release holds among them, since a task withdrawn
+// at one is given at none; those of a module that left modules are not.
+func TestATaskIsWithdrawnAtWhicheverVersion(t *testing.T) {
+	t.Parallel()
+
+	entry := func(id, version, format, digest string, tasks map[string]string) packagestest.Entry {
+		return packagestest.Entry{ID: id, Version: version, Format: format, Digest: formatv0.Digest("sha256:" + strings.Repeat(digest, 64)),
+			Release: "v" + version, WithdrawnTasks: tasks}
+	}
+	left := entry("example/left", "0.1.0", module.FormatVersion, "4", nil)
+	pinned := packagestest.Index(t, left, entry("example/m", "0.1.0", "0.3", "1", nil), entry("example/m", "0.2.0", module.FormatVersion, "2", nil))
+	newest := packagestest.Index(t, entry("example/m", "0.1.0", "0.3", "1", map[string]string{"sum": "wrong_key", "add": "answer_leak"}),
+		entry("example/m", "0.2.0", module.FormatVersion, "2", nil), entry("example/m", "0.3.0", module.FormatVersion, "3", map[string]string{"new": "unsuitable_content"}),
+		entry("example/new", "0.3.0", module.FormatVersion, "5", map[string]string{"sum": "wrong_key"}))
+	cfg := packages.Config{Release: "v0.2.0", Index: packagestest.DigestOf(pinned)}
+	got, tasks, err := packages.Withdrawals(cfg, pinned, newest)
+	want := []packages.TaskWithdrawal{
+		{ID: "example/m", Version: "0.1.0", Task: "add", Reason: formatv0.TaskWithdrawalReasonAnswerLeak},
+		{ID: "example/m", Version: "0.1.0", Task: "sum", Reason: formatv0.TaskWithdrawalReasonWrongKey},
+		{ID: "example/m", Version: "0.3.0", Task: "new", Reason: formatv0.TaskWithdrawalReasonUnsuitableContent},
+	}
+	if err != nil || len(got) != 0 || !slices.Equal(tasks, want) {
+		t.Errorf("Withdrawals = %+v, %+v, %v; want %+v alone", got, tasks, err, want)
 	}
 }
 

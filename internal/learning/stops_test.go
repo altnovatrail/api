@@ -3,6 +3,7 @@ package learning_test
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,6 @@ import (
 	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/learning"
 	"github.com/altnovatrail/api/internal/packages/packagestest"
-	"github.com/altnovatrail/api/internal/stops"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -116,12 +116,69 @@ func TestATaskStoppedForAWrongKeyIsOneNeverTried(t *testing.T) {
 	// The engine read the choices before this one.
 	w.exec(t, `DELETE FROM engine_choices WHERE id = $1`, c.GetChoiceId())
 	at := time.Unix(made.in.Time, 0)
-	again, err := w.service.InputOn(t.Context(), w.pool, stops.Of(upTo), l.child, formatv0.AgeCategoryUnder13, at)
+	again, err := w.service.InputOn(t.Context(), w.pool, w.set.Withdrawn.With(upTo), l.child, formatv0.AgeCategoryUnder13, at)
 	if err != nil || !reflect.DeepEqual(again, made.in) {
 		t.Errorf("the input rebuilt from the stops of the choice = %+v, %v; want %+v", again, err, made.in)
 	}
-	if after, err := w.service.InputOn(t.Context(), w.pool, stops.Of(rows), l.child, formatv0.AgeCategoryUnder13, at); err != nil || reflect.DeepEqual(after, made.in) {
+	if after, err := w.service.InputOn(t.Context(), w.pool, w.set.Withdrawn.With(rows), l.child, formatv0.AgeCategoryUnder13, at); err != nil || reflect.DeepEqual(after, made.in) {
 		t.Errorf("the input on every stop is the choice's, %v; want the later stop to change it", err)
+	}
+}
+
+// A release of modules whose index withdraws tasks stops them with no row of the
+// table, as the operator's stop does: the next image gives them no more, closes
+// what is open on them, recomputes the learner model by its release, and leaves
+// out what a task with a wrong key gave. The choice names no stop, and the index
+// of its release rebuilds what the engine read.
+func TestAReleaseThatWithdrawsATaskStopsIt(t *testing.T) {
+	t.Parallel()
+
+	seen := &inputs{}
+	g := gate(t, "", config.RungFull)
+	opts := []learning.Option{learning.WithChosen(seen.see)}
+	w := ownWorld(t, "posts", posts, g, opts...)
+	l := w.learner(t)
+	w.countHelped(t, l, l.child, 1, 2, 3, 4, 5, 6, 7)
+	if got := w.skillMapOf(t, l, l.child)["count-objects"]; tasksOf(got) != [2]int32{7, 7} || got.GetEvidenceCount() != 7 {
+		t.Fatalf("counting = %v, want seven tasks solved", got)
+	}
+	open := w.beginPosts(t, l, l.child, "count-7")
+
+	set := packagestest.Set(t, packagestest.Entry{Pkg: w.current, Release: "v0.2.0",
+		WithdrawnTasks: map[string]string{"count-6": "answer_leak", "count-7": "wrong_key"}})
+	set.Release = "v9.1.0"
+	next := w.released(t, set, g, opts)
+	pool, _, err := next.service.Candidates(w.current, formatv0.AgeCategoryUnder13, "")
+	if err != nil || len(pool) == 0 || slices.Contains(pool, posts+"/task/count-6") || slices.Contains(pool, posts+"/task/count-7") {
+		t.Errorf("the pool before any request = %v, %v; want it without the tasks withdrawn", pool, err)
+	}
+	_, err = next.submit(l, l.child, open, tap(1, 1, "8"))
+	next.stoppedClosed(t, err, open, 0)
+	for range 2 {
+		if got := next.skillMapOf(t, l, l.child)["count-objects"]; !byTasks(got, "grade-1") || tasksOf(got) != [2]int32{5, 5} || got.GetEvidenceCount() != 6 {
+			t.Errorf("counting = %v after the release, want it mastered by the five left, on the evidence of six", got)
+		}
+	}
+	state, err := store.SkillStateOf(t.Context(), w.pool, l.child)
+	if err != nil || state.Mark.Release != "v9.1.0" || state.Mark.Stops != 0 {
+		t.Errorf("the cache is under %+v, %v; want the release's mark and no stop", state.Mark, err)
+	}
+
+	c, err := next.chooseNext(l, l.child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := seen.last()
+	if n := next.stopsOf(t, c.GetChoiceId()); n != 0 {
+		t.Errorf("the choice names the stop %d, want 0", n)
+	}
+	if pool := poolOf(made); strings.Contains(pool, "count-6") || strings.Contains(pool, "count-7") {
+		t.Errorf("the pool = %q, want neither task withdrawn", pool)
+	}
+	next.exec(t, `DELETE FROM engine_choices WHERE id = $1`, c.GetChoiceId())
+	again, err := next.service.InputOn(t.Context(), w.pool, set.Withdrawn.With(nil), l.child, formatv0.AgeCategoryUnder13, time.Unix(made.in.Time, 0))
+	if err != nil || !reflect.DeepEqual(again, made.in) {
+		t.Errorf("the input rebuilt from the index of the release = %+v, %v; want %+v", again, err, made.in)
 	}
 }
 

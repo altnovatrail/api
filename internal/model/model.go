@@ -32,7 +32,7 @@ import (
 )
 
 // Model is the learner model on the packages the image holds, and on the tasks
-// stopped since: none until With gives them.
+// stopped: until With gives those of a moment, the ones the index withdraws.
 type Model struct {
 	set  *packages.Set
 	mark store.Mark
@@ -59,6 +59,7 @@ func New(set *packages.Set, learnerModel string) (*Model, error) {
 	}
 	m := &Model{
 		set:      set,
+		stopped:  set.Withdrawn.With(nil),
 		mark:     store.Mark{LearnerModel: learnerModel, Release: set.Release, Window: module.FormatVersion},
 		wrongKey: map[string]bool{},
 		graphs:   map[formatv0.ModuleID]learnermodel.Graph{},
@@ -88,8 +89,9 @@ func New(set *packages.Set, learnerModel string) (*Model, error) {
 
 // With is the model on the tasks stopped of set, whose last number its mark
 // names: what a request, or a job at a profile, reads the model by, so that a
-// stop recomputes each cache at its next reading. A model with none writes over
-// no cache that a stop moved on.
+// stop recomputes each cache at its next reading. A task that the index
+// withdraws recomputes it by the release of modules, which the mark names too. A
+// model with no stop writes over no cache that one moved on.
 func (m *Model) With(set stops.Set) *Model {
 	c := *m
 	c.stopped, c.mark.Stops = set, set.Number()

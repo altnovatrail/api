@@ -10,6 +10,8 @@ import (
 
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/spec/types/formatv0"
+
+	"github.com/altnovatrail/api/internal/stops"
 )
 
 // Set is the packages a folder holds, as serve reads them at its start: the
@@ -22,6 +24,9 @@ type Set struct {
 	Release string
 	// Index is its index.
 	Index formatv0.ModuleIndex
+	// Withdrawn is the tasks the index withdraws, by which the tasks stopped now
+	// are read.
+	Withdrawn stops.Withdrawn
 	// Packages is each package of the index in the window, withdrawn ones too:
 	// its inventory, canonical view and listing.
 	Packages map[formatv0.Digest]*modulepackage.Package
@@ -56,7 +61,7 @@ func Read(dir string, cfg Config) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	set := &Set{Release: cfg.Release, Index: index, Packages: map[formatv0.Digest]*modulepackage.Package{}, Dir: dir,
+	set := &Set{Release: cfg.Release, Index: index, Withdrawn: stops.In(index), Packages: map[formatv0.Digest]*modulepackage.Package{}, Dir: dir,
 		statuses: statusesOf(index), files: map[formatv0.Digest]map[string]formatv0.Descriptor{}}
 	for _, entry := range inWindow(index) {
 		texts, err := laidTexts(dir, entry.PackageDigest)

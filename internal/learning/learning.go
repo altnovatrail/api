@@ -105,7 +105,7 @@ type Service struct {
 	// model is the learner model, which a close owes the evidence of the attempt.
 	model *model.Model
 	// stops is the tasks stopped, which are given to nobody: those the request read
-	// (onStops), as its model has them.
+	// (onStops), as its model has them; until then, those the index withdraws.
 	stops stops.Set
 	// engine is the version of engine, which every choice keeps.
 	engine string
@@ -255,7 +255,7 @@ func New(set *packages.Set, gate *admission.Gate, opts ...Option) (*Service, err
 	if err != nil {
 		return nil, err
 	}
-	s.model = m
+	s.model, s.stops = m, set.Withdrawn.With(nil)
 	return s, nil
 }
 
@@ -297,7 +297,7 @@ type handled struct{ service *Service }
 // stopped now, which the request reads here once, so that the state it settles,
 // the choice it makes and what the choice records are of one list.
 func (h handled) load(ctx context.Context) (*Service, error) {
-	set, err := stops.Load(ctx, h.service.db)
+	set, err := h.service.set.Withdrawn.Load(ctx, h.service.db)
 	if err != nil {
 		return nil, refused(ctx, err)
 	}
@@ -331,7 +331,7 @@ func across[S any, Res proto.Message](ctx context.Context, s *Service, key rpc.K
 		Prepare: p.Prepare,
 		Call:    p.Call,
 		Finish: func(tx pgx.Tx, state S) (Res, store.KeyTarget, error) {
-			set, err := stops.Load(ctx, tx)
+			set, err := s.set.Withdrawn.Load(ctx, tx)
 			if err != nil {
 				var none Res
 				return none, store.KeyTarget{}, err

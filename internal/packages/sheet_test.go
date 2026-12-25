@@ -88,7 +88,7 @@ func TestTheTasksOfAPageOnTheSheet(t *testing.T) {
 	if len(want) == 0 || len(want) > packages.MaxSheetTasks || !slices.Equal(got, want) {
 		t.Errorf("SheetTasks = %v, want %v", got, want)
 	}
-	left := packages.SheetTasks(pkg, "adult", stops.Of([]store.StoppedTask{
+	left := packages.SheetTasks(pkg, "adult", stops.Withdrawn{}.With([]store.StoppedTask{
 		{Number: 1, ModuleID: string(pkg.View.Manifest.ID), ModuleVersion: "0.0.1", TaskID: want[0], Reason: "answer_leak"},
 		{Number: 2, ModuleID: "example/other", ModuleVersion: "0.0.1", TaskID: want[1], Reason: "answer_leak"}}))
 	if len(left) != len(want)-1 || string(left[0]) != want[1] {

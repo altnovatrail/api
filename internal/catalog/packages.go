@@ -135,7 +135,7 @@ func (s *PackageService) examples(ctx context.Context, digest, screen string) (v
 	if err != nil {
 		return views{}, nil, err
 	}
-	set, err := stops.Load(ctx, s.db)
+	set, err := s.c.set.Withdrawn.Load(ctx, s.db)
 	if err != nil {
 		cache(ctx, noStore)
 		return views{}, nil, rpc.Failed(ctx, err)
@@ -152,7 +152,7 @@ func (s *PackageService) CheckPackages(ctx context.Context, req *v1.CheckPackage
 	if slices.ContainsFunc(req.GetPackageDigests(), func(digest string) bool { return !packages.IsDigest(digest) }) {
 		return nil, notADigest()
 	}
-	set, err := stops.Load(ctx, s.db)
+	set, err := s.c.set.Withdrawn.Load(ctx, s.db)
 	if err != nil {
 		return nil, rpc.Failed(ctx, err)
 	}

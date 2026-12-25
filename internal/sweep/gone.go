@@ -12,7 +12,6 @@ import (
 	"github.com/altnovatrail/api/internal/logging"
 	"github.com/altnovatrail/api/internal/model"
 	"github.com/altnovatrail/api/internal/packages"
-	"github.com/altnovatrail/api/internal/stops"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -39,7 +38,7 @@ type AfterJob struct {
 // neither the rights nor the sign-in service.
 func After(db DB, set *packages.Set, m *model.Model, log *slog.Logger) *AfterJob {
 	gone := slices.Compact(slices.Sorted(slices.Values(slices.Concat(set.NotGiven(), set.SheetDigests()))))
-	return &AfterJob{job{db: db, model: m, gone: gone, kept: keptOf(set), log: log, moment: logging.MomentAfter}}
+	return &AfterJob{job{db: db, model: m, withdrawn: set.Withdrawn, gone: gone, kept: keptOf(set), log: log, moment: logging.MomentAfter}}
 }
 
 // Run runs one pass of the job after a rollout at now, until ctx ends, as the
@@ -62,7 +61,7 @@ type StopJob struct {
 // the open attempts of every stopped task, so that a pass cut short is finished
 // by the next, whichever task it follows.
 func Stopped(db DB, set *packages.Set, m *model.Model, log *slog.Logger) *StopJob {
-	return &StopJob{job{db: db, model: m, gone: set.NotGiven(), log: log, moment: logging.MomentTasks}}
+	return &StopJob{job{db: db, model: m, withdrawn: set.Withdrawn, gone: set.NotGiven(), log: log, moment: logging.MomentTasks}}
 }
 
 // Run runs one pass at now, until ctx ends: the steps of logging.StopSteps.
@@ -135,7 +134,7 @@ func (j *job) goneAttempts(ctx context.Context, now time.Time, step *Step) {
 // wrong answers give evidence. The stops are read once: what is open on one that
 // comes during the step, the pass of its own command closes.
 func (j *job) stoppedAttempts(ctx context.Context, now time.Time, step *Step) {
-	set, err := stops.Load(ctx, j.db)
+	set, err := j.withdrawn.Load(ctx, j.db)
 	if err != nil {
 		j.failed(ctx, step, err)
 		return
@@ -220,7 +219,7 @@ func (j *job) closeAttempt(ctx context.Context, tx pgx.Tx, profileID, attemptID,
 // tasks stopped now, read in tx: a stop that came during the pass holds from
 // the next profile.
 func (j *job) settleModel(ctx context.Context, tx pgx.Tx, profileID string, now time.Time) (model.Settled, error) {
-	set, err := stops.Load(ctx, tx)
+	set, err := j.withdrawn.Load(ctx, tx)
 	if err != nil {
 		return model.Settled{}, err
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/altnovatrail/api/internal/config"
 	"github.com/altnovatrail/api/internal/learning"
 	"github.com/altnovatrail/api/internal/packages"
+	"github.com/altnovatrail/api/internal/stops"
 	"github.com/altnovatrail/api/internal/tutorstub"
 )
 
@@ -82,14 +83,13 @@ func TestThePinnedReleaseIsLearnedOn(t *testing.T) {
 	}
 	// What the engine gives begins: a task, or a lesson's run and its first task segment.
 	w.started(t, l, l.adult, c)
-	if lessons := slices.Sorted(maps.Keys(pkg.View.Lessons)); len(lessons) > 0 {
-		lesson := lessons[0]
+	if lesson, segment := firstTaskSegment(pkg, set.Withdrawn.With(nil)); segment > 0 {
 		opened, err := w.learning.OpenLesson(l.ctx, &v1.OpenLessonRequest{ProfileId: l.adult,
 			ChoiceId: w.lessonChoiceOf(t, l.adult, courseModule, string(lesson))})
 		if err != nil {
 			t.Fatalf("OpenLesson %s: %v", lesson, err)
 		}
-		if _, err := w.segment(l, l.adult, opened.GetRun().GetLessonRunId(), firstTaskSegment(pkg.View.Lessons[lesson])); err != nil {
+		if _, err := w.segment(l, l.adult, opened.GetRun().GetLessonRunId(), segment); err != nil {
 			t.Errorf("the first task segment of %s did not begin: %v", lesson, err)
 		}
 	}
@@ -133,7 +133,8 @@ func TestThePinnedReleaseIsLearnedOn(t *testing.T) {
 // boardIsLearnedOn walks the owner's path on the module of tutor's board in the
 // dev mode, the gate and the stub of tutor as just dev builds them: the owner's
 // catalog gives its current version, it connects as a module solved on the
-// sheet, its page begins with every task of it open, the engine chooses none,
+// sheet, its page begins with every task of it open that the index does not
+// withdraw, the engine chooses none,
 // and a task is checked as a task from paper is — not yet, then correct — with
 // no evidence.
 func boardIsLearnedOn(t *testing.T, set *packages.Set) {
@@ -156,8 +157,14 @@ func boardIsLearnedOn(t *testing.T, set *packages.Set) {
 	}
 	page, err := w.paper.BeginPaperAttempts(l.ctx, &v1.BeginPaperAttemptsRequest{ProfileId: l.adult, IdempotencyKey: uuid.NewString(),
 		PageId: "module.novatrail.check-board", ModuleId: boardModule})
-	if err != nil || len(page.GetTasks()) != len(pkg.View.Tasks) || len(page.GetAttemptIds()) != len(pkg.View.Tasks) {
-		t.Fatalf("the page of %s = %d tasks, %v; want all %d", boardModule, len(page.GetTasks()), err, len(pkg.View.Tasks))
+	given := 0
+	for id := range pkg.View.Tasks {
+		if !set.Withdrawn.With(nil).Has(boardModule, string(id)) {
+			given++
+		}
+	}
+	if err != nil || len(page.GetTasks()) != given || len(page.GetAttemptIds()) != given {
+		t.Fatalf("the page of %s = %d tasks, %v; want all %d", boardModule, len(page.GetTasks()), err, given)
 	}
 	if c, err := w.chooseNext(l, l.adult); err != nil || c.GetKind() != v1.ChoiceKind_CHOICE_KIND_NOTHING {
 		t.Errorf("something else with the board alone = %v, %v; want nothing", c, err)
@@ -218,14 +225,18 @@ func novatrailCatalog(t *testing.T, dir string, cfg packages.Config) {
 	}
 }
 
-// firstTaskSegment is the place of the lesson's first task segment, from 1.
-func firstTaskSegment(lesson formatv0.Lesson) int32 {
-	for i, s := range lesson.Segments {
-		if s.Task != nil {
-			return int32(i + 1)
+// firstTaskSegment is the first lesson of pkg, by its ID, with a segment of a task
+// that is not stopped, and the place of the first of them, from 1; 0 when no lesson
+// has one.
+func firstTaskSegment(pkg *modulepackage.Package, stopped stops.Set) (formatv0.LessonID, int32) {
+	for _, id := range slices.Sorted(maps.Keys(pkg.View.Lessons)) {
+		for i, s := range pkg.View.Lessons[id].Segments {
+			if s.Task != nil && !stopped.Has(string(pkg.View.Manifest.ID), string(*s.Task)) {
+				return id, int32(i + 1)
+			}
 		}
 	}
-	return 0
+	return "", 0
 }
 
 // tappedWithQuestion is a task of the engine's pool, the first by ID, that a tap

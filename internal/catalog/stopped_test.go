@@ -111,6 +111,33 @@ func TestAStoppedTaskIsNoExampleAndIsNamed(t *testing.T) {
 	}
 }
 
+// A task the index of the image withdraws, at whatever version of its module, is
+// named and left out of the examples as one the operator stopped is, beside it.
+func TestATaskTheIndexWithdrawsIsNoExampleAndIsNamed(t *testing.T) {
+	t.Parallel()
+
+	choices := packagestest.Own(t, "choices")
+	w := newWorldWith(t, []packagestest.Entry{{Pkg: choices, Release: "v0.2.0"},
+		{Pkg: packagestest.Own(t, "choices", "0.9.0"), Release: "v0.1.0", WithdrawnTasks: map[string]string{"pairs": "wrong_key"}}})
+	l := w.learner(t, "uid-owner")
+	w.stop(t, "greater")
+	of, err := w.packages.GetExamples(t.Context(), &v1.GetExamplesRequest{PackageDigest: string(choices.Digest)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var named []string
+	for _, e := range of.GetExamples() {
+		named = append(named, idsOf(t, e.GetTask())...)
+	}
+	if !slices.Equal(named, []string{"apples"}) {
+		t.Errorf("the examples = %v, want apples alone", named)
+	}
+	res, err := w.packages.CheckPackages(l.ctx, &v1.CheckPackagesRequest{PackageDigests: []string{string(choices.Digest)}})
+	if err != nil || !slices.Equal(res.GetPackages()[0].GetStoppedTaskIds(), []string{"greater", "pairs"}) {
+		t.Errorf("the check of the package = %v, %v; want greater and pairs stopped", res, err)
+	}
+}
+
 // The examples and the check of the packages on a database that cannot give the
 // stops are unavailable, and nobody keeps the refusal; the open views of a
 // package, which hold no task, need no database.

@@ -128,7 +128,7 @@ func (s *ModuleService) ConnectModule(ctx context.Context, req *v1.ConnectModule
 	}
 	id := formatv0.ModuleID(req.GetModuleId())
 	if code, cause, refused := s.c.unconnectable(id, category); refused {
-		now, err := connectionsOf(ctx, s.db, req.GetProfileId())
+		now, err := s.c.connectionsOf(ctx, s.db, req.GetProfileId())
 		if err != nil {
 			return nil, rpc.Failed(ctx, err)
 		}
@@ -185,7 +185,7 @@ func (s *ModuleService) ListConnectedModules(ctx context.Context, req *v1.ListCo
 	if err != nil {
 		return nil, err
 	}
-	now, err := connectionsOf(ctx, s.db, req.GetProfileId())
+	now, err := s.c.connectionsOf(ctx, s.db, req.GetProfileId())
 	if err != nil {
 		return nil, rpc.Failed(ctx, err)
 	}
@@ -253,7 +253,7 @@ type connections struct {
 }
 
 // connectionsOf reads the connections of the profile in db.
-func connectionsOf(ctx context.Context, db interface {
+func (c *Catalog) connectionsOf(ctx context.Context, db interface {
 	store.Querier
 	store.Lister
 }, profileID string) (connections, error) {
@@ -261,7 +261,7 @@ func connectionsOf(ctx context.Context, db interface {
 	if err != nil {
 		return connections{}, err
 	}
-	set, err := stops.Load(ctx, db)
+	set, err := c.set.Withdrawn.Load(ctx, db)
 	return connections{rows: rows, stopped: set}, err
 }
 
@@ -276,7 +276,7 @@ func (s *ModuleService) change(ctx context.Context, profileID string, fn func(pg
 			return err
 		}
 		var err error
-		now, err = connectionsOf(ctx, tx, profileID)
+		now, err = s.c.connectionsOf(ctx, tx, profileID)
 		return err
 	})
 	if err != nil {

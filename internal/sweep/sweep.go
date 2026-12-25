@@ -29,6 +29,7 @@ import (
 	"github.com/altnovatrail/api/internal/logging"
 	"github.com/altnovatrail/api/internal/model"
 	"github.com/altnovatrail/api/internal/packages"
+	"github.com/altnovatrail/api/internal/stops"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -81,6 +82,9 @@ type Signin interface {
 type job struct {
 	db    DB
 	model *model.Model
+	// withdrawn is the tasks the index of the image withdraws, by which the job
+	// reads the tasks stopped.
+	withdrawn stops.Withdrawn
 	// gone is the digests of the packages the image no longer gives, of its set.
 	gone []string
 	// kept is the modules the index of the image names: every row of a profile
@@ -109,7 +113,7 @@ type Sweeper struct {
 // leaves it.
 func New(db DB, set *packages.Set, m *model.Model, rights Rights, signin Signin, settle time.Duration, log *slog.Logger) *Sweeper {
 	return &Sweeper{
-		job:    job{db: db, model: m, gone: set.NotGiven(), log: log, moment: logging.MomentSweep},
+		job:    job{db: db, model: m, withdrawn: set.Withdrawn, gone: set.NotGiven(), log: log, moment: logging.MomentSweep},
 		rights: rights, signin: signin, deleter: deletion.New(db, rights, signin), settle: settle,
 	}
 }

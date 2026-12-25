@@ -30,8 +30,14 @@ type shop struct {
 	ids           []string
 }
 
-func newShop(t *testing.T) *shop {
+// newShop is the shop of an index that withdraws tasks of 1.0.0, apples when none
+// are given.
+func newShop(t *testing.T, withdrawn ...map[string]string) *shop {
 	t.Helper()
+	tasks := map[string]string{"apples": "answer_leak"}
+	if len(withdrawn) > 0 {
+		tasks = withdrawn[0]
+	}
 	first := packagestest.Own(t, "choices")
 	second := packagestest.OwnEdited(t, "choices", "1.1.0", func(path string, data []byte) []byte {
 		if path == "tasks/parity.yaml" {
@@ -40,7 +46,7 @@ func newShop(t *testing.T) *shop {
 		return data
 	})
 	entries := []packagestest.Entry{
-		{Pkg: first, Release: "v0.1.0", WithdrawnTasks: map[string]string{"apples": "answer_leak"}},
+		{Pkg: first, Release: "v0.1.0", WithdrawnTasks: tasks},
 		{Pkg: second, Release: "v0.1.1"},
 		{ID: "example/choices", Version: "0.9.0", Format: "0.3", Digest: leftImage, Release: "v0.0.9"},
 		{ID: "example/choices", Version: "0.8.0", Format: "0.3", Digest: leftImage, Release: "v0.0.8"},
@@ -327,14 +333,34 @@ func TestATaskOnlyTheSheetHoldsIsStoppedAtTheVersionNamed(t *testing.T) {
 	}
 }
 
+// What the index withdraws counts as stopped already: the operator is told of it,
+// the work it cut is not counted again, and a skill whose other tasks it withdraws
+// is one the stop empties.
+func TestAStopBesideAWithdrawalOfTheIndex(t *testing.T) {
+	t.Parallel()
+
+	s := newShop(t, map[string]string{"pairs": "wrong_key", "greater": "unsuitable_content"})
+	s.closed(t, s.profiles[0], "pairs", "1.0.0", s.first)
+	s.closed(t, s.profiles[0], "pairs", "1.1.0", s.second)
+	code, stdout, stderr := s.tasks(t, "stop", "-module=example/choices", "-task=pairs", "-reason=wrong_key")
+	if code != exitOK {
+		t.Fatalf("a dry run = %d, %q, %q", code, stdout, stderr)
+	}
+	says(t, stdout, "the index of modules v9.0.0 withdraws the task already, at 1.0.0, for wrong_key",
+		"closed attempts that will count no more: 1, with 1 pieces of evidence, of 1 profiles",
+		"skill comparing has no other task for under_13: it counts as passed, and the skills after it open")
+}
+
 // The list counts the reports of tasks and names the stops, with whether the
-// index of modules holds each for its reason; it quotes no report.
+// index of modules holds each for its reason, and what the index alone withdraws;
+// it quotes no report.
 func TestTheOperatorListsTheTasksReportedAndStopped(t *testing.T) {
 	t.Parallel()
 
 	s := newShop(t)
 	code, stdout, stderr := s.tasks(t, "list")
-	if want := "tasks reported, by the reason: 0\ntasks stopped, by the version and the reason: 0\n"; code != exitOK || stdout != want || stderr != "" {
+	if want := "tasks reported, by the reason: 0\ntasks stopped, by the version and the reason: 0\n" +
+		"tasks withdrawn by the index of modules v9.0.0 alone: 1\nexample/choices 1.0.0, task apples: answer_leak\n"; code != exitOK || stdout != want || stderr != "" {
 		t.Errorf("the list of nothing = %d, %q, %q; want %q", code, stdout, stderr, want)
 	}
 	for _, row := range []string{
@@ -358,6 +384,7 @@ tasks stopped, by the version and the reason: 3
 example/choices 1.0.0, task apples: answer_leak, stopped on 2026-12-22, in the index of modules v9.0.0: yes
 example/choices 1.0.0, task apples: wrong_key, stopped on 2026-12-22, in the index of modules v9.0.0: no
 example/choices 1.1.0, task apples: answer_leak, stopped on 2026-12-22, in the index of modules v9.0.0: no
+tasks withdrawn by the index of modules v9.0.0 alone: 0
 `
 	if code != exitOK || stdout != want || stderr != "" {
 		t.Errorf("the list = %d, %q; want\n%s\ngot\n%s", code, stderr, want, stdout)

@@ -87,27 +87,43 @@ type Withdrawal struct {
 	Current bool
 }
 
+// TaskWithdrawal is a task that the newest release withdraws at a version, and
+// the pinned release does not: until modules.json pins a release that marks it,
+// api gives the task, unless the operator stopped it, and for a wrong key counts
+// what the work on it at the version gave.
+type TaskWithdrawal struct {
+	ID      formatv0.ModuleID
+	Version formatv0.ModuleVersion
+	Task    formatv0.TaskID
+	Reason  formatv0.TaskWithdrawalReason
+}
+
 // Withdrawals is the check of the scheduled job Withdrawals: index must be the
 // bytes of the index cfg pins, and latest the index of the newest release of
 // modules, whose signature the job has checked by release-verify. It gives each
 // version that the pinned index gives — in api's window, and not withdrawn —
-// and that latest withdraws, by module ID and then by version, each in the
-// order of its bytes. Only the newest index knows of every withdrawal so far,
-// and module-kit joins them to the pinned index (moduleindex.WithLatest): an
-// index that does not keep every entry of the pinned one, as one of an older
-// release, gives an error that is moduleindex.ErrLatest.
-func Withdrawals(cfg Config, index, latest []byte) ([]Withdrawal, error) {
+// and that latest withdraws, and each task that latest withdraws and the pinned
+// index does not, by module ID, by version and by task, each in the order of
+// its bytes. The tasks are of every version of a module both indexes name: a
+// task is given at none once any version names it, one of a later release too,
+// and a version out of the window has evidence still. An index does not say which
+// versions hold a task, so one that no version given holds is named as well.
+// Only the newest index knows of every withdrawal so far, and module-kit joins
+// them to the pinned index (moduleindex.WithLatest): an index that does not keep
+// every entry of the pinned one, as one of an older release, gives an error that
+// is moduleindex.ErrLatest.
+func Withdrawals(cfg Config, index, latest []byte) ([]Withdrawal, []TaskWithdrawal, error) {
 	pinned, err := checkIndex(index, cfg.Index)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	newest, err := moduleindex.Read(latest)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrNewestIndex, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrNewestIndex, err)
 	}
 	joined, err := moduleindex.WithLatest(pinned, newest)
 	if err != nil {
-		return nil, fmt.Errorf("packages: %w", err)
+		return nil, nil, fmt.Errorf("packages: %w", err)
 	}
 	var withdrawals []Withdrawal
 	for _, id := range slices.Sorted(maps.Keys(pinned.Modules)) {
@@ -122,5 +138,23 @@ func Withdrawals(cfg Config, index, latest []byte) ([]Withdrawal, error) {
 			withdrawals = append(withdrawals, Withdrawal{ID: id, Version: v, Reason: *later.Withdrawn, Current: v == current})
 		}
 	}
-	return withdrawals, nil
+	return withdrawals, taskWithdrawals(pinned, newest), nil
+}
+
+// taskWithdrawals is each task that newest withdraws and pinned does not, of the
+// modules both name.
+func taskWithdrawals(pinned, newest formatv0.ModuleIndex) []TaskWithdrawal {
+	var tasks []TaskWithdrawal
+	for _, id := range slices.Sorted(maps.Keys(pinned.Modules)) {
+		versions := newest.Modules[id]
+		for _, v := range slices.Sorted(maps.Keys(versions)) {
+			withdrawn := versions[v].WithdrawnTasks
+			for _, task := range slices.Sorted(maps.Keys(withdrawn)) {
+				if _, known := pinned.Modules[id][v].WithdrawnTasks[task]; !known {
+					tasks = append(tasks, TaskWithdrawal{ID: id, Version: v, Task: task, Reason: withdrawn[task]})
+				}
+			}
+		}
+	}
+	return tasks
 }

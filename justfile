@@ -429,8 +429,9 @@ ci-modules:
 # releases/latest leads to, with no token; its index and its signature, which release-verify
 # checks on every run, even when it is the pinned release; the pinned release's index, which its
 # digest holds; then cmd/modules-check with -latest, which fails while the newest index
-# withdraws a version that the pinned one gives, until modules.json pins a release that marks it.
-# Fail when the newest release of modules withdraws a version modules.json's release gives.
+# withdraws a version that the pinned one gives, or a task that the pinned one does not withdraw,
+# until modules.json pins a release that marks it.
+# Fail when the newest release of modules withdraws what modules.json's release gives.
 ci-withdrawals:
     #!/usr/bin/env bash
     set -euo pipefail
