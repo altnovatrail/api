@@ -351,7 +351,7 @@ func open(ctx context.Context, opens *config.Serve, cat *catalog.Catalog, attemp
 	handlers := rpc.Handlers{
 		Account:  account.New(p.pool, p.rights, p.signin, append([]account.Option{account.WithGoals(attempts.Goals(p.pool))}, options...)...),
 		Module:   cat.Modules(p.pool),
-		Package:  cat.Packages(),
+		Package:  cat.Packages(p.pool),
 		Learning: attempts.Learning(p.pool),
 		Attempt:  attempts.Attempts(p.pool),
 		Progress: attempts.Progress(p.pool, p.rights),

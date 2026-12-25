@@ -244,17 +244,6 @@ func ConsentText(ctx context.Context, db Querier, profileID string) (TextRef, er
 	return ref, nil
 }
 
-// OnSheet says whether the attempt is of the tasks of a module solved on the
-// sheet, whose page is the module's and no photo.
-func OnSheet(ctx context.Context, db Querier, profileID, attemptID string) (bool, error) {
-	var sheet bool
-	if err := db.QueryRow(ctx, `SELECT sheet_module IS NOT NULL FROM attempts WHERE id = $1 AND profile_id = $2`,
-		attemptID, profileID).Scan(&sheet); err != nil {
-		return false, fmt.Errorf("store: read the attempt's page: %w", err)
-	}
-	return sheet, nil
-}
-
 // KeepingBasis is what the server keeps the works of a profile by: the text its
 // consent stands on with the version agreed to — the owner's own profile stands
 // on the privacy policy accepted with the account —, and whether the consent to

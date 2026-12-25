@@ -235,7 +235,7 @@ func readyWith(st letterState, outcome *v1.Outcome) *v1.WritePortraitLetterRespo
 // what a call that went cost. tutor fits the request to the bound of its text,
 // dropping the least of it first, and checks it before the quota is
 // reserved: one it refuses calls nothing and spends nothing, an outcome "AI
-// failure". The call runs between two transactions (rpc.Across); a letter
+// failure". The call runs between two transactions (across); a letter
 // written in its place meanwhile — another device's of the month — stays and is
 // the answer. A repeat under the key gets the profile's letter as it stands and
 // the outcome the record keeps, with no AI: the record keeps no letter.
@@ -286,7 +286,7 @@ func (p *ProgressService) WritePortraitLetter(ctx context.Context, req *v1.Write
 	defer act.End()
 	route := routeOf(act, category, req.GetOwnKey())
 	admitted := s.letters.Letter(category, req.GetOwnKey().GetProvider())
-	answer, err := rpc.Across(ctx, s.db, key, req, rpc.Phases[lettering, *v1.WritePortraitLetterResponse]{
+	answer, err := across(ctx, s, key, req, phases[lettering, *v1.WritePortraitLetterResponse]{
 		Prepare: func(tx pgx.Tx, _ string) (lettering, store.KeyTarget, error) {
 			l, err := s.letterAsked(ctx, tx, req, category, zone, route, admitted)
 			return l, store.KeyTarget{ProfileID: profileID}, err
@@ -294,7 +294,7 @@ func (p *ProgressService) WritePortraitLetter(ctx context.Context, req *v1.Write
 		Call: func(ctx context.Context, l lettering) lettering {
 			return s.writeLetter(ctx, l, req.GetOwnKey().GetKey())
 		},
-		Finish: func(tx pgx.Tx, l lettering) (*v1.WritePortraitLetterResponse, store.KeyTarget, error) {
+		Finish: func(s *Service, tx pgx.Tx, l lettering) (*v1.WritePortraitLetterResponse, store.KeyTarget, error) {
 			return s.letterWritten(ctx, tx, profileID, l)
 		},
 	})

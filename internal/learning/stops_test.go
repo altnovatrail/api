@@ -43,13 +43,13 @@ func (w *world) stopsOf(t *testing.T, choice string) int64 {
 	return n
 }
 
-// A task stopped for another reason than its key keeps what its attempts gave;
-// one stopped for a wrong key is, from the next request of every instance on, a
-// task never tried: its skill, mastered by its tasks, is so no more, the
-// indicators and the abilities count the others alone, and the engine reads the
-// profile's last attempt with no result. A choice names the last stop it was
-// made on, and the stops up to it rebuild what the engine read, whatever was
-// stopped since.
+// A task stopped leaves the pool its skill is passed by, whatever the reason,
+// from the next request of every instance on. Stopped for another reason than
+// its key it keeps what its attempts gave; for a wrong key it is a task never
+// tried: the evidence, the indicators and the abilities count the others alone,
+// and the engine reads the profile's last attempt with no result. A choice names
+// the last stop it was made on, and the stops up to it rebuild what the engine
+// read, whatever was stopped since.
 func TestATaskStoppedForAWrongKeyIsOneNeverTried(t *testing.T) {
 	t.Parallel()
 
@@ -79,14 +79,14 @@ func TestATaskStoppedForAWrongKeyIsOneNeverTried(t *testing.T) {
 
 	w.stop(t, posts, version, "count-6", "answer_leak")
 	for _, w := range []*world{w, other} {
-		if got, answered, tasks := read(w); !byTasks(got, "grade-1") || tasksOf(got) != [2]int32{7, 7} || got.GetEvidenceCount() != 7 || answered != 7 || tasks != 7 {
-			t.Errorf("counting = %v after a stop for a leak, with %d attempts and %d tasks; want it mastered by its seven tasks", got, answered, tasks)
+		if got, answered, tasks := read(w); !byTasks(got, "grade-1") || tasksOf(got) != [2]int32{6, 6} || got.GetEvidenceCount() != 7 || answered != 7 || tasks != 7 {
+			t.Errorf("counting = %v after a stop for a leak, with %d attempts and %d tasks; want it mastered by the six left, on the evidence of seven", got, answered, tasks)
 		}
 	}
 	last := w.stop(t, posts, version, "count-7", "wrong_key")
 	for _, w := range []*world{other, w} {
-		if got, answered, tasks := read(w); got.GetMasteryBand() != "" || tasksOf(got) != [2]int32{7, 6} || got.GetEvidenceCount() != 6 || answered != 6 || tasks != 6 {
-			t.Errorf("counting = %v after a stop for a wrong key, with %d attempts and %d tasks; want six of seven solved, not mastered", got, answered, tasks)
+		if got, answered, tasks := read(w); !byTasks(got, "grade-1") || tasksOf(got) != [2]int32{5, 5} || got.GetEvidenceCount() != 6 || answered != 6 || tasks != 6 {
+			t.Errorf("counting = %v after a stop for a wrong key, with %d attempts and %d tasks; want it mastered by the five left, on the evidence of six", got, answered, tasks)
 		}
 	}
 
@@ -140,9 +140,11 @@ func TestTheProgressMarksTheAttemptsOfAStoppedTask(t *testing.T) {
 	w.stop(t, posts, version, "count-1", "wrong_key")
 	w.stop(t, posts, "0.9.0", "count-2", "wrong_key")
 	w.stop(t, posts, version, "count-3", "unsuitable_content")
-	w.stop(t, posts, version, "count-4", "answer_leak")
 	open := w.beginPosts(t, l, l.child, "count-4")
-	w.exec(t, `UPDATE attempts SET close_reason = 'task_stopped', closed_at = now() WHERE id = $1`, open)
+	w.stop(t, posts, version, "count-4", "answer_leak")
+	if _, err := w.learning.GetOpenAttempt(l.ctx, &v1.GetOpenAttemptRequest{ProfileId: l.child, AttemptId: open}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Errorf("the open attempt of the task stopped = %v, want it closed", err)
+	}
 
 	page, err := w.progress.GetProgress(l.ctx, &v1.GetProgressRequest{ProfileId: l.child})
 	if err != nil || len(page.GetAttempts()) != 4 {

@@ -224,24 +224,27 @@ func TestNothingToGiveSaysWhyOnlyForAI(t *testing.T) {
 	}
 }
 
-// The next task segment of a run is its first task segment that has not ended:
-// an explanation is none, and a run whose every task segment has ended has none.
+// The next task segment of a run is its first task segment that has not ended
+// and whose task is not stopped: an explanation is none, and a run past every
+// task segment has none.
 func TestTheNextTaskOfARunIsItsFirstNotEnded(t *testing.T) {
 	t.Parallel()
 
 	lesson := packagestest.Own(t, "choices").View.Lessons["basics"]
 	for _, c := range []struct {
-		ended []int
-		want  formatv0.TaskID
-		found bool
+		segments runSegments
+		want     formatv0.TaskID
+		found    bool
 	}{
-		{nil, "pick", true},
-		{[]int{2}, "pairs", true},
-		{[]int{4}, "pick", true},
-		{[]int{2, 4}, "", false},
+		{runSegments{}, "pick", true},
+		{runSegments{ended: []int{2}}, "pairs", true},
+		{runSegments{ended: []int{4}}, "pick", true},
+		{runSegments{ended: []int{2, 4}}, "", false},
+		{runSegments{stopped: []int{2}}, "pairs", true},
+		{runSegments{ended: []int{2}, stopped: []int{4}}, "", false},
 	} {
-		if got, found := nextTask(lesson, c.ended); got != c.want || found != c.found {
-			t.Errorf("the next task after %v = %q (%v), want %q (%v)", c.ended, got, found, c.want, c.found)
+		if got, found := nextTask(lesson, c.segments); got != c.want || found != c.found {
+			t.Errorf("the next task after %v = %q (%v), want %q (%v)", c.segments, got, found, c.want, c.found)
 		}
 	}
 }

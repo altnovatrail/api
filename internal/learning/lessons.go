@@ -173,6 +173,8 @@ func (s *Service) moduleLesson(ctx context.Context, tx pgx.Tx, profileID string,
 			m.Stages = int32(stages.count)
 		}
 	}
+	// A segment whose task is stopped is not among them: the run goes past it only
+	// once the learner comes to it.
 	ended, err := store.EndedSegments(ctx, tx, profileID, r.ID)
 	if err != nil {
 		return nil, err

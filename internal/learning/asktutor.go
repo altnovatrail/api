@@ -113,13 +113,13 @@ func (a *AttemptService) AskTutor(ctx context.Context, req *v1.AskTutorRequest) 
 	}
 	var answer *v1.AskTutorResponse
 	if admitted {
-		answer, err = rpc.Across(ctx, s.db, key, req, rpc.Phases[asking, *v1.AskTutorResponse]{
+		answer, err = across(ctx, s, key, req, phases[asking, *v1.AskTutorResponse]{
 			Prepare: func(tx pgx.Tx, _ string) (asking, store.KeyTarget, error) {
 				q, err := prepare(tx)
 				return q, store.KeyTarget{ProfileID: profileID, AttemptID: q.attemptID}, err
 			},
 			Call: func(ctx context.Context, q asking) asking { return s.ask(ctx, q, req.GetOwnKey().GetKey()) },
-			Finish: func(tx pgx.Tx, q asking) (*v1.AskTutorResponse, store.KeyTarget, error) {
+			Finish: func(s *Service, tx pgx.Tx, q asking) (*v1.AskTutorResponse, store.KeyTarget, error) {
 				return s.questionTold(ctx, tx, profileID, q)
 			},
 		})

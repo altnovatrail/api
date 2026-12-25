@@ -2,8 +2,10 @@ package catalog
 
 import (
 	"context"
+	"slices"
 
 	"connectrpc.com/connect/v2"
+	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/module-kit/openview"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	"github.com/altnovatrail/spec/contracts/novatrail/api/v1/apiv1connect"
@@ -12,21 +14,26 @@ import (
 	"github.com/altnovatrail/api/internal/langtag"
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/rpc"
+	"github.com/altnovatrail/api/internal/stops"
+	"github.com/altnovatrail/api/internal/store"
 )
 
 // PackageService gives what a package gives by its digest: the open views of its
 // manifest, skill graph, technique catalog, class catalog, memo, example tasks
 // and examples of each skill, which go without a token by Connect GET and are
-// cached for a day, and which digests the image still gives. GetSolvingSteps, which
+// cached for a day, the examples for five minutes, and which digests the image
+// still gives. The examples and the check read the tasks stopped, at each
+// request: no more of the service reads the database. GetSolvingSteps, which
 // the contract keeps as no longer used, answers unimplemented: the checks before
 // the handler know it not.
 type PackageService struct {
 	apiv1connect.UnimplementedPackageServiceHandler
-	c *Catalog
+	c  *Catalog
+	db store.Querier
 }
 
-// Packages is the PackageService of the catalog.
-func (c *Catalog) Packages() *PackageService { return &PackageService{c: c} }
+// Packages is the PackageService of the catalog, on db.
+func (c *Catalog) Packages(db store.Querier) *PackageService { return &PackageService{c: c, db: db} }
 
 // GetManifest gives the open view of the package's manifest, with how many
 // tasks the package holds, in all and by skill, and how many lessons.
@@ -80,38 +87,99 @@ func (s *PackageService) GetMemo(ctx context.Context, req *v1.GetMemoRequest) (*
 }
 
 // GetExamples gives the example tasks the package's manifest names, in its
-// order: none when it names none. An example is no attempt, so the request
-// writes nothing and names no profile.
+// order, but those stopped: none when it names none. An example is no attempt,
+// so the request writes nothing and names no profile.
 func (s *PackageService) GetExamples(ctx context.Context, req *v1.GetExamplesRequest) (*v1.GetExamplesResponse, error) {
-	v, err := s.c.given(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
+	v, stopped, err := s.examples(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
 	if err != nil {
 		return nil, err
 	}
-	return &v1.GetExamplesResponse{Examples: v.examples}, nil
+	out := &v1.GetExamplesResponse{}
+	for _, e := range v.examples {
+		if !stopped(e.id) {
+			out.Examples = append(out.Examples, e.open)
+		}
+	}
+	return out, nil
 }
 
 // GetSkillExamples gives the examples of each skill of the package, by the
-// local ID of the skill: none when no task can be one. They are no attempt
-// either, so the request writes nothing and names no profile.
+// local ID of the skill, but those stopped, in whose place no other comes: none
+// when no task can be one. They are no attempt either, so the request writes
+// nothing and names no profile.
 func (s *PackageService) GetSkillExamples(ctx context.Context, req *v1.GetSkillExamplesRequest) (*v1.GetSkillExamplesResponse, error) {
-	v, err := s.c.given(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
+	v, stopped, err := s.examples(ctx, req.GetPackageDigest(), req.GetScreenLanguage())
 	if err != nil {
 		return nil, err
 	}
-	return &v1.GetSkillExamplesResponse{Skills: v.skillExamples}, nil
+	out := &v1.GetSkillExamplesResponse{Skills: map[string]*v1.SkillExamples{}}
+	for skill, examples := range v.skillExamples {
+		var tasks []*v1.OpenView
+		for _, e := range examples {
+			if !stopped(e.id) {
+				tasks = append(tasks, e.open)
+			}
+		}
+		if len(tasks) > 0 {
+			out.Skills[skill] = &v1.SkillExamples{Tasks: tasks}
+		}
+	}
+	return out, nil
+}
+
+// examples is the open views of the package of digest as given gives them, for
+// an answer of its examples, kept for five minutes, and whether a task of it is
+// stopped now.
+func (s *PackageService) examples(ctx context.Context, digest, screen string) (views, func(formatv0.TaskID) bool, error) {
+	v, err := s.c.given(ctx, digest, screen)
+	if err != nil {
+		return views{}, nil, err
+	}
+	set, err := stops.Load(ctx, s.db)
+	if err != nil {
+		cache(ctx, noStore)
+		return views{}, nil, rpc.Failed(ctx, err)
+	}
+	cache(ctx, cacheExamplesFor)
+	pkg := s.c.set.Packages[formatv0.Digest(digest)]
+	return v, func(id formatv0.TaskID) bool { return set.Has(string(pkg.View.Manifest.ID), string(id)) }, nil
 }
 
 // CheckPackages gives each digest of the request, in its order, with whether the
-// image gives it. api keeps none of them, as the contract asks.
-func (s *PackageService) CheckPackages(_ context.Context, req *v1.CheckPackagesRequest) (*v1.CheckPackagesResponse, error) {
+// image gives it, and the tasks stopped of one it gives. api keeps none of the
+// digests, as the contract asks.
+func (s *PackageService) CheckPackages(ctx context.Context, req *v1.CheckPackagesRequest) (*v1.CheckPackagesResponse, error) {
+	if slices.ContainsFunc(req.GetPackageDigests(), func(digest string) bool { return !packages.IsDigest(digest) }) {
+		return nil, notADigest()
+	}
+	set, err := stops.Load(ctx, s.db)
+	if err != nil {
+		return nil, rpc.Failed(ctx, err)
+	}
 	checks := make([]*v1.PackageCheck, 0, len(req.GetPackageDigests()))
 	for _, digest := range req.GetPackageDigests() {
-		if !packages.IsDigest(digest) {
-			return nil, notADigest()
+		status := s.c.set.Status(formatv0.Digest(digest))
+		check := &v1.PackageCheck{PackageDigest: digest, Status: statusOf(status)}
+		if pkg, ok := s.c.set.Packages[formatv0.Digest(digest)]; ok && status == packages.Given {
+			check.StoppedTaskIds = stoppedOf(pkg, set)
 		}
-		checks = append(checks, &v1.PackageCheck{PackageDigest: digest, Status: statusOf(s.c.set.Status(formatv0.Digest(digest)))})
+		checks = append(checks, check)
 	}
 	return &v1.CheckPackagesResponse{Packages: checks}, nil
+}
+
+// stoppedOf is the local IDs of the tasks of pkg that set stops. An ID is
+// lowercase ASCII by the format's schema, so the order of its bytes is that of
+// its UTF-16 code units, as the contract asks.
+func stoppedOf(pkg *modulepackage.Package, set stops.Set) []string {
+	var out []string
+	for id := range pkg.View.Tasks {
+		if set.Has(string(pkg.View.Manifest.ID), string(id)) {
+			out = append(out, string(id))
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // given is the open views of the package of digest in the text language that

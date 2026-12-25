@@ -29,7 +29,7 @@ type recognising struct {
 
 // ReadStatement is "Recognise" on a task from paper: the reading of the
 // statement of the attempt's crop, by one call of AI between two transactions
-// (rpc.Across), whose reading the attempt keeps until it closes. The Check
+// (across), whose reading the attempt keeps until it closes. The Check
 // takes none of it, but how many tasks it read, when no Check came before, and
 // the leak check of "explain differently" its statements. An attempt that
 // keeps a reading answers its statements, repeated, with no AI. The answer is
@@ -79,7 +79,7 @@ func (a *AttemptService) ReadStatement(ctx context.Context, req *v1.ReadStatemen
 		},
 	}
 	route := routeOf(act, category, req.GetOwnKey())
-	answer, err := rpc.Across(ctx, s.db, key, req, rpc.Phases[recognising, *v1.ReadStatementResponse]{
+	answer, err := across(ctx, s, key, req, phases[recognising, *v1.ReadStatementResponse]{
 		Prepare: func(tx pgx.Tx, _ string) (recognising, store.KeyTarget, error) {
 			h, err := s.holdAny(ctx, tx, profileID, attemptID, s.clock())
 			target := store.KeyTarget{ProfileID: profileID, AttemptID: h.row.ID}
@@ -112,7 +112,7 @@ func (a *AttemptService) ReadStatement(ctx context.Context, req *v1.ReadStatemen
 		Call: func(ctx context.Context, r recognising) recognising {
 			return s.recognise(ctx, r, req.GetOwnKey().GetKey())
 		},
-		Finish: func(tx pgx.Tx, r recognising) (*v1.ReadStatementResponse, store.KeyTarget, error) {
+		Finish: func(s *Service, tx pgx.Tx, r recognising) (*v1.ReadStatementResponse, store.KeyTarget, error) {
 			return s.recognised(ctx, tx, profileID, r)
 		},
 	})

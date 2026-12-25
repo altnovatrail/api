@@ -87,8 +87,9 @@ func (s *Service) paperAttempt(ctx context.Context, profileID, attemptID string)
 
 // holdPaper is the profile's open attempt of a task from paper, held in tx and
 // checked as hold checks an attempt of a module: one closed is a closedError,
-// and one that lapsed past 7 days with no action is closed "abandoned" by this
-// check, the refusal keeping the close.
+// and one of a task of a module on the sheet stopped since, or that lapsed past
+// 7 days with no action, is closed "task_stopped" or "abandoned" by this check,
+// the refusal keeping the close.
 func (s *Service) holdPaper(ctx context.Context, tx pgx.Tx, profileID, attemptID string, now time.Time) (store.Attempt, error) {
 	row, err := store.HoldAttempt(ctx, tx, profileID, attemptID)
 	if err != nil {
@@ -105,23 +106,30 @@ func (s *Service) paperOpen(ctx context.Context, tx pgx.Tx, profileID string, ro
 		return store.Attempt{}, &closedError{reason: *row.CloseReason, row: row}
 	case !row.Paper:
 		return store.Attempt{}, store.ErrNotFound
-	case now.After(row.LastActionAt.Add(store.AbandonedAfter)):
-		if err := store.CloseAttempt(ctx, tx, profileID, row.ID, closeAbandoned, now); err != nil {
-			return store.Attempt{}, err
-		}
-		return store.Attempt{}, rpc.Keep(refused(ctx, &closedError{reason: closeAbandoned}))
 	}
-	switch sheet, err := store.OnSheet(ctx, tx, profileID, row.ID); {
-	case err != nil:
+	task, err := store.PaperTask(ctx, tx, profileID, row.ID)
+	if err != nil {
 		return store.Attempt{}, err
-	case !sheet:
-		return row, s.named(ctx, tx, profileID, legal.PagePhotos)
 	}
-	return row, nil
+	reason := ""
+	switch {
+	case s.stops.Has(task.Module, task.Task):
+		reason = closeStopped
+	case now.After(row.LastActionAt.Add(store.AbandonedAfter)):
+		reason = closeAbandoned
+	case task == store.SheetTask{}:
+		return row, s.named(ctx, tx, profileID, legal.PagePhotos)
+	default:
+		return row, nil
+	}
+	if err := store.CloseAttempt(ctx, tx, profileID, row.ID, reason, now); err != nil {
+		return store.Attempt{}, err
+	}
+	return store.Attempt{}, rpc.Keep(refused(ctx, &closedError{reason: reason}))
 }
 
 // submitPaper checks a submission of a task from paper under its idempotency
-// key, in three parts (rpc.Across): the checks of the attempt and the work, the
+// key, in three parts (across): the checks of the attempt and the work, the
 // reserve and the key's record going; the Check, one call of AI, in none; and
 // the attempt held again with the verdict, in a second. Each slot of the Check
 // becomes the verdict of the attempt's answer slot (slotVerdict), and the
@@ -150,7 +158,7 @@ func (s *Service) submitPaper(ctx context.Context, req *v1.SubmitWorkRequest, ca
 		answer := &v1.SubmitWorkResponse{}
 		return answer, proto.Unmarshal(written, answer)
 	}
-	return rpc.Across(ctx, s.db, key, req, rpc.Phases[paperChecking, *v1.SubmitWorkResponse]{
+	return across(ctx, s, key, req, phases[paperChecking, *v1.SubmitWorkResponse]{
 		Prepare: func(tx pgx.Tx, _ string) (paperChecking, store.KeyTarget, error) {
 			row, err := s.holdPaper(ctx, tx, profileID, req.GetAttemptId(), s.clock())
 			if err != nil {
@@ -170,7 +178,7 @@ func (s *Service) submitPaper(ctx context.Context, req *v1.SubmitWorkRequest, ca
 		Call: func(ctx context.Context, c paperChecking) paperChecking {
 			return s.callCheck(ctx, c, req.GetOwnKey().GetKey())
 		},
-		Finish: func(tx pgx.Tx, c paperChecking) (*v1.SubmitWorkResponse, store.KeyTarget, error) {
+		Finish: func(s *Service, tx pgx.Tx, c paperChecking) (*v1.SubmitWorkResponse, store.KeyTarget, error) {
 			now := s.clock()
 			row, err := s.holdPaper(ctx, tx, profileID, c.attemptID, now)
 			if err != nil {

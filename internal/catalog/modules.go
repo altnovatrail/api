@@ -17,6 +17,7 @@ import (
 
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/rpc"
+	"github.com/altnovatrail/api/internal/stops"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -127,22 +128,22 @@ func (s *ModuleService) ConnectModule(ctx context.Context, req *v1.ConnectModule
 	}
 	id := formatv0.ModuleID(req.GetModuleId())
 	if code, cause, refused := s.c.unconnectable(id, category); refused {
-		rows, err := store.ConnectedModules(ctx, s.db, req.GetProfileId())
+		now, err := connectionsOf(ctx, s.db, req.GetProfileId())
 		if err != nil {
 			return nil, rpc.Failed(ctx, err)
 		}
-		if !slices.ContainsFunc(rows, func(m store.ConnectedModule) bool { return m.ModuleID == string(id) }) {
+		if !slices.ContainsFunc(now.rows, func(m store.ConnectedModule) bool { return m.ModuleID == string(id) }) {
 			return nil, rpc.Refuse(ctx, code, cause)
 		}
-		return &v1.ConnectModuleResponse{Modules: s.c.connected(rows, category)}, nil
+		return &v1.ConnectModuleResponse{Modules: s.c.connected(now, category)}, nil
 	}
-	rows, err := s.change(ctx, req.GetProfileId(), func(tx pgx.Tx) error {
+	now, err := s.change(ctx, req.GetProfileId(), func(tx pgx.Tx) error {
 		return store.ConnectModule(ctx, tx, req.GetProfileId(), string(id))
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &v1.ConnectModuleResponse{Modules: s.c.connected(rows, category)}, nil
+	return &v1.ConnectModuleResponse{Modules: s.c.connected(now, category)}, nil
 }
 
 // unconnectable says why the module id cannot be connected to a learner of
@@ -167,13 +168,13 @@ func (s *ModuleService) DisconnectModule(ctx context.Context, req *v1.Disconnect
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.change(ctx, req.GetProfileId(), func(tx pgx.Tx) error {
+	now, err := s.change(ctx, req.GetProfileId(), func(tx pgx.Tx) error {
 		return store.DisconnectModule(ctx, tx, req.GetProfileId(), req.GetModuleId())
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &v1.DisconnectModuleResponse{Modules: s.c.connected(rows, category)}, nil
+	return &v1.DisconnectModuleResponse{Modules: s.c.connected(now, category)}, nil
 }
 
 // ListConnectedModules gives the modules connected to the profile, in the order
@@ -184,11 +185,11 @@ func (s *ModuleService) ListConnectedModules(ctx context.Context, req *v1.ListCo
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.ConnectedModules(ctx, s.db, req.GetProfileId())
+	now, err := connectionsOf(ctx, s.db, req.GetProfileId())
 	if err != nil {
 		return nil, rpc.Failed(ctx, err)
 	}
-	return &v1.ListConnectedModulesResponse{Modules: s.c.connected(rows, category)}, nil
+	return &v1.ListConnectedModulesResponse{Modules: s.c.connected(now, category)}, nil
 }
 
 // SetTaskSkill sets the task skill of a connected module, a skill of the graph
@@ -218,13 +219,13 @@ func (s *ModuleService) SetTaskSkill(ctx context.Context, req *v1.SetTaskSkillRe
 	} else if skill := req.GetSkill(); skill != "" && !hasSkill(pkg.View.SkillGraph, id, skill) {
 		return nil, rpc.Refuse(ctx, connect.CodeNotFound, v1.Cause_CAUSE_NOT_FOUND)
 	}
-	rows, err := s.change(ctx, req.GetProfileId(), func(tx pgx.Tx) error {
+	now, err := s.change(ctx, req.GetProfileId(), func(tx pgx.Tx) error {
 		return store.SetTaskSkill(ctx, tx, req.GetProfileId(), string(id), req.GetSkill())
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &v1.SetTaskSkillResponse{Modules: s.c.connected(rows, category)}, nil
+	return &v1.SetTaskSkillResponse{Modules: s.c.connected(now, category)}, nil
 }
 
 // hasSkill says whether the graph of the module has the skill, by its full ID.
@@ -244,24 +245,44 @@ func (s *ModuleService) learner(ctx context.Context, profileID string) (formatv0
 	return formatv0.AgeCategory(category), err
 }
 
+// connections is the modules connected to a profile, as an answer gives them:
+// their rows, and the tasks stopped, which no page of a module holds.
+type connections struct {
+	rows    []store.ConnectedModule
+	stopped stops.Set
+}
+
+// connectionsOf reads the connections of the profile in db.
+func connectionsOf(ctx context.Context, db interface {
+	store.Querier
+	store.Lister
+}, profileID string) (connections, error) {
+	rows, err := store.ConnectedModules(ctx, db, profileID)
+	if err != nil {
+		return connections{}, err
+	}
+	set, err := stops.Load(ctx, db)
+	return connections{rows: rows, stopped: set}, err
+}
+
 // change runs fn under the caller's account, which a deletion marks, and
 // reads the modules connected in the same transaction, so that the answer is
 // what the change left.
-func (s *ModuleService) change(ctx context.Context, profileID string, fn func(pgx.Tx) error) ([]store.ConnectedModule, error) {
+func (s *ModuleService) change(ctx context.Context, profileID string, fn func(pgx.Tx) error) (connections, error) {
 	caller, _ := rpc.CallerFrom(ctx)
-	var rows []store.ConnectedModule
+	var now connections
 	err := store.WriteUnderAccount(ctx, s.db, caller.AccountID, func(tx pgx.Tx) error {
 		if err := fn(tx); err != nil {
 			return err
 		}
 		var err error
-		rows, err = store.ConnectedModules(ctx, tx, profileID)
+		now, err = connectionsOf(ctx, tx, profileID)
 		return err
 	})
 	if err != nil {
-		return nil, refused(ctx, err)
+		return connections{}, refused(ctx, err)
 	}
-	return rows, nil
+	return now, nil
 }
 
 // connected is the modules connected in the contract's words, each with the
@@ -269,9 +290,9 @@ func (s *ModuleService) change(ctx context.Context, profileID string, fn func(pg
 // the deployment's list leaves out, which stays connected; and whether it is
 // solved on the sheet of a task from paper, and its task skill while the graph
 // of that version has it.
-func (c *Catalog) connected(rows []store.ConnectedModule, category formatv0.AgeCategory) []*v1.ConnectedModule {
-	modules := make([]*v1.ConnectedModule, 0, len(rows))
-	for _, row := range rows {
+func (c *Catalog) connected(now connections, category formatv0.AgeCategory) []*v1.ConnectedModule {
+	modules := make([]*v1.ConnectedModule, 0, len(now.rows))
+	for _, row := range now.rows {
 		m := &v1.ConnectedModule{ModuleId: row.ModuleID, ConnectedAt: timestamppb.New(row.ConnectedAt), OnSheet: c.set.OnSheet(formatv0.ModuleID(row.ModuleID))}
 		if pkg, ok := c.set.OfferedFor(formatv0.ModuleID(row.ModuleID), category); ok {
 			m.PackageDigest = string(pkg.Digest)
@@ -279,7 +300,7 @@ func (c *Catalog) connected(rows []store.ConnectedModule, category formatv0.AgeC
 				m.TaskSkill = row.TaskSkill
 			}
 			if m.OnSheet {
-				m.SheetSolved = sheetSolved(pkg, category, row.SheetSolved)
+				m.SheetSolved = sheetSolved(pkg, category, row.SheetSolved, now.stopped)
 			}
 		}
 		modules = append(modules, m)
@@ -288,10 +309,10 @@ func (c *Catalog) connected(rows []store.ConnectedModule, category formatv0.AgeC
 }
 
 // sheetSolved is, for each task the page of pkg, a module on the sheet, holds
-// for a learner of category, in its order, whether it is among solved, the
-// local IDs of the tasks the learner has solved.
-func sheetSolved(pkg *modulepackage.Package, category formatv0.AgeCategory, solved []string) []bool {
-	tasks := packages.SheetTasks(pkg, category)
+// for a learner of category, in its order, those stopped left out, whether it is
+// among solved, the local IDs of the tasks the learner has solved.
+func sheetSolved(pkg *modulepackage.Package, category formatv0.AgeCategory, solved []string, stopped stops.Set) []bool {
+	tasks := packages.SheetTasks(pkg, category, stopped)
 	out := make([]bool, len(tasks))
 	for i, id := range tasks {
 		out[i] = slices.Contains(solved, string(id))

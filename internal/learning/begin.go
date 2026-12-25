@@ -40,9 +40,8 @@ type begun struct {
 // current version of its module. It closes the profile's open attempt in the
 // same transaction: "left", or as the check of a request would have closed it.
 // The module must be connected and have a current version for the learner that
-// holds the task, and the task must suit the age category of the profile. A
-// task of handwriting begins when tutor reads
-// its form — one answer slot bound anywhere — and it has answer options, which a
+// holds the task, the task must not be stopped, and it must suit the age
+// category of the profile. A task of handwriting begins when tutor reads its form — one answer slot bound anywhere — and it has answer options, which a
 // tap answers with no AI, or the gate of admission chooses models for its kind of
 // call, by platform AI or the own key named. A task
 // segment of a lesson run begins on the run's package, once the run is checked
@@ -166,7 +165,7 @@ func (s *Service) begin(ctx context.Context, tx pgx.Tx, profileID string, catego
 	}
 	task, ok := pkg.View.Tasks[b.task]
 	switch {
-	case !ok:
+	case !ok || s.stopped(pkg, task.ID):
 		return nil, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION)
 	case !packages.Suits(pkg, task, category):
 		return nil, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_SUITABLE)

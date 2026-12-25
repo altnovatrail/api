@@ -71,7 +71,7 @@ func TestThePageBeginsItsAttempts(t *testing.T) {
 		var ids []string
 		err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
 			var err error
-			ids, err = store.BeginPaperAttempts(ctx, tx, e.profileID, page, make([]store.SheetTask, n), "", replaces, time.Now())
+			ids, err = store.BeginPaperAttempts(ctx, tx, e.profileID, page, make([]store.SheetTask, n), replaces, time.Now())
 			return err
 		})
 		if err != nil || len(ids) != n {
@@ -117,6 +117,26 @@ func TestThePageBeginsItsAttempts(t *testing.T) {
 	if _, _, err := store.AttemptTask(ctx, e.pool, e.profileID, second[0]); !errors.Is(err, store.ErrPaper) {
 		t.Errorf("the task of an attempt of paper: %v, want ErrPaper", err)
 	}
+	// What an attempt of paper is of: nothing on a page of the learner's own, the
+	// task of the module on the sheet; a module's attempt and no attempt are none.
+	var sheet []string
+	of := store.SheetTask{Module: "example/board", Task: "sum"}
+	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) (err error) {
+		sheet, err = store.BeginPaperAttempts(ctx, tx, e.profileID, "page-3", []store.SheetTask{of}, nil, time.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]store.SheetTask{second[0]: {}, sheet[0]: of} {
+		if got, err := store.PaperTask(ctx, e.pool, e.profileID, id); err != nil || got != want {
+			t.Errorf("PaperTask = %+v, %v; want %+v", got, err, want)
+		}
+	}
+	for _, id := range []string{module, "no-id"} {
+		if _, err := store.PaperTask(ctx, e.pool, e.profileID, id); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("PaperTask of %s = %v, want ErrNotFound", id, err)
+		}
+	}
 }
 
 // The Check of a task from paper, its history and the reading of its statement
@@ -137,7 +157,7 @@ func TestTheCheckOfAPaperAttemptGoesWithItsClose(t *testing.T) {
 	var ids []string
 	var shown []string
 	err = pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
-		if ids, err = store.BeginPaperAttempts(ctx, tx, e.profileID, "page-1", make([]store.SheetTask, 1), "", nil, time.Now()); err != nil {
+		if ids, err = store.BeginPaperAttempts(ctx, tx, e.profileID, "page-1", make([]store.SheetTask, 1), nil, time.Now()); err != nil {
 			return err
 		}
 		if err := store.KeepPaperCheck(ctx, tx, e.profileID, module, []byte{1}, nil); err == nil {
@@ -233,7 +253,7 @@ func TestTheCloseOfAPaperAttemptLeavesItsRowAlone(t *testing.T) {
 	}
 	var ids []string
 	err = pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) (err error) {
-		ids, err = store.BeginPaperAttempts(ctx, tx, e.profileID, "page-1", make([]store.SheetTask, 1), "", nil, time.Now())
+		ids, err = store.BeginPaperAttempts(ctx, tx, e.profileID, "page-1", make([]store.SheetTask, 1), nil, time.Now())
 		return err
 	})
 	if err != nil {

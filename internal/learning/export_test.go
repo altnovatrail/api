@@ -246,8 +246,7 @@ func (s *Service) GoalLevel(ctx context.Context, db rpc.DB, profileID string, ca
 // choice at the moment across the modules, with no goal and no own key, once the
 // tasks of set are stopped: a replay of a choice from its records, on db.
 func (s *Service) InputOn(ctx context.Context, db rpc.DB, set stops.Set, profileID string, category formatv0.AgeCategory, at time.Time) (engine.Input, error) {
-	s = s.on(db)
-	s.model = s.model.With(set)
+	s = s.on(db).onStops(set)
 	var in engine.Input
 	err := pgx.BeginTxFunc(ctx, s.db, snapshot, func(tx pgx.Tx) error {
 		looked, err := s.model.Look(ctx, tx, profileID)

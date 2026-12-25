@@ -90,6 +90,58 @@ func lessonSuits(pkg *modulepackage.Package, lesson formatv0.Lesson, category fo
 	return true
 }
 
+// runSegments is where a lesson run stands on its task segments, by their
+// places from 1, in order: those that have ended, and those that have not and
+// whose task is stopped, which the run goes past. They stay apart since a
+// lesson opens after the last segment that has ended, and what comes before one
+// stopped the learner may not have seen.
+type runSegments struct {
+	ended, stopped []int
+}
+
+// past says whether the run is past the task segment at place.
+func (r runSegments) past(place int) bool {
+	return slices.Contains(r.ended, place) || slices.Contains(r.stopped, place)
+}
+
+// refusal puts r in the data of a refusal.
+func (r runSegments) refusal(to *v1.Refusal) {
+	to.Data = &v1.Refusal_EndedSegments{EndedSegments: &v1.EndedSegments{Places: places(r.ended), StoppedPlaces: places(r.stopped)}}
+}
+
+// segmentsOf is the segments of the profile's run of the lesson of pkg.
+func (s *Service) segmentsOf(ctx context.Context, tx pgx.Tx, profileID, runID string, pkg *modulepackage.Package, lesson formatv0.Lesson) (runSegments, error) {
+	ended, err := store.EndedSegments(ctx, tx, profileID, runID)
+	if err != nil {
+		return runSegments{}, err
+	}
+	out := runSegments{ended: ended}
+	for i, seg := range lesson.Segments {
+		if seg.Task != nil && s.stopped(pkg, *seg.Task) && !slices.Contains(ended, i+1) {
+			out.stopped = append(out.stopped, i+1)
+		}
+	}
+	return out, nil
+}
+
+// closeStoppedOf closes the open attempt of the profile's run, held in tx, when
+// its task is stopped, as the check of a request on the attempt would: the
+// segment has then ended, and the run goes on.
+func (s *Service) closeStoppedOf(ctx context.Context, tx pgx.Tx, profileID, runID string, pkg *modulepackage.Package, lesson formatv0.Lesson, now time.Time) error {
+	if !slices.ContainsFunc(lesson.Segments, func(seg formatv0.Segment) bool { return seg.Task != nil && s.stopped(pkg, *seg.Task) }) {
+		return nil
+	}
+	open, found, err := store.RunAttempt(ctx, tx, profileID, runID)
+	if err != nil || !found {
+		return err
+	}
+	row, err := store.HoldAttempt(ctx, tx, profileID, open.ID)
+	if err != nil || row.CloseReason != nil || s.lapsed(row, now) != closeStopped {
+		return err
+	}
+	return s.close(ctx, tx, profileID, row.ID, closeStopped, now)
+}
+
 // checkRun checks the profile's run row, held in tx, as every request on it
 // does: one ended is a runEndedError; one on a package the index does not know,
 // errPackageUnknown, with nothing written. A run whose package the image does
@@ -97,8 +149,9 @@ func lessonSuits(pkg *modulepackage.Package, lesson formatv0.Lesson, category fo
 // when full, one whose module is not connected or has no current version for
 // the learner, or whose lesson or a task of it does not suit the learner on the
 // run's package, "not suitable", with its open attempt; the end commits, and
-// the request is refused "run ended" after it. The checks passed, the request
-// is an action on the run.
+// the request is refused "run ended" after it. An open attempt whose task is
+// stopped is closed here, and ends no run. The checks passed, the request is an
+// action on the run.
 func (s *Service) checkRun(ctx context.Context, tx pgx.Tx, profileID string, row store.LessonRun, category formatv0.AgeCategory, ownKey string, now time.Time, full bool) (heldRun, error) {
 	return s.checkRunGiving(ctx, tx, profileID, row, category, ownKey, now, full, true)
 }
@@ -123,6 +176,11 @@ func (s *Service) checkRunGiving(ctx context.Context, tx pgx.Tx, profileID strin
 	pkg := s.set.Packages[digest]
 	module := pkg.View.Manifest.ID
 	lesson, ok := lessonOf(pkg, row.LessonID)
+	if ok {
+		if err := s.closeStoppedOf(ctx, tx, profileID, row.ID, pkg, lesson, now); err != nil {
+			return heldRun{}, err
+		}
+	}
 	if full && ok {
 		connected, err := store.ModuleConnected(ctx, tx, profileID, string(module))
 		if err != nil {
@@ -216,7 +274,7 @@ func (l *LearningService) OpenLesson(ctx context.Context, req *v1.OpenLessonRequ
 			if err != nil {
 				return err
 			}
-			run, err = lessonRun(ctx, tx, profileID, h)
+			run, err = s.lessonRun(ctx, tx, profileID, h)
 			return err
 		}
 		if !store.CanonicalID(choiceID) {
@@ -233,7 +291,7 @@ func (l *LearningService) OpenLesson(ctx context.Context, req *v1.OpenLessonRequ
 		if err != nil {
 			return err
 		}
-		run, err = lessonRun(ctx, tx, profileID, h)
+		run, err = s.lessonRun(ctx, tx, profileID, h)
 		return err
 	})
 	if err != nil {
@@ -303,8 +361,9 @@ func (s *Service) newRun(ctx context.Context, tx pgx.Tx, profileID string, categ
 // lessonRun is the open run h as app leads the lesson by it: its ID, the open
 // view of the lesson whole, in the text language the request finds among the
 // languages of the run's package, its package, the places of the task segments
-// that have ended, and the open attempt of a segment of it.
-func lessonRun(ctx context.Context, tx pgx.Tx, profileID string, h heldRun) (*v1.LessonRun, error) {
+// that have ended and of those whose task is stopped, and the open attempt of a
+// segment of it.
+func (s *Service) lessonRun(ctx context.Context, tx pgx.Tx, profileID string, h heldRun) (*v1.LessonRun, error) {
 	spoken, err := spokenIn(ctx, h.pkg)
 	if err != nil {
 		return nil, err
@@ -317,11 +376,12 @@ func lessonRun(ctx context.Context, tx pgx.Tx, profileID string, h heldRun) (*v1
 	if err != nil {
 		return nil, err
 	}
-	ended, err := store.EndedSegments(ctx, tx, profileID, h.row.ID)
+	segments, err := s.segmentsOf(ctx, tx, profileID, h.row.ID, h.pkg, h.lesson)
 	if err != nil {
 		return nil, err
 	}
-	run := &v1.LessonRun{LessonRunId: h.row.ID, PackageDigest: h.row.PackageDigest, EndedSegments: places(ended),
+	run := &v1.LessonRun{LessonRunId: h.row.ID, PackageDigest: h.row.PackageDigest,
+		EndedSegments: places(segments.ended), StoppedSegments: places(segments.stopped),
 		Lesson: &v1.OpenView{Json: data, ModuleFormatVersion: string(h.pkg.View.Manifest.ModuleFormatVersion),
 			TextLanguage: string(spoken.Language)}}
 	open, found, err := store.RunAttempt(ctx, tx, profileID, h.row.ID)
@@ -368,7 +428,7 @@ func (l *LearningService) GetLessonRun(ctx context.Context, req *v1.GetLessonRun
 		if err != nil {
 			return err
 		}
-		run, err = lessonRun(ctx, tx, req.GetProfileId(), h)
+		run, err = s.lessonRun(ctx, tx, req.GetProfileId(), h)
 		return err
 	})
 	if err != nil {
@@ -378,8 +438,8 @@ func (l *LearningService) GetLessonRun(ctx context.Context, req *v1.GetLessonRun
 }
 
 // CompleteLesson is "lesson done": it ends the run "passed" once every task
-// segment of the lesson has ended, and earlier refuses "segments not ended"
-// with the places of those that have. A run that ended "passed" gets the same
+// segment of the lesson has ended or has its task stopped, and earlier refuses
+// "segments not ended" with the places of those. A run that ended "passed" gets the same
 // answer again, the engine's choice that the end gave with it; one that ended
 // otherwise, "run ended". The choice goes by the route the request names. It is
 // no check of the lesson: only of its package and its term. It repeats by the
@@ -416,16 +476,12 @@ func (l *LearningService) CompleteLesson(ctx context.Context, req *v1.CompleteLe
 		if err != nil {
 			return err
 		}
-		ended, err := store.EndedSegments(ctx, tx, profileID, h.row.ID)
+		segments, err := s.segmentsOf(ctx, tx, profileID, h.row.ID, h.pkg, h.lesson)
 		if err != nil {
 			return err
 		}
-		for i, seg := range h.lesson.Segments {
-			if seg.Task != nil && !slices.Contains(ended, i+1) {
-				return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_SEGMENTS_NOT_ENDED, func(r *v1.Refusal) {
-					r.Data = &v1.Refusal_EndedSegments{EndedSegments: &v1.EndedSegments{Places: places(ended)}}
-				})
-			}
+		if _, left := nextTask(h.lesson, segments); left {
+			return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_SEGMENTS_NOT_ENDED, segments.refusal)
 		}
 		if err := store.EndLessonRun(ctx, tx, profileID, h.row.ID, store.RunPassed, now); err != nil {
 			return err
@@ -441,8 +497,9 @@ func (l *LearningService) CompleteLesson(ctx context.Context, req *v1.CompleteLe
 
 // segmentBegun checks the beginning of an attempt on the task segment at place
 // of the profile's run: the run held and checked whole, the place a task
-// segment of its lesson, every task segment before it ended, and it not. The
-// open attempt of the segment, when it has one, is what the beginning gives.
+// segment of its lesson, the run past every task segment before it, and not past
+// it (runSegments). The open attempt of the segment, when it has one, is what
+// the beginning gives.
 func (s *Service) segmentBegun(ctx context.Context, tx pgx.Tx, profileID, runID string, place int, category formatv0.AgeCategory, ownKey string, now time.Time) (begun, error) {
 	h, err := s.holdRun(ctx, tx, profileID, runID, category, ownKey, now, true)
 	if err != nil {
@@ -451,16 +508,14 @@ func (s *Service) segmentBegun(ctx context.Context, tx pgx.Tx, profileID, runID 
 	if place > len(h.lesson.Segments) || h.lesson.Segments[place-1].Task == nil {
 		return begun{}, rpc.Malformed("segment")
 	}
-	ended, err := store.EndedSegments(ctx, tx, profileID, h.row.ID)
+	segments, err := s.segmentsOf(ctx, tx, profileID, h.row.ID, h.pkg, h.lesson)
 	if err != nil {
 		return begun{}, err
 	}
 	for i, seg := range h.lesson.Segments[:place] {
 		before := i+1 < place
-		if seg.Task != nil && slices.Contains(ended, i+1) != before {
-			return begun{}, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_SEGMENT_UNAVAILABLE, func(r *v1.Refusal) {
-				r.Data = &v1.Refusal_EndedSegments{EndedSegments: &v1.EndedSegments{Places: places(ended)}}
-			})
+		if seg.Task != nil && segments.past(i+1) != before {
+			return begun{}, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_SEGMENT_UNAVAILABLE, segments.refusal)
 		}
 	}
 	b := begun{module: h.pkg.View.Manifest.ID, task: *h.lesson.Segments[place-1].Task, run: &h, segment: place}
@@ -476,8 +531,8 @@ func (s *Service) segmentBegun(ctx context.Context, tx pgx.Tx, profileID, runID 
 
 // nextOf is what comes next in a lesson once the attempt row is closed by a
 // correct answer, by the solution shown or with its answers used up: the place of the segment after its
-// own, of any kind, or that no segment is left after it; none outside a lesson,
-// where nextAfter gives the engine's choice.
+// own, of any kind but one whose task is stopped, or that no segment is left
+// after it; none outside a lesson, where nextAfter gives the engine's choice.
 func (s *Service) nextOf(ctx context.Context, db store.Querier, profileID string, row store.Attempt) (*v1.Next, error) {
 	if row.LessonRunID == nil {
 		return nil, nil
@@ -496,8 +551,10 @@ func (s *Service) nextOf(ctx context.Context, db store.Querier, profileID string
 	if !ok {
 		return nil, nil
 	}
-	if *row.Segment < len(lesson.Segments) {
-		return &v1.Next{Next: &v1.Next_Segment{Segment: int32(*row.Segment + 1)}}, nil
+	for i, seg := range lesson.Segments[min(*row.Segment, len(lesson.Segments)):] {
+		if seg.Task == nil || !s.stopped(pkg, *seg.Task) {
+			return &v1.Next{Next: &v1.Next_Segment{Segment: int32(*row.Segment + i + 1)}}, nil
+		}
 	}
 	return &v1.Next{Next: &v1.Next_SegmentsEnded{SegmentsEnded: true}}, nil
 }

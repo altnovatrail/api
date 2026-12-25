@@ -7,6 +7,8 @@ import (
 	"github.com/altnovatrail/module-kit/module"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/spec/types/formatv0"
+
+	"github.com/altnovatrail/api/internal/stops"
 )
 
 // OnSheet says whether the module id is solved on the sheet of a task from
@@ -47,12 +49,13 @@ const MaxSheetTasks = 20
 // SheetTasks is the IDs of the tasks of pkg, a module solved on the sheet,
 // that its page holds for a learner of category, in the page's order: by their
 // IDs, those that suit the learner, at most MaxSheetTasks. A template is left
-// out, as its instance would need a seed the attempt of a page does not keep.
-// The page begins them, and Home counts the learner's solved ones by them, so
-// both go by this one rule.
-func SheetTasks(pkg *modulepackage.Package, category formatv0.AgeCategory) []formatv0.TaskID {
+// out, as its instance would need a seed the attempt of a page does not keep,
+// and so is a task of stopped. The page begins them, and Home counts the
+// learner's solved ones by them, so both go by this one rule.
+func SheetTasks(pkg *modulepackage.Package, category formatv0.AgeCategory, stopped stops.Set) []formatv0.TaskID {
 	ids := slices.DeleteFunc(slices.Sorted(maps.Keys(pkg.View.Tasks)), func(id formatv0.TaskID) bool {
-		return len(pkg.View.Instances[id]) > 0 || !Suits(pkg, pkg.View.Tasks[id], category)
+		return len(pkg.View.Instances[id]) > 0 || !Suits(pkg, pkg.View.Tasks[id], category) ||
+			stopped.Has(string(pkg.View.Manifest.ID), string(id))
 	})
 	return ids[:min(len(ids), MaxSheetTasks)]
 }

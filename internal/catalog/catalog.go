@@ -25,11 +25,14 @@ import (
 
 // The caching of the answers: what a digest gives never changes, so an open
 // view and a file are kept for a day, and a withdrawal reaches the learners
-// only with the author's pull request anyway. A refusal is kept by nobody: the
-// next request may find the version given, or the deployment over.
+// only with the author's pull request anyway. The examples change once a task
+// is stopped, which holds within minutes, so they are kept for five. A refusal
+// is kept by nobody: the next request may find the version given, or the
+// deployment over.
 const (
-	cacheFor = "public, max-age=86400"
-	noStore  = "no-store"
+	cacheFor         = "public, max-age=86400"
+	cacheExamplesFor = "public, max-age=300"
+	noStore          = "no-store"
 )
 
 // Catalog is the packages of the image with the open views of each, in each of
@@ -47,10 +50,22 @@ type views struct {
 	manifest, skillGraph, techniques, classes, memo *v1.OpenView
 	tiers                                           map[string]int32
 	areas                                           map[string]string
-	examples                                        []*v1.Example
-	skillExamples                                   map[string]*v1.SkillExamples
+	examples                                        []example
+	skillExamples                                   map[string][]skillExample
 	taskCount, lessonCount                          int32
 	skillTaskCounts                                 map[string]int32
+}
+
+// example and skillExample are an example task beside its local ID, by which a
+// request leaves it out once it is stopped.
+type example struct {
+	id   formatv0.TaskID
+	open *v1.Example
+}
+
+type skillExample struct {
+	id   formatv0.TaskID
+	open *v1.OpenView
 }
 
 // New is the catalog of set, with the open views of each of its packages built
@@ -126,8 +141,8 @@ func viewsOf(spoken packages.Spoken) (views, error) {
 // difficulty and its primary skills. An example the module lacks, one that is
 // a template, which would need a seed, and one with age categories of its own,
 // which every viewer would get, break the package: module-kit admits none.
-func examplesOf(view formatv0.CanonicalView, version opened) ([]*v1.Example, error) {
-	var examples []*v1.Example
+func examplesOf(view formatv0.CanonicalView, version opened) ([]example, error) {
+	var examples []example
 	for _, id := range view.Manifest.Examples {
 		task, ok := view.Tasks[id]
 		switch {
@@ -146,7 +161,8 @@ func examplesOf(view formatv0.CanonicalView, version opened) ([]*v1.Example, err
 		for _, skill := range module.PrimarySkills(task) {
 			skills = append(skills, string(skill))
 		}
-		examples = append(examples, &v1.Example{Task: open, BandId: string(task.Band), Difficulty: int32(task.Difficulty), SkillIds: skills})
+		examples = append(examples, example{id: id,
+			open: &v1.Example{Task: open, BandId: string(task.Band), Difficulty: int32(task.Difficulty), SkillIds: skills}})
 	}
 	return examples, nil
 }
@@ -156,15 +172,15 @@ const skillExampleLimit = 3
 
 // skillExamplesOf is the examples of each skill that has any, by its local ID,
 // each task by its open view, in the order skillExampleTasks gives.
-func skillExamplesOf(view formatv0.CanonicalView, version opened) (map[string]*v1.SkillExamples, error) {
+func skillExamplesOf(view formatv0.CanonicalView, version opened) (map[string][]skillExample, error) {
 	chosen := skillExampleTasks(view)
 	if len(chosen) == 0 {
 		return nil, nil
 	}
 	opened := map[formatv0.TaskID]*v1.OpenView{}
-	examples := make(map[string]*v1.SkillExamples, len(chosen))
+	examples := make(map[string][]skillExample, len(chosen))
 	for skill, ids := range chosen {
-		tasks := make([]*v1.OpenView, 0, len(ids))
+		tasks := make([]skillExample, 0, len(ids))
 		for _, id := range ids {
 			open, ok := opened[id]
 			if !ok {
@@ -175,9 +191,9 @@ func skillExamplesOf(view formatv0.CanonicalView, version opened) (map[string]*v
 				}
 				opened[id] = open
 			}
-			tasks = append(tasks, open)
+			tasks = append(tasks, skillExample{id: id, open: open})
 		}
-		examples[string(skill)] = &v1.SkillExamples{Tasks: tasks}
+		examples[string(skill)] = tasks
 	}
 	return examples, nil
 }
