@@ -37,8 +37,8 @@ const practiceCap = 30 * time.Minute
 // for one closed "unchecked", those that had help — a wrong answer, which
 // gives a rung of the hint ladder, or a technique or the leading question on
 // request — and, of the others, those closed correct with no wrong answer.
-// An attempt on a package withdrawn for a wrong key gives the model nothing,
-// nor does one whose evidence is owed on a package the image no longer holds,
+// An attempt on a package withdrawn for a wrong key, or of a task stopped for
+// one, gives the model nothing, nor does one whose evidence is owed on a package the image no longer holds,
 // and neither is among them.
 //
 // The checks, the consent, the age and the time zone go as for the map. It
@@ -47,7 +47,10 @@ const practiceCap = 30 * time.Minute
 // it, in a transaction of its own after it. The zone goes nowhere but to the
 // count of the moments.
 func (p *ProgressService) GetIndicators(ctx context.Context, req *v1.GetIndicatorsRequest) (*v1.GetIndicatorsResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	zone, err := timeZone(req.GetTimeZone())
 	if err != nil {
 		return nil, err
@@ -184,7 +187,7 @@ func (s *Service) practised(practice []store.Practice, from, to time.Time, zone 
 		year, month, day := p.StartedAt.In(zone).Date()
 		days[date{year, month, day}] = true
 		spent += min(max(p.LastActionAt.Sub(p.StartedAt), 0), practiceCap)
-		if !p.Answered || !s.model.Reads(p.PackageDigest, p.Journaled) {
+		if !p.Answered || !s.model.Reads(p) {
 			continue
 		}
 		out.AnsweredAttempts++

@@ -21,10 +21,11 @@ type rule struct {
 	// takes right, can_learn, and an adult's can_view, and an action of neither
 	// is malformed.
 	byAction bool
-	// letterByAction is the report of a problem: beside the portrait's letter
-	// its right goes by the action, as byAction's; beside an attempt it is
-	// right, and the action is not read.
-	letterByAction bool
+	// reportByAction is the report of a problem: beside the portrait's letter
+	// and beside a task itself its right goes by the action, as byAction's;
+	// beside the tutor's words of an attempt it is right, and the action is not
+	// read.
+	reportByAction bool
 	// fresh is an irreversible action, which waits for a fresh sign-in.
 	fresh bool
 	// dropsDangling is the deletion of a profile: a tuple whose profile is gone —
@@ -66,7 +67,7 @@ var (
 	toManage  = rule{right: authz.CanManage}
 	toView    = rule{right: authz.CanView}
 	asActed   = rule{right: authz.CanLearn, byAction: true}
-	reported  = rule{right: authz.CanLearn, letterByAction: true}
+	reported  = rule{right: authz.CanLearn, reportByAction: true}
 	freshly   = rule{fresh: true}
 	makeAnew  = rule{noAccount: true}
 	deleting  = rule{right: authz.CanManage, fresh: true, dropsDangling: true}
@@ -86,10 +87,11 @@ var (
 // can_learn or the adult's can_view. The cognitive map, its history, the
 // indicators, the letter and the preview of the goal are asActed: the checks
 // take the right by the action the request names, so a viewer who holds
-// can_view alone gets through; the report of a problem with the letter goes so
-// too, and its report on an attempt takes can_learn. For the others the table
-// checks can_learn, which the owner holds in the first slice with every other
-// right, and the handler the right its request names.
+// can_view alone gets through; the report of a problem with the letter or with
+// a task goes so too, and one with the tutor's words of an attempt takes
+// can_learn. For the others the table checks can_learn, which the owner holds in
+// the first slice with every other right, and the handler the right its request
+// names.
 var methods = map[string]rule{
 	apiv1connect.AccountServiceGetAccountProcedure:          ofAccount.deactivated(goes),
 	apiv1connect.AccountServiceCreateAccountProcedure:       makeAnew,

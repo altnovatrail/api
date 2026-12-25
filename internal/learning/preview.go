@@ -30,7 +30,10 @@ import (
 // alone it writes. An input the model or the engine refuses is unavailable, as
 // it is to ChooseNext.
 func (l *LearningService) PreviewGoal(ctx context.Context, req *v1.PreviewGoalRequest) (*v1.PreviewGoalResponse, error) {
-	s := l.s
+	s, err := l.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	profileID := req.GetProfileId()
 	if req.GetDraft() != nil {
 		return nil, rpc.Malformed("draft")

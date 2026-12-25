@@ -45,6 +45,20 @@ func TestTheOperatorReviewsTheReports(t *testing.T) {
 	if !strings.Contains(stderr, "CyberTipline") || !strings.Contains(stderr, "emergency services") {
 		t.Errorf("reports list says on stderr %q; want what does not wait for the review", stderr)
 	}
+	// A report of a task names the task in the place of words.
+	var task string
+	if err := conn.QueryRow(t.Context(), `INSERT INTO problem_reports (reply, words, kind, text, created_at, module_id, module_version, task_id)
+		VALUES ('task', '', 'wrong_verdict', 'Two are right.', now(), 'example/m', '1.2.0', 'sum') RETURNING id`).Scan(&task); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ = runCommand(t.Context(), environ, "reports", "list")
+	if _, listed, ok := strings.Cut(stdout, task+"\t"); code != exitOK || !ok || !strings.Contains(listed, "\ttask\twrong_verdict\n") ||
+		!strings.Contains(listed, "\ttask: sum of example/m 1.2.0\n") || !strings.Contains(listed, `"Two are right."`) || strings.Contains(listed, "words:") {
+		t.Errorf("reports list = %d, %q; want the report of the task", code, stdout)
+	}
+	if code, _, _ := runCommand(t.Context(), environ, "reports", "review", task); code != exitOK {
+		t.Errorf("reports review of a task's = %d", code)
+	}
 	if code, stdout, _ := runCommand(t.Context(), environ, "reports", "review", id); code != exitOK || stdout != id+" reviewed\n" {
 		t.Errorf("reports review = %d, %q", code, stdout)
 	}

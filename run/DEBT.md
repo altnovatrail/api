@@ -7,7 +7,7 @@ Table 4 of [RUN.md](../RUN.md): what was put off on purpose, its risk, when to r
 
 ## Table 4. Technical debt
 
-Numbers are not reused: next — Д57.
+Numbers are not reused: next — Д58.
 
 | ID | Debt | From | Risk while open | When to return |
 |---|---|---|---|---|
@@ -21,3 +21,4 @@ Numbers are not reused: next — Д57.
 | Д51 | `AppendEvidence` of `internal/store/model.go` numbers evidence after the journal's last, `max(seq) + 1`; once the job after a deployment deletes the evidence of a module that left (`ForgetModule`, `internal/store/gone.go`) from the journal's tail, new evidence takes the numbers again, and the `last_seq` of a kept engine's choice may then name evidence written after the choice | T619 spec | A choice's `last_seq` in an export may count evidence it did not see; nothing reads it back — the caches are reset and rebuilt from the journal | When anything reads a choice's `last_seq` back, or the export checks it against the journal: number by a counter of the profile that never goes down |
 | Д55 | The last rung's words given to a wrong answer past it, on a task of a module: the model is asked of that wrong answer's slot and trap, but its fallback text and "explain differently" speak of the slot of the third (`spotOf` of `internal/learning/ladder.go`), since `attempt_rungs` does not keep which wrong answer brought the words | T925 spec | In a task of several slots, where no model words the hint, a child's fourth wrong answer may bring a text about a slot already right | With the next migration that touches `attempt_rungs`: a column with the count of the wrong answer |
 | Д56 | The column `profiles.work_storage` is read by nothing: whether the works are kept is told by the text the profile's consent stands on and by the open records of `work_storage_consents` (`store.KeepingBasisOf`). The release before reads it, so this one cannot drop it | T951 spec | None for the user: a dead column, and one more name that seems to be a switch | The next release that carries a migration: `ALTER TABLE profiles DROP COLUMN work_storage`, marked `-- contract:` |
+| Д57 | `ReportProblem` (`internal/learning/report.go`) has no limit per account: one signed-in adult with a fresh idempotency key for each request adds rows without end, and each report of a task writes a WARNING line `task_reported` and asks for a mail, of which Google sends at most 20 a day (`docs/sources.md` of `infra`). Option: a daily cap per account, a report past it refused | T1074 spec | A flood fills the table and the operator's queue, and past 20 mails that day a true report comes with none; it still stands in `api reports list` | The first user besides the author, or the first flood |

@@ -25,9 +25,9 @@ type MapHistory struct {
 // with no lock.
 func MapHistoryOf(ctx context.Context, db Querier, profileID string) (MapHistory, error) {
 	var h MapHistory
-	err := db.QueryRow(ctx, `SELECT learner_model_version, modules_release, format_window, last_seq, week_ends, states
+	err := db.QueryRow(ctx, `SELECT learner_model_version, modules_release, format_window, stops, last_seq, week_ends, states
 		FROM map_history WHERE profile_id = $1`, profileID).
-		Scan(&h.Mark.LearnerModel, &h.Mark.Release, &h.Mark.Window, &h.LastSeq, &h.Ends, &h.States)
+		Scan(&h.Mark.LearnerModel, &h.Mark.Release, &h.Mark.Window, &h.Mark.Stops, &h.LastSeq, &h.Ends, &h.States)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return MapHistory{}, nil
@@ -52,8 +52,8 @@ func HoldMapHistory(ctx context.Context, tx pgx.Tx, profileID string) (Mark, err
 		return Mark{}, fmt.Errorf("store: hold the profile: %w", err)
 	}
 	var m Mark
-	err = tx.QueryRow(ctx, `SELECT learner_model_version, modules_release, format_window FROM map_history
-		WHERE profile_id = $1 FOR UPDATE`, profileID).Scan(&m.LearnerModel, &m.Release, &m.Window)
+	err = tx.QueryRow(ctx, `SELECT learner_model_version, modules_release, format_window, stops FROM map_history
+		WHERE profile_id = $1 FOR UPDATE`, profileID).Scan(&m.LearnerModel, &m.Release, &m.Window, &m.Stops)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Mark{}, nil
@@ -68,12 +68,12 @@ func HoldMapHistory(ctx context.Context, tx pgx.Tx, profileID string) (Mark, err
 // each written under its own mark.
 func WriteMapHistory(ctx context.Context, tx pgx.Tx, profileID string, h MapHistory) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO map_history (profile_id, learner_model_version, modules_release, format_window,
-			last_seq, week_ends, states)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+			stops, last_seq, week_ends, states)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (profile_id) DO UPDATE SET learner_model_version = EXCLUDED.learner_model_version,
 			modules_release = EXCLUDED.modules_release, format_window = EXCLUDED.format_window,
-			last_seq = EXCLUDED.last_seq, week_ends = EXCLUDED.week_ends, states = EXCLUDED.states`,
-		profileID, h.Mark.LearnerModel, h.Mark.Release, h.Mark.Window, h.LastSeq, h.Ends, h.States); err != nil {
+			stops = EXCLUDED.stops, last_seq = EXCLUDED.last_seq, week_ends = EXCLUDED.week_ends, states = EXCLUDED.states`,
+		profileID, h.Mark.LearnerModel, h.Mark.Release, h.Mark.Window, h.Mark.Stops, h.LastSeq, h.Ends, h.States); err != nil {
 		return fmt.Errorf("store: write the cache of the history: %w", err)
 	}
 	return nil

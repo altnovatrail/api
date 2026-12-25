@@ -61,10 +61,12 @@ func TestTheCheckPrintsTheCurrentVersionsAndRefuses(t *testing.T) {
 }
 
 // pinned is an index of two versions of a module in api's window, the newer
-// current; withdrawn, the same with both withdrawn by a later release.
+// current; withdrawn, the same with both withdrawn by a later release; tasks, the
+// same with a task of the older one withdrawn.
 const (
-	pinned    = `{"module_format_version":"0.11","modules":{"example/smallest":{"0.1.0":{"module_format_version":"0.11","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","release":"v0.1.0"},"0.2.0":{"module_format_version":"0.11","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","release":"v0.2.0"}}}}`
-	withdrawn = `{"module_format_version":"0.11","modules":{"example/smallest":{"0.1.0":{"module_format_version":"0.11","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","release":"v0.1.0","withdrawn":"answer_leak"},"0.2.0":{"module_format_version":"0.11","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","release":"v0.2.0","withdrawn":"wrong_key"}}}}`
+	pinned    = `{"module_format_version":"0.12","modules":{"example/smallest":{"0.1.0":{"module_format_version":"0.12","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","release":"v0.1.0"},"0.2.0":{"module_format_version":"0.12","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","release":"v0.2.0"}}}}`
+	withdrawn = `{"module_format_version":"0.12","modules":{"example/smallest":{"0.1.0":{"module_format_version":"0.12","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","release":"v0.1.0","withdrawn":"answer_leak"},"0.2.0":{"module_format_version":"0.12","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","release":"v0.2.0","withdrawn":"wrong_key"}}}}`
+	tasks     = `{"module_format_version":"0.12","modules":{"example/smallest":{"0.1.0":{"module_format_version":"0.12","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","release":"v0.1.0","withdrawn_tasks":{"sum":"wrong_key"}},"0.2.0":{"module_format_version":"0.12","package_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","release":"v0.2.0"}}}}`
 )
 
 func TestTheCheckOfTheNewestReleasePrintsItsWithdrawalsAndRefuses(t *testing.T) {
@@ -72,13 +74,16 @@ func TestTheCheckOfTheNewestReleasePrintsItsWithdrawalsAndRefuses(t *testing.T) 
 
 	config, idx := files(t, "v0.2.0", pinned)
 	later, newest := files(t, "v0.3.0", withdrawn)
+	marked, taskOut := files(t, "v0.3.0", tasks)
 	mainConfig, mainIdx := files(t, "v0.2.0", pinned)
 	for _, tc := range []struct {
 		args   []string
 		code   int
 		stdout string
 	}{
-		{[]string{"-config", config, "-index", idx, "-latest", idx}, 0, "no version that v0.2.0 gives is withdrawn\n"},
+		{[]string{"-config", config, "-index", idx, "-latest", idx}, 0, "no version and no task that v0.2.0 gives is withdrawn\n"},
+		{[]string{"-config", config, "-index", idx, "-latest", taskOut}, 1, "example/smallest 0.1.0, task sum: withdrawn, wrong_key\n"},
+		{[]string{"-config", marked, "-index", taskOut, "-latest", taskOut}, 0, "no version and no task that v0.3.0 gives is withdrawn\n"},
 		{[]string{"-config", config, "-index", idx, "-latest", newest}, 1, "example/smallest 0.1.0: withdrawn, answer_leak\nexample/smallest 0.2.0: withdrawn, wrong_key, the current version\n"},
 		// The newest of an older release, which does not keep the withdrawals.
 		{[]string{"-config", later, "-index", newest, "-latest", idx}, 1, ""},

@@ -31,7 +31,7 @@ type History struct {
 // anew from the log, never folded on from another; the replays of the weeks are
 // kept in a cache under a mark — the version of learner-model, the release of
 // modules and the window of the format's versions, which give the current
-// versions the log is read by —, the last evidence of the journal and the ends,
+// versions the log is read by, and the last stop of a task —, the last evidence of the journal and the ends,
 // and come from it while the four are the request's. Otherwise every week is
 // replayed, and KeepHistory writes them. The states at the moments of at are
 // never kept: they are replayed at each call.

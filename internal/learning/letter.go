@@ -104,7 +104,7 @@ func (s *Service) letterStateOf(ctx context.Context, tx pgx.Tx, profileID string
 	if err != nil {
 		return letterState{}, err
 	}
-	st.newer = slices.ContainsFunc(after, func(p store.Practice) bool { return s.model.Reads(p.PackageDigest, p.Journaled) })
+	st.newer = slices.ContainsFunc(after, s.model.Reads)
 	return st, nil
 }
 
@@ -133,7 +133,10 @@ func refreshClosed(st letterState) v1.Cause {
 // written today. It reads in one read-only snapshot and writes nothing, and the
 // time zone goes nowhere but to the count of the month and the day.
 func (p *ProgressService) GetPortraitLetter(ctx context.Context, req *v1.GetPortraitLetterRequest) (*v1.GetPortraitLetterResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	zone, err := timeZone(req.GetTimeZone())
 	if err != nil {
 		return nil, err
@@ -232,12 +235,15 @@ func readyWith(st letterState, outcome *v1.Outcome) *v1.WritePortraitLetterRespo
 // what a call that went cost. tutor fits the request to the bound of its text,
 // dropping the least of it first, and checks it before the quota is
 // reserved: one it refuses calls nothing and spends nothing, an outcome "AI
-// failure". The call runs between two transactions (rpc.Across); a letter
+// failure". The call runs between two transactions (across); a letter
 // written in its place meanwhile — another device's of the month — stays and is
 // the answer. A repeat under the key gets the profile's letter as it stands and
 // the outcome the record keeps, with no AI: the record keeps no letter.
 func (p *ProgressService) WritePortraitLetter(ctx context.Context, req *v1.WritePortraitLetterRequest) (*v1.WritePortraitLetterResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	zone, err := timeZone(req.GetTimeZone())
 	if err != nil {
 		return nil, err
@@ -261,26 +267,14 @@ func (p *ProgressService) WritePortraitLetter(ctx context.Context, req *v1.Write
 		Method:   apiv1connect.ProgressServiceWritePortraitLetterProcedure,
 		GoingFor: s.goingFor,
 		Repeat: func(ctx context.Context, tx pgx.Tx, record store.KeyRecord) (proto.Message, error) {
-			answer := &v1.WritePortraitLetterResponse{}
-			if err := proto.Unmarshal(record.Response, answer); err != nil {
-				return nil, err
-			}
-			l, has, err := store.LetterOf(ctx, tx, profileID)
-			if err != nil {
-				return nil, err
-			}
-			if has {
-				answer.Letter = letterProto(l)
-			}
-			answer.Repeated = true
-			return answer, nil
+			return letterRepeated(ctx, tx, profileID, record)
 		},
 	}
 	act := s.debugged(ctx, v1.DebugActionKind_DEBUG_ACTION_KIND_LETTER, "")
 	defer act.End()
 	route := routeOf(act, category, req.GetOwnKey())
 	admitted := s.letters.Letter(category, req.GetOwnKey().GetProvider())
-	answer, err := rpc.Across(ctx, s.db, key, req, rpc.Phases[lettering, *v1.WritePortraitLetterResponse]{
+	answer, err := across(ctx, s, key, req, phases[lettering, *v1.WritePortraitLetterResponse]{
 		Prepare: func(tx pgx.Tx, _ string) (lettering, store.KeyTarget, error) {
 			l, err := s.letterAsked(ctx, tx, req, category, zone, route, admitted)
 			return l, store.KeyTarget{ProfileID: profileID}, err
@@ -288,7 +282,7 @@ func (p *ProgressService) WritePortraitLetter(ctx context.Context, req *v1.Write
 		Call: func(ctx context.Context, l lettering) lettering {
 			return s.writeLetter(ctx, l, req.GetOwnKey().GetKey())
 		},
-		Finish: func(tx pgx.Tx, l lettering) (*v1.WritePortraitLetterResponse, store.KeyTarget, error) {
+		Finish: func(s *Service, tx pgx.Tx, l lettering) (*v1.WritePortraitLetterResponse, store.KeyTarget, error) {
 			return s.letterWritten(ctx, tx, profileID, l)
 		},
 	})
@@ -298,6 +292,24 @@ func (p *ProgressService) WritePortraitLetter(ctx context.Context, req *v1.Write
 	if c := answer.GetOutcome().GetCause(); c != v1.Cause_CAUSE_UNSPECIFIED {
 		rpc.NoteOutcome(ctx, c)
 	}
+	return answer, nil
+}
+
+// letterRepeated is the answer to a repeat of WritePortraitLetter under its key:
+// the profile's letter as it stands and the outcome that the record keeps.
+func letterRepeated(ctx context.Context, tx pgx.Tx, profileID string, record store.KeyRecord) (proto.Message, error) {
+	answer := &v1.WritePortraitLetterResponse{}
+	if err := proto.Unmarshal(record.Response, answer); err != nil {
+		return nil, err
+	}
+	l, has, err := store.LetterOf(ctx, tx, profileID)
+	if err != nil {
+		return nil, err
+	}
+	if has {
+		answer.Letter = letterProto(l)
+	}
+	answer.Repeated = true
 	return answer, nil
 }
 

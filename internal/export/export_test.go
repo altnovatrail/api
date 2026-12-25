@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,7 +82,7 @@ var choices *modulepackage.Package
 
 // The export of a profile with an attempt, its submissions, its evidence and
 // its state, a lesson run, a choice, the storage of works, two stored works, a
-// problem report, an adult's correction of a level — named by its correction_id
+// problem report of each kind, an adult's correction of a level — named by its correction_id
 // —, a goal for the tutor and its goal set — by its goal_set_id, of no module
 // and no package —, the open attempts of a page from paper, with its verdicts
 // but none of its Check, and a closed one, which api keeps nothing of, and of
@@ -140,9 +141,9 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	}
 	// A choice toward the goal, among all the modules, with the item it led to.
 	exec(`INSERT INTO engine_choices (profile_id, kind, module_id, task_id, reason_code, engine_version, learner_model_version,
-			modules_release, format_window, last_seq, digests, engine_digests, age_category, pool_limited, goal_skill)
+			modules_release, format_window, last_seq, digests, engine_digests, age_category, pool_limited, goal_skill, stops)
 		VALUES ($1, 'task', $2, 'pick', 11, 'v0.1.24', 'v0.1.23', 'v0.1.0', '0.6', 0, ARRAY[$3], ARRAY[$3], 'adult', false,
-			$2 || '/skill/adding')`, profile, string(choices.View.Manifest.ID), string(choices.Digest))
+			$2 || '/skill/adding', 0)`, profile, string(choices.View.Manifest.ID), string(choices.Digest))
 	if err := pool.QueryRow(ctx, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version, module_format_version,
 			module_kit_version, task_id, seed, choice_id, wrong_answers, requested_techniques_at, leading_question_at)
 		VALUES ($1, $2, $3, $4, '0.4', 'v0.3.0', 'pick', 7, $5, 1, now(), now()) RETURNING id`,
@@ -158,7 +159,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	var gone string
 	if err := pool.QueryRow(ctx, `INSERT INTO attempts (profile_id, package_digest, module_id, module_version, module_format_version,
 			module_kit_version, task_id, seed, previous_attempt_id, close_reason, closed_at)
-		VALUES ($1, $2, $3, '0.0.1', '0.4', 'v0.3.0', 'pick', 7, $4, 'unchecked', now()) RETURNING id`,
+		VALUES ($1, $2, $3, '0.0.1', '0.4', 'v0.3.0', 'pick', 7, $4, 'task_stopped', now()) RETURNING id`,
 		profile, "sha256:"+strings.Repeat("c", 64), string(choices.View.Manifest.ID), attempt).Scan(&gone); err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +241,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	// which leaves nothing to export.
 	var page []string
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
-		page, err = store.BeginPaperAttempts(ctx, tx, profile, "page-1", make([]store.SheetTask, 3), "", nil, time.Now())
+		page, err = store.BeginPaperAttempts(ctx, tx, profile, "page-1", make([]store.SheetTask, 3), nil, time.Now())
 		if err != nil {
 			return err
 		}
@@ -277,7 +278,7 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	var sheet []string
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
 		sheet, err = store.BeginPaperAttempts(ctx, tx, profile, "page-1",
-			[]store.SheetTask{{Module: "example/board", Task: "one"}, {Module: "example/board", Task: "two"}}, "", nil, time.Now())
+			[]store.SheetTask{{Module: "example/board", Task: "one"}, {Module: "example/board", Task: "two"}}, nil, time.Now())
 		if err != nil {
 			return err
 		}
@@ -306,7 +307,16 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	exec(`INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, words, kind, text, created_at)
 		VALUES ($1, $2, $3, 'answer', 'Look at the tens.', 'unclear', '', now()),
 			($1, $2, $3, 'check', 'The tens are right.', 'wrong', '', now())`, account, profile, page[0])
+	// Of a task itself, one of an attempt, and one whose attempt has gone.
+	exec(`INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, words, kind, text, created_at, module_id, module_version, task_id)
+		VALUES ($1, $2, $3, 'task', '', 'wrong_verdict', 'Two are right.', now(), $4, '1.2.0', 'pick'),
+			($1, $2, NULL, 'task', '', 'wrong', '', now(), $4, '1.2.0', 'gone')`, account, profile, attempt, module)
 	exec(`UPDATE accounts SET deactivated_at = '2026-11-12T11:00:00Z' WHERE id = $1`, account)
+
+	exec(`INSERT INTO stopped_tasks (module_id, module_version, task_id, reason, stopped_at) VALUES
+		($1, '0.0.1', 'pick', 'wrong_key', '2026-11-12T12:00:00Z'), ('example/other', '1.0.0', 'one', 'answer_leak', now())`,
+		string(choices.View.Manifest.ID))
+	exec(`UPDATE skill_states SET stops = 2 WHERE profile_id = $1`, profile)
 
 	checks := schemas(t)
 	var part, accountPart []byte
@@ -363,18 +373,34 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	for _, r := range got["problem_reports"].([]any) {
 		reports[r.(map[string]any)["reply"].(string)] = r.(map[string]any)
 	}
-	if len(reports) != 4 || reports["rung"] == nil || reports["answer"]["attempt_id"] != page[0] || reports["check"]["attempt_id"] != page[0] ||
+	if r := reports["task"]; r["task"] != module+"/task/pick" || r["module_version"] != "1.2.0" || r["attempt_id"] != attempt ||
+		r["kind"] != "wrong_verdict" || r["text"] != "Two are right." || r["words"] != nil || r["rung"] != nil {
+		t.Errorf("the report of a task = %v, want its task and version with no words", r)
+	}
+	if len(got["problem_reports"].([]any)) != 5 || reports["rung"] == nil || reports["answer"]["attempt_id"] != page[0] || reports["check"]["attempt_id"] != page[0] ||
 		reports["portrait_letter"] == nil || reports["portrait_letter"]["attempt_id"] != nil {
-		t.Errorf("the reports = %v, want of the rung, of the answer and the Check on the page and of the letter with no attempt", reports)
+		t.Errorf("the reports = %v, want of the rung, of the task, of the answer and the Check on the page and of the letter with no attempt", reports)
 	}
 	if c := got["choices"].([]any)[0].(map[string]any); c["module_id"] != string(choices.View.Manifest.ID) || c["goal_item"] != nil {
 		t.Errorf("the choice = %v, want the module it was among and no item of a goal", c)
 	}
+	// The stops are the whole list, of a module the profile has not too; the choice
+	// made before there was one names none, and the other and the state the last
+	// they were made by.
+	stops := got["stopped_tasks"].([]any)
+	if len(stops) != 2 || !maps.Equal(stops[0].(map[string]any), map[string]any{"number": 1.0, "module_id": module, "module_version": "0.0.1",
+		"task": module + "/task/pick", "reason": "wrong_key", "stopped_at": "2026-11-12T12:00:00Z"}) || stops[1].(map[string]any)["module_id"] != "example/other" {
+		t.Errorf("the stopped tasks = %v, want both, by their numbers", stops)
+	}
+	if made := got["choices"].([]any); made[0].(map[string]any)["stops"] != nil || made[1].(map[string]any)["stops"] != 0.0 ||
+		got["state"].(map[string]any)["stops"] != 2.0 {
+		t.Errorf("the stops of the choices and the state = %v and %v, want none, 0 and 2", made, got["state"])
+	}
 	// The profile's goal is the one in force, its area with its month, beside the
 	// ends of 30 days; the goal set is an entry of the log with neither module nor package, and every other entry
 	// names both. The state names the module of the log, not the goal set's.
-	if g, ok := got["format"].(float64); !ok || g != 14 {
-		t.Errorf("the profile's format = %v, want 14", got["format"])
+	if g, ok := got["format"].(float64); !ok || g != 15 {
+		t.Errorf("the profile's format = %v, want 15", got["format"])
 	}
 	if g, ok := got["goal"].(map[string]any); !ok || g["area"] != "numbers" || g["set_at"] != setAt.Format(time.RFC3339) ||
 		g["until"] != setAt.AddDate(0, 0, 28).Format(time.RFC3339) {
@@ -426,6 +452,9 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 				t.Errorf("the language of a submission of %v = %v, want %v", a["attempt_id"], got, language)
 			}
 		}
+	}
+	if !strings.Contains(string(files["profiles/"+profile+".json"]), `"close_reason":"task_stopped"`) {
+		t.Error("the profile's file holds no attempt closed for its task stopped")
 	}
 	if got["deactivation"] != nil {
 		t.Errorf("the deactivation of the owner's profile = %v, want none of its own", got["deactivation"])

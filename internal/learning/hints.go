@@ -36,11 +36,14 @@ const closeShown = "solution_shown"
 // attempt keeps, or its fallback text, with no question. A task from paper has
 // its own (paperHint). It repeats by the attempt's state.
 func (a *AttemptService) GetHint(ctx context.Context, req *v1.GetHintRequest) (*v1.GetHintResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := s.learner(ctx, req.GetProfileId()); err != nil {
 		return nil, err
 	}
-	ctx, err := askedLanguage(ctx, req.GetWordsLanguage())
+	ctx, err = askedLanguage(ctx, req.GetWordsLanguage())
 	if err != nil {
 		return nil, err
 	}
@@ -427,10 +430,13 @@ func ownKeySent(ctx context.Context, category formatv0.AgeCategory, own *v1.OwnK
 // while the attempt has not given them, and "no more words" after. The words of
 // the same wrong answer asked again, or a repeat under the key, are the words
 // the attempt keeps, with no AI and no marks. When the deployment admits the words, the
-// call runs between two transactions, as the reading does (rpc.Across). A task
+// call runs between two transactions, as the reading does (across). A task
 // from paper gives the rung of its ladder, with no AI (paperRungWords).
 func (a *AttemptService) GetRungWords(ctx context.Context, req *v1.GetRungWordsRequest) (*v1.GetRungWordsResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -488,13 +494,13 @@ func (a *AttemptService) GetRungWords(ctx context.Context, req *v1.GetRungWordsR
 	}
 	var answer *v1.GetRungWordsResponse
 	if admitted {
-		answer, err = rpc.Across(ctx, s.db, key, req, rpc.Phases[telling, *v1.GetRungWordsResponse]{
+		answer, err = across(ctx, s, key, req, phases[telling, *v1.GetRungWordsResponse]{
 			Prepare: func(tx pgx.Tx, _ string) (telling, store.KeyTarget, error) {
 				t, err := prepare(tx)
 				return t, store.KeyTarget{ProfileID: profileID, AttemptID: t.h.row.ID}, err
 			},
 			Call: func(ctx context.Context, t telling) telling { return s.call(ctx, t, req.GetOwnKey().GetKey()) },
-			Finish: func(tx pgx.Tx, t telling) (*v1.GetRungWordsResponse, store.KeyTarget, error) {
+			Finish: func(s *Service, tx pgx.Tx, t telling) (*v1.GetRungWordsResponse, store.KeyTarget, error) {
 				return s.rungTold(ctx, tx, profileID, t)
 			},
 		})
@@ -727,7 +733,10 @@ func (s *Service) rungTold(ctx context.Context, tx pgx.Tx, profileID string, t t
 // the last. A repeat under the key gets the words the attempt keeps, with the
 // outcome it got, and no AI.
 func (a *AttemptService) ExplainDifferently(ctx context.Context, req *v1.ExplainDifferentlyRequest) (*v1.ExplainDifferentlyResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -784,13 +793,13 @@ func (a *AttemptService) ExplainDifferently(ctx context.Context, req *v1.Explain
 	var answer *v1.ExplainDifferentlyResponse
 	switch {
 	case admitted:
-		answer, err = rpc.Across(ctx, s.db, key, req, rpc.Phases[telling, *v1.ExplainDifferentlyResponse]{
+		answer, err = across(ctx, s, key, req, phases[telling, *v1.ExplainDifferentlyResponse]{
 			Prepare: func(tx pgx.Tx, _ string) (telling, store.KeyTarget, error) {
 				t, err := prepare(tx)
 				return t, store.KeyTarget{ProfileID: profileID, AttemptID: t.h.row.ID}, err
 			},
 			Call: func(ctx context.Context, t telling) telling { return s.call(ctx, t, req.GetOwnKey().GetKey()) },
-			Finish: func(tx pgx.Tx, t telling) (*v1.ExplainDifferentlyResponse, store.KeyTarget, error) {
+			Finish: func(s *Service, tx pgx.Tx, t telling) (*v1.ExplainDifferentlyResponse, store.KeyTarget, error) {
 				return s.otherTold(ctx, tx, profileID, t)
 			},
 		})
@@ -952,11 +961,14 @@ func (s *Service) policyCovers(at time.Time) bool {
 // later request may ask again. The work goes when AI read the task, as the crop
 // of a sheet, and only to the call. When the deployment admits the words and
 // the privacy policy in force on the day covers them, the call runs between two
-// transactions (rpc.Across); otherwise the answer holds no words, with the
+// transactions (across); otherwise the answer holds no words, with the
 // outcome "not admitted", and nothing is spent. A repeat under the key gets the
 // answer without words: the server keeps none.
 func (a *AttemptService) GetCorrectAnswerWords(ctx context.Context, req *v1.GetCorrectAnswerWordsRequest) (*v1.GetCorrectAnswerWordsResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -996,13 +1008,13 @@ func (a *AttemptService) GetCorrectAnswerWords(ctx context.Context, req *v1.GetC
 	}
 	var answer *v1.GetCorrectAnswerWordsResponse
 	if admitted {
-		answer, err = rpc.Across(ctx, s.db, key, req, rpc.Phases[praising, *v1.GetCorrectAnswerWordsResponse]{
+		answer, err = across(ctx, s, key, req, phases[praising, *v1.GetCorrectAnswerWordsResponse]{
 			Prepare: func(tx pgx.Tx, _ string) (praising, store.KeyTarget, error) {
 				p, err := prepare(tx)
 				return p, store.KeyTarget{ProfileID: profileID, AttemptID: p.row.ID}, err
 			},
 			Call: func(ctx context.Context, p praising) praising { return s.praise(ctx, p, req.GetOwnKey().GetKey()) },
-			Finish: func(tx pgx.Tx, p praising) (*v1.GetCorrectAnswerWordsResponse, store.KeyTarget, error) {
+			Finish: func(s *Service, tx pgx.Tx, p praising) (*v1.GetCorrectAnswerWordsResponse, store.KeyTarget, error) {
 				return s.praised(ctx, tx, profileID, p)
 			},
 		})
@@ -1046,7 +1058,7 @@ func (s *Service) praiseAsked(ctx context.Context, tx pgx.Tx, req *v1.GetCorrect
 		return praising{}, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 	}
 	p := praising{row: row}
-	if err := praisable(ctx, tx, profileID, row); err != nil {
+	if err := s.praisable(ctx, tx, profileID, row); err != nil {
 		return p, err
 	}
 	pkg, ok := s.set.Packages[formatv0.Digest(row.PackageDigest)]
@@ -1087,13 +1099,14 @@ func (s *Service) praiseAsked(ctx context.Context, tx pgx.Tx, req *v1.GetCorrect
 
 // praisable refuses the words after a correct answer on the attempt row, held,
 // with "no more words": an attempt no correct answer closed, or open, one the
-// profile has begun another after, and one whose words were given already.
-func praisable(ctx context.Context, tx pgx.Tx, profileID string, row store.Attempt) error {
+// profile has begun another after, one whose words were given already, and one
+// whose task is stopped, of which nothing more is said.
+func (s *Service) praisable(ctx context.Context, tx pgx.Tx, profileID string, row store.Attempt) error {
 	last, err := store.LastAttempt(ctx, tx, profileID, row.ID)
 	switch {
 	case err != nil:
 		return err
-	case row.CloseReason == nil || *row.CloseReason != closeCorrect || !last || row.CorrectWordsGiven:
+	case row.CloseReason == nil || *row.CloseReason != closeCorrect || !last || row.CorrectWordsGiven || s.stops.Has(row.ModuleID, row.TaskID):
 		return rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_MORE_WORDS)
 	}
 	return nil
@@ -1126,7 +1139,7 @@ func (s *Service) praised(ctx context.Context, tx pgx.Tx, profileID string, p pr
 	if p.called {
 		row, err := store.HoldAttempt(ctx, tx, profileID, p.row.ID)
 		if err == nil {
-			err = praisable(ctx, tx, profileID, row)
+			err = s.praisable(ctx, tx, profileID, row)
 		}
 		if err != nil {
 			return nil, store.KeyTarget{}, err

@@ -46,11 +46,11 @@ const (
 // tasks picked, which AttemptService then checks.
 type PaperService struct {
 	apiv1connect.UnimplementedPaperServiceHandler
-	s *Service
+	s handled
 }
 
 // Paper is the PaperService of s, on db.
-func (s *Service) Paper(db rpc.DB) *PaperService { return &PaperService{s: s.on(db)} }
+func (s *Service) Paper(db rpc.DB) *PaperService { return &PaperService{s: handled{s.on(db)}} }
 
 // taskFinder finds the tasks on the photo of a page, as tutor does; own is as
 // sheetReader has it.
@@ -67,7 +67,7 @@ type finding struct {
 }
 
 // FindTasks finds the tasks on the photo of a page, under its idempotency key,
-// by one call of AI between two transactions (rpc.Across): their frames, in the
+// by one call of AI between two transactions (across): their frames, in the
 // order of the page, each with the frame of the instruction printed above it
 // where tutor found one, on the photo turned by the turn tutor gave, which goes
 // with them. It makes no call without the admission of the finding on the
@@ -79,7 +79,10 @@ type finding struct {
 // learner's request the call gets it and the frames on the page, which go no
 // further either.
 func (p *PaperService) FindTasks(ctx context.Context, req *v1.FindTasksRequest) (*v1.FindTasksResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -114,7 +117,7 @@ func (p *PaperService) FindTasks(ctx context.Context, req *v1.FindTasksRequest) 
 	route := routeOf(act, category, req.GetOwnKey())
 	// A first model of the debug mode takes the call past the list, as tutor does.
 	admitted := act.Chosen() || s.admits.Reads(tutor.CallFinding, category, req.GetOwnKey().GetProvider())
-	answer, err := rpc.Across(ctx, s.db, key, req, rpc.Phases[finding, *v1.FindTasksResponse]{
+	answer, err := across(ctx, s, key, req, phases[finding, *v1.FindTasksResponse]{
 		Prepare: func(tx pgx.Tx, _ string) (finding, store.KeyTarget, error) {
 			target := store.KeyTarget{ProfileID: profileID}
 			if !admitted {
@@ -134,7 +137,7 @@ func (p *PaperService) FindTasks(ctx context.Context, req *v1.FindTasksRequest) 
 			return f, target, err
 		},
 		Call: func(ctx context.Context, f finding) finding { return s.find(ctx, f, req.GetOwnKey().GetKey()) },
-		Finish: func(_ pgx.Tx, f finding) (*v1.FindTasksResponse, store.KeyTarget, error) {
+		Finish: func(_ *Service, _ pgx.Tx, f finding) (*v1.FindTasksResponse, store.KeyTarget, error) {
 			answer := &v1.FindTasksResponse{}
 			if f.found.Outcome.Kind == tutor.Answered {
 				for i, box := range f.found.Frames {
@@ -247,11 +250,16 @@ var pageID = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$`)
 // ownKey, the Check, without which no verdict comes, and on platform AI only
 // with room for a typical task of handwriting left of the family day, while the
 // limit of its provider leaves platform AI open, as BeginAttempt begins a task
-// of a module. With a module solved on the sheet, the page's tasks are those of
-// the package of its current version, which the answer gives open, in the text
-// language that the request's screen finds among its languages.
+// of a module. One that begins an attempt anew is of its task, refused "no
+// current version" when that is stopped. With a module solved on the sheet, the
+// page's tasks are those of the package of its current version but the stopped,
+// which the answer gives open, in the text language that the request's screen
+// finds among its languages.
 func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPaperAttemptsRequest) (*v1.BeginPaperAttemptsResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -303,7 +311,7 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 					return nil, store.KeyTarget{}, err
 				}
 				var ids []formatv0.TaskID
-				if answer.Tasks, ids, err = sheetTasks(ctx, pkg, category); err != nil {
+				if answer.Tasks, ids, err = s.sheetTasks(ctx, pkg, category); err != nil {
 					return nil, store.KeyTarget{}, err
 				}
 				for _, id := range ids {
@@ -314,10 +322,19 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 				}
 				answer.PackageDigest = string(pkg.Digest)
 			}
-			ids, err := store.BeginPaperAttempts(ctx, tx, profileID, req.GetPageId(), tasks, req.GetRenews(), req.GetReplaces(), now)
-			if errors.Is(err, store.ErrNotFound) {
-				return nil, store.KeyTarget{}, rpc.Malformed("renews")
+			if renews := req.GetRenews(); renews != "" {
+				task, err := store.PaperTask(ctx, tx, profileID, renews)
+				switch {
+				case errors.Is(err, store.ErrNotFound):
+					return nil, store.KeyTarget{}, rpc.Malformed("renews")
+				case err != nil:
+					return nil, store.KeyTarget{}, err
+				case s.stops.Has(task.Module, task.Task):
+					return nil, store.KeyTarget{}, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION)
+				}
+				tasks = []store.SheetTask{task}
 			}
+			ids, err := store.BeginPaperAttempts(ctx, tx, profileID, req.GetPageId(), tasks, req.GetReplaces(), now)
 			if err != nil {
 				return nil, store.KeyTarget{}, err
 			}
@@ -333,12 +350,12 @@ func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPape
 // sheetTasks is the open view of each task of pkg, a module solved on the
 // sheet, that its page holds for a learner of category, in the text language the
 // request of ctx finds, and their IDs.
-func sheetTasks(ctx context.Context, pkg *modulepackage.Package, category formatv0.AgeCategory) ([]*v1.OpenView, []formatv0.TaskID, error) {
+func (s *Service) sheetTasks(ctx context.Context, pkg *modulepackage.Package, category formatv0.AgeCategory) ([]*v1.OpenView, []formatv0.TaskID, error) {
 	spoken, err := spokenIn(ctx, pkg)
 	if err != nil {
 		return nil, nil, err
 	}
-	ids := packages.SheetTasks(pkg, category)
+	ids := packages.SheetTasks(pkg, category, s.stops)
 	views := make([]*v1.OpenView, 0, len(ids))
 	for _, id := range ids {
 		view, err := openTask(pkg, spoken.Language, spoken.View.Tasks[id])

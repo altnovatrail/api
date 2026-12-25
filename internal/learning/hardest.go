@@ -114,7 +114,7 @@ func (s *Service) countTasks(closed []store.ClosedAttempt, practice []store.Prac
 	poolOf func(skill string) *skillTasks, task func(pool *skillTasks, p store.Practice)) {
 	answered := map[string]store.Practice{}
 	for _, p := range practice {
-		if p.Answered && s.model.Reads(p.PackageDigest, p.Journaled) {
+		if p.Answered && s.model.Reads(p) {
 			answered[p.ID] = p
 		}
 	}

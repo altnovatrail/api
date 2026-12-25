@@ -40,9 +40,8 @@ type begun struct {
 // current version of its module. It closes the profile's open attempt in the
 // same transaction: "left", or as the check of a request would have closed it.
 // The module must be connected and have a current version for the learner that
-// holds the task, and the task must suit the age category of the profile. A
-// task of handwriting begins when tutor reads
-// its form — one answer slot bound anywhere — and it has answer options, which a
+// holds the task, the task must not be stopped, and it must suit the age
+// category of the profile. A task of handwriting begins when tutor reads its form — one answer slot bound anywhere — and it has answer options, which a
 // tap answers with no AI, or the gate of admission chooses models for its kind of
 // call, by platform AI or the own key named. A task
 // segment of a lesson run begins on the run's package, once the run is checked
@@ -56,7 +55,10 @@ type begun struct {
 // language that the request's screen finds, is what the key's record holds: it
 // names nothing the learner sent.
 func (l *LearningService) BeginAttempt(ctx context.Context, req *v1.BeginAttemptRequest) (*v1.BeginAttemptResponse, error) {
-	s := l.s
+	s, err := l.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -163,7 +165,7 @@ func (s *Service) begin(ctx context.Context, tx pgx.Tx, profileID string, catego
 	}
 	task, ok := pkg.View.Tasks[b.task]
 	switch {
-	case !ok:
+	case !ok || s.stopped(pkg, task.ID):
 		return nil, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NO_CURRENT_VERSION)
 	case !packages.Suits(pkg, task, category):
 		return nil, rpc.Refuse(ctx, connect.CodeFailedPrecondition, v1.Cause_CAUSE_NOT_SUITABLE)
@@ -274,7 +276,10 @@ func (s *Service) leave(ctx context.Context, tx pgx.Tx, profileID string, now ti
 // its last action stays. Its texts are in the text language that the request's
 // screen finds; the words the attempt keeps stay as they were written.
 func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAttemptRequest) (*v1.GetOpenAttemptResponse, error) {
-	s := l.s
+	s, err := l.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

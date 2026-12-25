@@ -284,22 +284,22 @@ func TestAFailedStatementOfAnAttemptIsAFailure(t *testing.T) {
 			return err
 		}},
 		{"paper_page IS DISTINCT FROM", func(tx pgx.Tx) error {
-			_, err := store.BeginPaperAttempts(t.Context(), tx, profile, "page-1", make([]store.SheetTask, 1), "", nil, time.Now())
+			_, err := store.BeginPaperAttempts(t.Context(), tx, profile, "page-1", make([]store.SheetTask, 1), nil, time.Now())
 			return err
 		}},
 		{"coalesce(sheet_module, '')", func(tx pgx.Tx) error {
-			_, err := store.BeginPaperAttempts(t.Context(), tx, profile, "page-1", nil, none, nil, time.Now())
+			_, err := store.PaperTask(t.Context(), tx, profile, none)
 			return err
 		}},
 		{"WITH ORDINALITY", func(tx pgx.Tx) error {
-			_, err := store.BeginPaperAttempts(t.Context(), tx, profile, "page-1", make([]store.SheetTask, 1), "", nil, time.Now())
+			_, err := store.BeginPaperAttempts(t.Context(), tx, profile, "page-1", make([]store.SheetTask, 1), nil, time.Now())
 			return err
 		}},
 		{"SET paper_check", func(tx pgx.Tx) error {
 			return store.KeepPaperCheck(t.Context(), tx, profile, none, []byte{}, nil)
 		}},
 		{"DELETE FROM attempt_rungs WHERE profile_id = $1 AND attempt_id = $2", func(tx pgx.Tx) error {
-			page, err := store.BeginPaperAttempts(t.Context(), tx, profile, "page-2", make([]store.SheetTask, 1), "", nil, time.Now())
+			page, err := store.BeginPaperAttempts(t.Context(), tx, profile, "page-2", make([]store.SheetTask, 1), nil, time.Now())
 			if err != nil {
 				return err
 			}

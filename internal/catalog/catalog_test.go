@@ -160,7 +160,7 @@ func newWorldWith(t *testing.T, extra []packagestest.Entry, wrap ...func(*pgxpoo
 	}
 	log := logging.New(w.log, slog.LevelInfo)
 	srv := rpc.NewServer(rpc.Deps{Signin: w.signin, DB: w.pool, Rights: rights, Log: log, RequestTimeout: 10 * time.Second},
-		rpc.Handlers{Account: account.New(w.pool, rights, w.signin), Module: cat.Modules(db), Package: cat.Packages()})
+		rpc.Handlers{Account: account.New(w.pool, rights, w.signin), Module: cat.Modules(db), Package: cat.Packages(db)})
 	httpServer := httptest.NewServer(server.Routes(log, appOrigin, func(mux *http.ServeMux) {
 		rpc.Mount(mux, srv)
 		mux.Handle(catalog.FilesPattern, cat.Files(log))
@@ -444,7 +444,8 @@ func connectGet(method, msg string) string {
 	return "/novatrail.api.v1.PackageService/" + method + "?connect=v1&encoding=json&message=" + url.QueryEscape(msg)
 }
 
-// An open view is kept for a day by the HTTP cache, and a refusal by nobody.
+// An open view is kept for a day by the HTTP cache, the examples, any of which
+// may be stopped, for five minutes, and a refusal by nobody.
 func TestAnOpenViewIsCachedForADayAndARefusalIsNot(t *testing.T) {
 	t.Parallel()
 
@@ -457,11 +458,11 @@ func TestAnOpenViewIsCachedForADayAndARefusalIsNot(t *testing.T) {
 		t.Errorf("GET of a manifest answers CORS to %q", res.Header.Get("Access-Control-Allow-Origin"))
 	}
 	res, body = w.get(t, connectGet("GetExamples", `{"package_digest":"`+string(w.older.Digest)+`"}`))
-	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "public, max-age=86400" {
+	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "public, max-age=300" {
 		t.Errorf("GET of the examples = %d, Cache-Control %q: %s", res.StatusCode, res.Header.Get("Cache-Control"), body)
 	}
 	res, body = w.get(t, connectGet("GetSkillExamples", `{"package_digest":"`+string(w.solver.Digest)+`"}`))
-	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "public, max-age=86400" {
+	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "public, max-age=300" {
 		t.Errorf("GET of the skill examples = %d, Cache-Control %q: %s", res.StatusCode, res.Header.Get("Cache-Control"), body)
 	}
 	for _, digest := range []string{string(w.newer.Digest), unknown, "x"} {
@@ -1047,6 +1048,13 @@ func (f *failingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.C
 	return f.Tx.Exec(ctx, sql, args...)
 }
 
+func (f *failingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, f.failOn) {
+		return failedRow{}
+	}
+	return f.Tx.QueryRow(ctx, sql, args...)
+}
+
 func (f *failingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	if strings.Contains(sql, f.failOn) {
 		return nil, errDown
@@ -1069,6 +1077,7 @@ func TestADatabaseThatFailsIsUnavailable(t *testing.T) {
 		{"INSERT INTO connected_modules", [4]bool{true, false, false, false}},
 		{"DELETE FROM connected_modules", [4]bool{false, false, true, false}},
 		{"ORDER BY c.connected_at", [4]bool{true, true, true, true}},
+		{"FROM stopped_tasks", [4]bool{true, true, true, true}},
 	} {
 		t.Run(tc.failOn, func(t *testing.T) {
 			t.Parallel()

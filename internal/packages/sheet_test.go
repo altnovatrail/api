@@ -9,6 +9,8 @@ import (
 
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/packages/packagestest"
+	"github.com/altnovatrail/api/internal/stops"
+	"github.com/altnovatrail/api/internal/store"
 )
 
 // A module is solved on the sheet when the manifest of its current version
@@ -66,12 +68,13 @@ func TestTheDigestsOfTheModulesOnTheSheet(t *testing.T) {
 }
 
 // The page of a module on the sheet holds its tasks for the learner by their
-// IDs: a template and a task of another age category are left out.
+// IDs: a template and a task of another age category are left out, and one
+// stopped at whatever version.
 func TestTheTasksOfAPageOnTheSheet(t *testing.T) {
 	t.Parallel()
 
 	pkg := packagestest.Own(t, "choices")
-	adult := packages.SheetTasks(pkg, "adult")
+	adult := packages.SheetTasks(pkg, "adult", stops.Set{})
 	var want []string
 	for _, id := range slices.Sorted(maps.Keys(pkg.View.Tasks)) {
 		if len(pkg.View.Instances[id]) == 0 && packages.Suits(pkg, pkg.View.Tasks[id], "adult") {
@@ -84,6 +87,12 @@ func TestTheTasksOfAPageOnTheSheet(t *testing.T) {
 	}
 	if len(want) == 0 || len(want) > packages.MaxSheetTasks || !slices.Equal(got, want) {
 		t.Errorf("SheetTasks = %v, want %v", got, want)
+	}
+	left := packages.SheetTasks(pkg, "adult", stops.Withdrawn{}.With([]store.StoppedTask{
+		{Number: 1, ModuleID: string(pkg.View.Manifest.ID), ModuleVersion: "0.0.1", TaskID: want[0], Reason: "answer_leak"},
+		{Number: 2, ModuleID: "example/other", ModuleVersion: "0.0.1", TaskID: want[1], Reason: "answer_leak"}}))
+	if len(left) != len(want)-1 || string(left[0]) != want[1] {
+		t.Errorf("SheetTasks with %s stopped = %v, want the others", want[0], left)
 	}
 	if len(pkg.View.Instances) == 0 {
 		t.Error("the package has no template, which the page leaves out")

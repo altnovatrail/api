@@ -71,9 +71,13 @@ func TestALessonRunIsWrittenAndRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Its attempts: segment 2 ended, segment 4 open, and the later action theirs.
+	// Its attempts: segment 2 ended, segment 4 open, segment 6 ended by the stop of
+	// its task, and the later action theirs.
 	ended, err := e.attempt(t, "lesson_run_id, segment, close_reason, closed_at, last_action_at", id, 2, "correct", at, at.Add(time.Hour))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.attempt(t, "lesson_run_id, segment, close_reason, closed_at, last_action_at", id, 6, "task_stopped", at, at); err != nil {
 		t.Fatal(err)
 	}
 	open, err := e.attempt(t, "lesson_run_id, segment", id, 4)
@@ -85,7 +89,7 @@ func TestALessonRunIsWrittenAndRead(t *testing.T) {
 		if err != nil || !held.LastActionAt.After(at.Add(time.Minute)) {
 			t.Errorf("the run's last action = %v, %v; want its attempts' later one", held.LastActionAt, err)
 		}
-		if got, err := store.EndedSegments(ctx, tx, e.profileID, id); err != nil || !slices.Equal(got, []int{2}) {
+		if got, err := store.EndedSegments(ctx, tx, e.profileID, id); err != nil || !slices.Equal(got, []int{2, 6}) {
 			t.Errorf("EndedSegments = %v, %v", got, err)
 		}
 		a, found, err := store.RunAttempt(ctx, tx, e.profileID, id)

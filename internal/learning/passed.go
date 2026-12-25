@@ -15,7 +15,6 @@ import (
 	"github.com/altnovatrail/spec/types/formatv0"
 
 	"github.com/altnovatrail/api/internal/model"
-	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -144,10 +143,15 @@ func (f firstTries) solved(task, skill string) bool {
 }
 
 // firstTriesOf is the first tries of the closed attempts closed, the last
-// closed first, against graphs.
+// closed first, against graphs. An attempt whose verdicts are by a wrong key
+// (ClosedAttempt.Cut) is no try, solved or not: with its evidence alone left
+// out it would be a try that got nothing right.
 func firstTriesOf(closed []store.ClosedAttempt, graphs learnermodel.Graphs) firstTries {
 	f := firstTries{}
 	for _, a := range closed {
+		if a.Cut {
+			continue
+		}
 		f.add(model.TaskID(formatv0.ModuleID(a.ModuleID), formatv0.TaskID(a.TaskID)), tallyOf(a, graphs), a.CloseReason == closeCorrect)
 	}
 	return f
@@ -171,7 +175,7 @@ type pool struct {
 func (p pool) empty() bool { return p.tasks == 0 }
 
 // reason is why the skill has no tasks: only AI, which is not admitted for the
-// learner, can check those that suit them, or none suits them; unspecified while
+// learner, can check those that fit them, or none fits them; unspecified while
 // it has tasks.
 func (p pool) reason() v1.NoTasksReason {
 	switch {
@@ -317,8 +321,8 @@ func (s *Service) passedBefore(current []*modulepackage.Package, category format
 // learner solved, each once. A task the deployment gives is one that suits the
 // learner and that a tap answers, or AI admitted for the category on platform AI may check, the
 // quota and the platform's limit aside, so that neither comes and goes with a
-// day: a task the learner can never be given keeps no skill from passing by
-// the others. The pool's band is the highest of the tasks that suit the
+// day, and one that is not stopped: a task the learner can never be given keeps
+// no skill from passing by the others. The pool's band is the highest of the tasks that suit the
 // learner, those platform AI may not check among them.
 func (s *Service) tasksPassed(current []*modulepackage.Package, category formatv0.AgeCategory, f firstTries) passing {
 	pass, _ := s.pools(current, category, f)
@@ -342,7 +346,7 @@ func (s *Service) pools(current []*modulepackage.Package, category formatv0.AgeC
 			}
 		}
 		for local, task := range pkg.View.Tasks {
-			if !packages.Suits(pkg, task, category) {
+			if !s.fits(pkg, task, category) {
 				continue
 			}
 			band := taskBand(pkg, task)
@@ -371,7 +375,7 @@ func (s *Service) pools(current []*modulepackage.Package, category formatv0.AgeC
 						solved = true
 					}
 					pooled = true
-				} else if forAI(pkg, task, category) {
+				} else if s.forAI(pkg, task, category) {
 					c.forAI = true
 				}
 				out[skill] = c

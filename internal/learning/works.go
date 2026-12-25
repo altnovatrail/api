@@ -55,13 +55,13 @@ type canner interface {
 // request repeats by the state of the profile's works, with no idempotency key.
 type WorkService struct {
 	apiv1connect.UnimplementedWorkServiceHandler
-	s      *Service
+	s      handled
 	rights canner
 }
 
 // Works is the WorkService of s, on db, which asks rights of an adult's action.
 func (s *Service) Works(db rpc.DB, rights canner) *WorkService {
-	return &WorkService{s: s.on(db), rights: rights}
+	return &WorkService{s: handled{s.on(db)}, rights: rights}
 }
 
 // PutWork keeps the work of an attempt of the profile, in the place of the one
@@ -73,7 +73,7 @@ func (s *Service) Works(db rpc.DB, rights canner) *WorkService {
 // it does not name, which binary protobuf carries, is neither kept nor counted.
 // Its kind comes of the attempt's task, and when it was kept of the clock.
 func (w *WorkService) PutWork(ctx context.Context, req *v1.PutWorkRequest) (*v1.PutWorkResponse, error) {
-	s := w.s
+	s := w.s.bare()
 	profileID := req.GetProfileId()
 	if _, err := s.learner(ctx, profileID); err != nil {
 		return nil, err
@@ -127,7 +127,7 @@ func (w *WorkService) ListWorks(ctx context.Context, req *v1.ListWorksRequest) (
 		return nil, err
 	}
 	var works []store.Work
-	err := pgx.BeginFunc(ctx, w.s.db, func(tx pgx.Tx) (err error) {
+	err := pgx.BeginFunc(ctx, w.s.bare().db, func(tx pgx.Tx) (err error) {
 		works, err = store.ListWorks(ctx, tx, req.GetProfileId())
 		return err
 	})
@@ -151,7 +151,7 @@ func (w *WorkService) GetWork(ctx context.Context, req *v1.GetWorkRequest) (*v1.
 	if !store.CanonicalID(req.GetAttemptId()) {
 		return nil, refused(ctx, store.ErrNotFound)
 	}
-	kept, err := store.GetWork(ctx, w.s.db, req.GetProfileId(), req.GetAttemptId())
+	kept, err := store.GetWork(ctx, w.s.bare().db, req.GetProfileId(), req.GetAttemptId())
 	if err != nil {
 		return nil, refusedWork(ctx, err)
 	}
@@ -170,7 +170,7 @@ func (w *WorkService) GetWork(ctx context.Context, req *v1.GetWorkRequest) (*v1.
 func (w *WorkService) reader(ctx context.Context, profileID string, action v1.Action) error {
 	switch action {
 	case v1.Action_ACTION_LEARNING:
-		_, err := w.s.learner(ctx, profileID)
+		_, err := w.s.bare().learner(ctx, profileID)
 		return err
 	case v1.Action_ACTION_ADULT:
 		caller, _ := rpc.CallerFrom(ctx)

@@ -313,9 +313,12 @@ func paperRequest(t telling, route tutor.Route, asked []string) tutor.PaperWords
 // again. Once the attempt keeps a ladder, a request is "not current", and a
 // repeat under the key gets the first rung kept. When the deployment admits
 // the Check, the call runs between two transactions, as SubmitWork does
-// (rpc.Across).
+// (across).
 func (a *AttemptService) GetOpeningWords(ctx context.Context, req *v1.GetOpeningWordsRequest) (*v1.GetOpeningWordsResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -349,7 +352,7 @@ func (a *AttemptService) GetOpeningWords(ctx context.Context, req *v1.GetOpening
 	}
 	var answer *v1.GetOpeningWordsResponse
 	if admitted {
-		answer, err = rpc.Across(ctx, s.db, key, req, rpc.Phases[paperChecking, *v1.GetOpeningWordsResponse]{
+		answer, err = across(ctx, s, key, req, phases[paperChecking, *v1.GetOpeningWordsResponse]{
 			Prepare: func(tx pgx.Tx, _ string) (paperChecking, store.KeyTarget, error) {
 				c, err := prepare(tx)
 				return c, store.KeyTarget{ProfileID: profileID, AttemptID: c.attemptID}, err
@@ -357,7 +360,7 @@ func (a *AttemptService) GetOpeningWords(ctx context.Context, req *v1.GetOpening
 			Call: func(ctx context.Context, c paperChecking) paperChecking {
 				return s.callCheck(ctx, c, req.GetOwnKey().GetKey())
 			},
-			Finish: func(tx pgx.Tx, c paperChecking) (*v1.GetOpeningWordsResponse, store.KeyTarget, error) {
+			Finish: func(s *Service, tx pgx.Tx, c paperChecking) (*v1.GetOpeningWordsResponse, store.KeyTarget, error) {
 				return s.openingTold(ctx, tx, profileID, c)
 			},
 		})

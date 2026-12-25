@@ -119,7 +119,7 @@ func Translated(t testing.TB, name string, version ...string) *modulepackage.Pac
 	}
 	files := edited(t, module, func(path string, data []byte) []byte {
 		if path == "manifest.yaml" {
-			data = formatLine.ReplaceAllLiteral(data, []byte(`module_format_version: "0.11"`))
+			data = formatLine.ReplaceAllLiteral(data, []byte(`module_format_version: "0.12"`))
 			data = explanationLine.ReplaceAll(data, []byte("$0\n  translations: ["+strings.Join(tags, ", ")+"]"))
 		}
 		return data
@@ -373,6 +373,9 @@ type Entry struct {
 	Digest    formatv0.Digest
 	Release   string
 	Withdrawn string
+	// WithdrawnTasks is the version's withdrawn tasks with their reasons, absent
+	// when empty.
+	WithdrawnTasks map[string]string
 }
 
 // Course is a course entry of a test's index: the course of the format api
@@ -404,20 +407,7 @@ func IndexWith(t testing.TB, courses []Course, entries ...Entry) []byte {
 	t.Helper()
 	modules := map[string]map[string]map[string]any{}
 	for _, e := range entries {
-		id, version, format, digest := e.ID, e.Version, e.Format, e.Digest
-		if e.Pkg != nil {
-			id, version, digest = string(e.Pkg.Inventory.ID), string(e.Pkg.Inventory.Version), e.Pkg.Digest
-			format = string(e.Pkg.Inventory.ModuleFormatVersion)
-		}
-		value := map[string]any{"module_format_version": format, "package_digest": digest, "release": e.Release}
-		if e.Pkg != nil {
-			if teaches := teachesOf(e.Pkg.View); len(teaches) > 0 {
-				value["teaches"] = teaches
-			}
-		}
-		if e.Withdrawn != "" {
-			value["withdrawn"] = e.Withdrawn
-		}
+		id, version, value := moduleEntry(e)
 		if modules[id] == nil {
 			modules[id] = map[string]map[string]any{}
 		}
@@ -432,6 +422,28 @@ func IndexWith(t testing.TB, courses []Course, entries ...Entry) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// moduleEntry is the module and the version that e names in an index, and their
+// entry there.
+func moduleEntry(e Entry) (id, version string, value map[string]any) {
+	id, version = e.ID, e.Version
+	value = map[string]any{"module_format_version": e.Format, "package_digest": e.Digest, "release": e.Release}
+	if e.Pkg != nil {
+		id, version = string(e.Pkg.Inventory.ID), string(e.Pkg.Inventory.Version)
+		value["module_format_version"] = string(e.Pkg.Inventory.ModuleFormatVersion)
+		value["package_digest"] = e.Pkg.Digest
+		if teaches := teachesOf(e.Pkg.View); len(teaches) > 0 {
+			value["teaches"] = teaches
+		}
+	}
+	if e.Withdrawn != "" {
+		value["withdrawn"] = e.Withdrawn
+	}
+	if len(e.WithdrawnTasks) > 0 {
+		value["withdrawn_tasks"] = e.WithdrawnTasks
+	}
+	return id, version, value
 }
 
 // courseEntries is the member courses of an index of the courses.

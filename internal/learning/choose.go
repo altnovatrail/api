@@ -261,7 +261,8 @@ var choiceKinds = map[string]v1.ChoiceKind{
 // code begins by the route of ownKey, each with the traps of its items' checks
 // — and its lessons that suit the learner whole and whose every task segment
 // this code begins by that route, so that the engine gives nothing a beginning
-// by the same route refuses. It says too whether a task was left out of the
+// by the same route refuses. A segment whose task is stopped keeps no lesson
+// out: its run goes past it. It says too whether a task was left out of the
 // pool only for AI that is not admitted or closed to read it; an open run that
 // waits says so in history.
 func (s *Service) candidates(pkg *modulepackage.Package, graph learnermodel.Graph, category formatv0.AgeCategory, ownKey string, aiOpen bool) (engine.Module, bool, error) {
@@ -270,7 +271,7 @@ func (s *Service) candidates(pkg *modulepackage.Package, graph learnermodel.Grap
 	for _, id := range slices.Sorted(maps.Keys(pkg.View.Tasks)) {
 		task := pkg.View.Tasks[id]
 		if !s.begins(pkg, task, category, ownKey, aiOpen) {
-			narrowed = narrowed || forAI(pkg, task, category)
+			narrowed = narrowed || s.forAI(pkg, task, category)
 			continue
 		}
 		described, err := model.Describe(pkg, task)
@@ -292,7 +293,9 @@ func (s *Service) candidates(pkg *modulepackage.Package, graph learnermodel.Grap
 				continue
 			}
 			task := pkg.View.Tasks[*seg.Task]
-			if !s.begins(pkg, task, category, ownKey, aiOpen) {
+			// One stopped stays among them: engine reads a lesson's tasks for their bands
+			// alone, which are the author's, whatever the run goes past.
+			if !s.stopped(pkg, task.ID) && !s.begins(pkg, task, category, ownKey, aiOpen) {
 				whole = false
 				break
 			}
@@ -309,29 +312,41 @@ func (s *Service) candidates(pkg *modulepackage.Package, graph learnermodel.Grap
 	return m, narrowed, nil
 }
 
+// stopped says whether the task of pkg, by its local ID, is stopped, at whatever
+// version of its module: it is given to nobody.
+func (s *Service) stopped(pkg *modulepackage.Package, id formatv0.TaskID) bool {
+	return s.stops.Has(string(pkg.View.Manifest.ID), string(id))
+}
+
+// fits says whether the task of pkg may be given to a learner of category,
+// whatever checks it: one that suits the learner and is not stopped.
+func (s *Service) fits(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory) bool {
+	return packages.Suits(pkg, task, category) && !s.stopped(pkg, task.ID)
+}
+
 // begins says whether this code begins the task of pkg for a learner of
 // category now, by the own key of ownKey when it names a provider, as a
-// beginning by that route would: one that suits the learner and that a tap
+// beginning by that route would: one that fits the learner and that a tap
 // answers or AI may check, and, while the AI is closed to a new task, only one
 // a tap answers. The
 // pool, the lessons and the open runs the engine gets all go by it.
 func (s *Service) begins(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory, ownKey string, aiOpen bool) bool {
-	return packages.Suits(pkg, task, category) && s.admitted(pkg, task, category, ownKey) && (aiOpen || s.tapped(pkg, task))
+	return s.fits(pkg, task, category) && s.admitted(pkg, task, category, ownKey) && (aiOpen || s.tapped(pkg, task))
 }
 
 // forAI says whether a task that does not begin is left out only for AI that is
-// not admitted or closed to read it: one that suits the learner, on a sheet
+// not admitted or closed to read it: one that fits the learner, on a sheet
 // tutor reads.
-func forAI(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory) bool {
-	return packages.Suits(pkg, task, category) && sheetRead(task)
+func (s *Service) forAI(pkg *modulepackage.Package, task formatv0.Task, category formatv0.AgeCategory) bool {
+	return s.fits(pkg, task, category) && sheetRead(task)
 }
 
-// nextTask is the task of the first task segment of the lesson that has not
-// ended, by the places of those that have; none when every one has, and the run
-// waits only for "lesson done".
-func nextTask(lesson formatv0.Lesson, ended []int) (formatv0.TaskID, bool) {
+// nextTask is the task of the first task segment of the lesson that the run is
+// not past, by its segments; none when it is past every one, and waits only for
+// "lesson done".
+func nextTask(lesson formatv0.Lesson, segments runSegments) (formatv0.TaskID, bool) {
 	for i, seg := range lesson.Segments {
-		if seg.Task != nil && !slices.Contains(ended, i+1) {
+		if seg.Task != nil && !segments.past(i+1) {
 			return *seg.Task, true
 		}
 	}
@@ -342,24 +357,24 @@ func nextTask(lesson formatv0.Lesson, ended []int) (formatv0.TaskID, bool) {
 // learner of category on the route of ownKey with the AI open or not: whether
 // this code does not begin the task of its next task segment now; and whether
 // that is only for AI that is not admitted or closed. A lesson whose every task
-// segment begins asks the database nothing.
+// segment begins, or is stopped, asks the database nothing.
 func (s *Service) waits(ctx context.Context, tx pgx.Tx, profileID, runID string, pkg *modulepackage.Package, lesson formatv0.Lesson, category formatv0.AgeCategory, ownKey string, aiOpen bool) (wait, byAI bool, err error) {
 	if !slices.ContainsFunc(lesson.Segments, func(seg formatv0.Segment) bool {
-		return seg.Task != nil && !s.begins(pkg, pkg.View.Tasks[*seg.Task], category, ownKey, aiOpen)
+		return seg.Task != nil && !s.stopped(pkg, *seg.Task) && !s.begins(pkg, pkg.View.Tasks[*seg.Task], category, ownKey, aiOpen)
 	}) {
 		return false, false, nil
 	}
-	ended, err := store.EndedSegments(ctx, tx, profileID, runID)
+	segments, err := s.segmentsOf(ctx, tx, profileID, runID, pkg, lesson)
 	if err != nil {
 		return false, false, err
 	}
-	id, ok := nextTask(lesson, ended)
+	id, ok := nextTask(lesson, segments)
 	if !ok {
 		return false, false, nil
 	}
 	task := pkg.View.Tasks[id]
 	wait = !s.begins(pkg, task, category, ownKey, aiOpen)
-	return wait, wait && forAI(pkg, task, category), nil
+	return wait, wait && s.forAI(pkg, task, category), nil
 }
 
 // withoutLesson leaves the lesson of a run that waits out of the lessons the
@@ -439,7 +454,9 @@ var runEndsOf = map[string]engine.RunEnd{
 // current versions name them, and a run whose package left the image takes its
 // lesson's skills from the current version, which holds the lesson by its ID.
 // An attempt closed whose evidence settled, a look, wrote nowhere has the
-// evidence it folded.
+// evidence it folded. One whose verdicts are by a wrong key (ClosedAttempt.Cut)
+// is no try and gives a skill no last result; as the profile's last attempt it
+// stays, with no result, so that nothing is worked on after it.
 //
 // An open run whose next task segment this code does not begin now, for a
 // learner of category on the route of ownKey with the AI open or not (begins),
@@ -486,7 +503,7 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 		in.Runs = append(in.Runs, run)
 	}
 
-	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
+	closed, err := s.model.ClosedAttempts(ctx, tx, profileID, "")
 	if err != nil {
 		return false, nil, err
 	}
@@ -494,9 +511,12 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 	firsts := firstTries{}
 	for i, a := range settled.Closed(closed) {
 		task := model.TaskID(formatv0.ModuleID(a.ModuleID), formatv0.TaskID(a.TaskID))
-		t := tallyOf(a, graphs)
-		firsts.add(task, t, a.CloseReason == closeCorrect)
-		results := t.results()
+		var results []engine.SkillResult
+		if !a.Cut {
+			t := tallyOf(a, graphs)
+			firsts.add(task, t, a.CloseReason == closeCorrect)
+			results = t.results()
+		}
 		if i == 0 {
 			in.Last, in.HasLast = engine.Last{Task: task, Left: a.CloseReason == closeLeft, UsedUp: a.CloseReason == closeUsedUp, Results: results}, true
 			if a.LessonID != nil {
@@ -719,7 +739,10 @@ func madeChoice(c store.MadeChoice, found bool) *v1.EngineChoice {
 // who is not an adult are refused. The answer, the choice, is what the key's
 // record holds: a repeat gets the same choice.
 func (l *LearningService) ChooseNext(ctx context.Context, req *v1.ChooseNextRequest) (*v1.ChooseNextResponse, error) {
-	s := l.s
+	s, err := l.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

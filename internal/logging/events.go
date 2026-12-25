@@ -82,6 +82,11 @@ const (
 	// EventPlatformAIOpened is the line of api reopen, which opened platform AI
 	// again: whether it was closed.
 	EventPlatformAIOpened = "platform_ai_opened"
+	// EventTaskReported is the line of an adult's report of a task itself, beside
+	// the line of the request that brought it: the module, its version, the task
+	// and the reason — never what the person wrote or an ID of theirs. It is the
+	// operator's signal, and the deployment mails them by it.
+	EventTaskReported = "task_reported"
 )
 
 // unregisteredEvent replaces the message of a line whose event the table does
@@ -184,6 +189,13 @@ const (
 	FieldQuotaCap = "quota_cap"
 	// FieldWasClosed says platform AI was closed when the operator opened it.
 	FieldWasClosed = "was_closed"
+	// FieldModule is a module by its ID, FieldModuleVersion its version, and
+	// FieldTask a task of it by its local ID.
+	FieldModule        = "module"
+	FieldModuleVersion = "module_version"
+	FieldTask          = "task"
+	// FieldReason is what a report says is wrong, in a word of ReportReasons.
+	FieldReason = "reason"
 
 	// fieldDropped is how many fields guard dropped from the line. guard
 	// writes it itself, on every event; a caller cannot.
@@ -205,13 +217,14 @@ const (
 	MomentTariff    = "tariff"
 	MomentReopen    = "reopen"
 	MomentDebug     = "debug_access"
+	MomentTasks     = "tasks"
 	// MomentProgress is the note of a later model of a Check going, a warning:
 	// the Check goes on.
 	MomentProgress = "check_progress"
 )
 
-// The steps of the daily job and of the job after a rollout: the value set of
-// FieldStep.
+// The steps of the daily job, of the job after a rollout and of the pass after
+// the stop of a task: the value set of FieldStep.
 const (
 	StepMarks               = "marks"
 	StepIdleAccounts        = "idle_accounts"
@@ -221,6 +234,7 @@ const (
 	StepGoneModules         = "gone_modules"
 	StepGoneAttempts        = "gone_attempts"
 	StepGoneRuns            = "gone_runs"
+	StepStoppedAttempts     = "stopped_attempts"
 	StepAbandonedAttempts   = "abandoned_attempts"
 	StepEvidence            = "evidence"
 	StepAbandonedRuns       = "abandoned_runs"
@@ -235,14 +249,19 @@ const (
 )
 
 // Steps is every step of the daily job, in the order it takes them.
-var Steps = []string{StepMarks, StepIdleAccounts, StepIdleProfiles, StepDeactivatedAccounts, StepDeactivatedProfiles, StepGoneAttempts, StepGoneRuns, StepAbandonedAttempts, StepEvidence, StepAbandonedRuns, StepUsers, StepTuples, StepConsentRecords, StepProblemReports, StepGoalEnds, StepQuota, StepKeys, StepChangelog}
+var Steps = []string{StepMarks, StepIdleAccounts, StepIdleProfiles, StepDeactivatedAccounts, StepDeactivatedProfiles, StepGoneAttempts, StepGoneRuns, StepStoppedAttempts, StepAbandonedAttempts, StepEvidence, StepAbandonedRuns, StepUsers, StepTuples, StepConsentRecords, StepProblemReports, StepGoalEnds, StepQuota, StepKeys, StepChangelog}
 
 // AfterSteps is every step of the job after a rollout, in the order it takes
 // them: the deletion of the rows of the modules that left, which only the new
 // image, once it takes all traffic, may judge — a daily pass on an image older
 // than a rollout would take a module new since for one that left —, and the
-// steps of the daily job that close what the image no longer gives.
-var AfterSteps = []string{StepGoneModules, StepGoneAttempts, StepGoneRuns}
+// steps of the daily job that close what the image no longer gives and what is
+// open on the stopped tasks.
+var AfterSteps = []string{StepGoneModules, StepGoneAttempts, StepGoneRuns, StepStoppedAttempts}
+
+// StopSteps is every step of the pass that follows the operator's stop of a
+// task.
+var StopSteps = []string{StepStoppedAttempts}
 
 // The databases api migrates: the value set of FieldDatabase.
 const (
@@ -271,6 +290,7 @@ var events = map[string][]string{
 	EventQuotaExhausted:   {FieldMethod, FieldQuotaCap},
 	EventPlatformLimit:    {FieldMethod},
 	EventPlatformAIOpened: {FieldWasClosed},
+	EventTaskReported:     {FieldModule, FieldModuleVersion, FieldTask, FieldReason},
 }
 
 // rule is what a field's value must be: of a kind, and a string also of a
@@ -293,7 +313,7 @@ var fields = map[string]rule{
 	FieldDeployed:         {kind: slog.KindBool},
 	FieldStarted:          {kind: slog.KindBool},
 	FieldCutShort:         {kind: slog.KindBool},
-	FieldMoment:           {kind: slog.KindString, values: []string{MomentStartup, MomentServe, MomentShutdown, MomentMigrate, MomentInvite, MomentCountries, MomentSweep, MomentPackages, MomentAfter, MomentReports, MomentTariff, MomentReopen, MomentDebug, MomentProgress}},
+	FieldMoment:           {kind: slog.KindString, values: []string{MomentStartup, MomentServe, MomentShutdown, MomentMigrate, MomentInvite, MomentCountries, MomentSweep, MomentPackages, MomentAfter, MomentReports, MomentTariff, MomentReopen, MomentDebug, MomentTasks, MomentProgress}},
 	FieldErrorKind:        {kind: slog.KindLogValuer},
 	FieldPanicKind:        {kind: slog.KindLogValuer},
 	FieldApplied:          {kind: slog.KindInt64},
@@ -341,6 +361,10 @@ var fields = map[string]rule{
 	FieldFirstTokenMS:     {kind: slog.KindInt64},
 	FieldQuotaCap:         {kind: slog.KindString, values: QuotaCaps},
 	FieldWasClosed:        {kind: slog.KindBool},
+	FieldModule:           {kind: slog.KindString, shape: matches(moduleShape)},
+	FieldModuleVersion:    {kind: slog.KindString, shape: matches(moduleVersionShape)},
+	FieldTask:             {kind: slog.KindString, shape: matches(taskShape)},
+	FieldReason:           {kind: slog.KindString, values: ReportReasons},
 }
 
 // The shapes of the build's identity, as the justfile's build stamps it: a
@@ -438,6 +462,18 @@ var KeyChecks = []string{KeyCheckAccepted, KeyCheckInvalid, KeyCheckNoPermission
 // account, or a tariff with no caps, in the words of quota.Spent. quota's tests
 // hold the set to its words.
 var QuotaCaps = []string{"profile", "account", "tariff"}
+
+// ReportReasons is the value set of FieldReason: the kinds of a problem report,
+// as the database keeps them. learning's tests hold the set to the contract's.
+var ReportReasons = []string{"wrong", "unclear", "not_for_age", "harmful", "personal", "other", "wrong_verdict"}
+
+// The shapes of a task of a module, by the module format: a module's ID,
+// <publisher>/<name>, its version, X.Y.Z, and the local ID of a task.
+var (
+	moduleShape        = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*/[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+	moduleVersionShape = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	taskShape          = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+)
 
 // modelShape is a model's ID as a provider answers with it: lowercase letters,
 // digits, dots, dashes and underscores, as "claude-opus-5-5" — no free text.

@@ -22,7 +22,7 @@ import (
 // of the ladder its latest Check gave, with no AI (paperRaise). A task of a
 // module words it by one call of AI, as GetRungWords does, with the work of the
 // last submission when the request sends it, and then with the line marker
-// under "Show where", between two transactions (rpc.Across); on platform AI a
+// under "Show where", between two transactions (across); on platform AI a
 // quota that does not hold the call refuses, and the rung stays. A call that
 // gives no words still raises the rung, with its fallback text and the outcome.
 // Where no model may word it, on either route — none is admitted, or the
@@ -33,7 +33,10 @@ import (
 // stays out of the call. A repeat under the key gets the
 // words the attempt keeps, with no AI and no marks.
 func (a *AttemptService) RaiseRung(ctx context.Context, req *v1.RaiseRungRequest) (*v1.RaiseRungResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -106,13 +109,13 @@ func (a *AttemptService) RaiseRung(ctx context.Context, req *v1.RaiseRungRequest
 	var answer *v1.RaiseRungResponse
 	switch {
 	case admitted:
-		answer, err = rpc.Across(ctx, s.db, key, req, rpc.Phases[telling, *v1.RaiseRungResponse]{
+		answer, err = across(ctx, s, key, req, phases[telling, *v1.RaiseRungResponse]{
 			Prepare: func(tx pgx.Tx, _ string) (telling, store.KeyTarget, error) {
 				t, err := prepare(tx)
 				return t, store.KeyTarget{ProfileID: profileID, AttemptID: t.h.row.ID}, err
 			},
 			Call: func(ctx context.Context, t telling) telling { return s.call(ctx, t, req.GetOwnKey().GetKey()) },
-			Finish: func(tx pgx.Tx, t telling) (*v1.RaiseRungResponse, store.KeyTarget, error) {
+			Finish: func(s *Service, tx pgx.Tx, t telling) (*v1.RaiseRungResponse, store.KeyTarget, error) {
 				return s.raiseTold(ctx, tx, profileID, t)
 			},
 		})

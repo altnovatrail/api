@@ -11,9 +11,10 @@
 // release must not be older, and no module that has a current version on main
 // may lose it other than by a withdrawal; it prints the current version of each
 // module. Given the newest index instead, it prints each version that the
-// pinned index gives and the newest withdraws, and refuses when there is one,
-// so that the job fails until modules.json pins a release that marks it. It
-// exits 1 on a refusal, 2 on a wrong command line.
+// pinned index gives and the newest withdraws, and each task that the newest
+// withdraws and the pinned one does not, and refuses when there is one, so that
+// the job fails until modules.json pins a release that marks it. It exits 1 on a
+// refusal, 2 on a wrong command line.
 package main
 
 import (
@@ -70,7 +71,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // withdrawals prints the versions the pinned index gives that the newest
-// withdraws, and refuses when there is one.
+// withdraws, and the tasks it withdraws that the pinned one does not, and
+// refuses when there is one.
 func withdrawals(configFile, indexFile, latestFile string, stdout, stderr io.Writer) int {
 	cfg, index, err := read(configFile, indexFile)
 	if err != nil {
@@ -82,23 +84,26 @@ func withdrawals(configFile, indexFile, latestFile string, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "modules-check: %v\n", err)
 		return 1
 	}
-	found, err := packages.Withdrawals(cfg, index, latest)
+	versions, tasks, err := packages.Withdrawals(cfg, index, latest)
 	if err != nil {
 		fmt.Fprintf(stderr, "modules-check: %v\n", err)
 		return 1
 	}
-	if len(found) == 0 {
-		fmt.Fprintf(stdout, "no version that %s gives is withdrawn\n", cfg.Release)
+	if len(versions)+len(tasks) == 0 {
+		fmt.Fprintf(stdout, "no version and no task that %s gives is withdrawn\n", cfg.Release)
 		return 0
 	}
-	for _, w := range found {
+	for _, w := range versions {
 		current := ""
 		if w.Current {
 			current = ", the current version"
 		}
 		fmt.Fprintf(stdout, "%s %s: withdrawn, %s%s\n", w.ID, w.Version, w.Reason, current)
 	}
-	fmt.Fprintf(stderr, "modules-check: the newest release of modules withdraws versions that %s gives: pin it in modules.json\n", cfg.Release)
+	for _, w := range tasks {
+		fmt.Fprintf(stdout, "%s %s, task %s: withdrawn, %s\n", w.ID, w.Version, w.Task, w.Reason)
+	}
+	fmt.Fprintf(stderr, "modules-check: the newest release of modules withdraws what %s gives: pin it in modules.json\n", cfg.Release)
 	return 1
 }
 

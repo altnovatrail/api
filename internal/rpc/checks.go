@@ -188,10 +188,11 @@ type profiled interface{ GetProfileId() string }
 // whose right goes by the action does, as a test holds.
 type acted interface{ GetAction() v1.Action }
 
-// ofLetter is a report of a problem with the portrait's letter.
-func ofLetter(msg any) bool {
+// ofLetterOrTask is a report of a problem with the portrait's letter, or with a
+// task itself.
+func ofLetterOrTask(msg any) bool {
 	r, ok := msg.(*v1.ReportProblemRequest)
-	return ok && r.GetReply() == v1.TutorReply_TUTOR_REPLY_PORTRAIT_LETTER
+	return ok && (r.GetReply() == v1.TutorReply_TUTOR_REPLY_PORTRAIT_LETTER || r.GetReply() == v1.TutorReply_TUTOR_REPLY_TASK)
 }
 
 func (s *checked) Receive(msg any) error {
@@ -209,7 +210,7 @@ func (s *checked) Receive(msg any) error {
 		return noProfile(s.ctx)
 	}
 	right := s.rule.right
-	byAction := s.rule.byAction || s.rule.letterByAction && ofLetter(msg)
+	byAction := s.rule.byAction || s.rule.reportByAction && ofLetterOrTask(msg)
 	if byAction {
 		action := v1.Action_ACTION_UNSPECIFIED
 		if a, ok := msg.(acted); ok {

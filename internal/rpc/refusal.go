@@ -9,6 +9,7 @@ import (
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 
 	"github.com/altnovatrail/api/internal/authn"
+	"github.com/altnovatrail/api/internal/logging"
 )
 
 // Refuse is a refusal of the contract: an error of Connect with its code and
@@ -131,3 +132,25 @@ func NoteQuotaSpent(ctx context.Context, spent string) { noteOf(ctx).quotaSpent 
 // its limit on the platform's key that closed platform AI to all: a line of its
 // own, with the method and no ID, which is the operator's signal.
 func NotePlatformLimit(ctx context.Context) { noteOf(ctx).platformLimit = true }
+
+// TaskReport is an adult's report of a task as the log writes it: the task and
+// the reason, a word of logging.ReportReasons — no text, no identifier of a
+// person.
+type TaskReport struct {
+	Module  string
+	Version string
+	Task    string
+	Reason  string
+}
+
+// LogTaskReport writes, in the log of the request, a report of a task that the
+// request wrote: a line of its own, at once, which is the operator's signal. It
+// is called before the report is committed: a process that fell after the commit
+// keeps the report, whose repeat under its key writes no line, so a line too
+// many is taken over one never written.
+func LogTaskReport(ctx context.Context, r TaskReport) {
+	if log := noteOf(ctx).log; log != nil {
+		log.WarnContext(ctx, logging.EventTaskReported, logging.FieldModule, r.Module, logging.FieldModuleVersion, r.Version,
+			logging.FieldTask, r.Task, logging.FieldReason, r.Reason)
+	}
+}

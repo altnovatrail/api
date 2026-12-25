@@ -57,18 +57,22 @@ const finishReserve = 3 * time.Second
 // no key, and holds what comes next, as one that solves the task does.
 //
 // A task tapped alone, or an option tapped, is checked in one transaction
-// (rpc.Once). One that AI
-// reads runs in three parts (rpc.Across): the checks of the attempt and the
-// work, and the key's record going, in one transaction; the reading, in none;
-// and the attempt held again with the verdict and the record done, in a second.
-// An attempt closed meanwhile — by another device that began another — is
-// "closed", and nothing is written. An answer that closes the attempt says what
-// comes next in a lesson: the next segment, or that none is left; outside a
-// lesson, the engine's choice, on the route of the own key's provider, or of
-// own_key_provider when the submission sends neither work nor own key — beside
-// either it is malformed —, or else platform AI.
+// (rpc.Once). One that AI reads runs in three parts (across): the checks of the
+// attempt and the work, and the key's record going, in one transaction; the
+// reading, in none; and the attempt held again with the verdict and the record
+// done, in a second.
+// An attempt closed meanwhile — by another device that began another — or whose
+// task was stopped meanwhile is "closed", with no verdict, and nothing else is
+// written. An answer that closes the attempt says what comes next in a lesson:
+// the next segment, or that none is left; outside a lesson, the engine's choice,
+// on the route of the own key's provider, or of own_key_provider when the
+// submission sends neither work nor own key — beside either it is malformed —,
+// or else platform AI.
 func (a *AttemptService) SubmitWork(ctx context.Context, req *v1.SubmitWorkRequest) (*v1.SubmitWorkResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -148,11 +152,11 @@ func (a *AttemptService) SubmitWork(ctx context.Context, req *v1.SubmitWorkReque
 	}
 	var answer *v1.SubmitWorkResponse
 	if paper {
-		answer, err = a.submitPaper(ctx, req, category, key)
+		answer, err = s.submitPaper(ctx, req, category, key)
 	} else if known && !byTap(task) && req.GetWork() != nil {
 		// AI reads only work sent: an option of the answer options tapped, or a
 		// submission refused for the work it lacks, is the transaction's alone.
-		answer, err = rpc.Across(ctx, s.db, key, req, rpc.Phases[sending, *v1.SubmitWorkResponse]{
+		answer, err = across(ctx, s, key, req, phases[sending, *v1.SubmitWorkResponse]{
 			Prepare: func(tx pgx.Tx, _ string) (sending, store.KeyTarget, error) {
 				h, out, err := prepare(tx)
 				if err == nil && out.ai {
@@ -165,7 +169,7 @@ func (a *AttemptService) SubmitWork(ctx context.Context, req *v1.SubmitWorkReque
 				return out, store.KeyTarget{ProfileID: profileID, AttemptID: h.row.ID}, err
 			},
 			Call: func(ctx context.Context, out sending) sending { return s.read(ctx, out, req.GetOwnKey().GetKey()) },
-			Finish: func(tx pgx.Tx, out sending) (*v1.SubmitWorkResponse, store.KeyTarget, error) {
+			Finish: func(s *Service, tx pgx.Tx, out sending) (*v1.SubmitWorkResponse, store.KeyTarget, error) {
 				// Held again: another device may have closed it while AI read.
 				h, err := s.hold(ctx, tx, profileID, out.attemptID, s.clock())
 				if err != nil {

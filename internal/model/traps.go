@@ -28,8 +28,8 @@ type Trap struct {
 
 // RepeatingTraps is the traps the program found in two of the journal's
 // attempts or more, by full ID, the most found first, then the latest. An
-// attempt on a version withdrawn for a wrong key counts none: its verdicts are
-// wrong. A trap whose last version left the image has no catalog to describe it
+// attempt on a version withdrawn for a wrong key, or of a task stopped for one,
+// counts none: its verdicts are wrong. A trap whose last version left the image has no catalog to describe it
 // by, and is left out. A goal set, of no attempt, and a row that does not decode
 // count none: a row a later version of learner-model wrote may be one this one
 // refuses, and it would otherwise refuse the progress. The description and the
@@ -42,7 +42,7 @@ func (m *Model) RepeatingTraps(journal []store.Entry, screen string) ([]Trap, er
 	}
 	traps := map[string]*found{}
 	for _, entry := range journal {
-		if entry.GoalSet || m.wrongKey[entry.PackageDigest] {
+		if entry.GoalSet || m.cut(entry.PackageDigest, entry.ModuleID, entry.ModuleVersion, entry.TaskID) {
 			continue
 		}
 		e, err := learnermodel.DecodeEvidence(entry.Evidence)

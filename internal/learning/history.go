@@ -37,7 +37,10 @@ import (
 // Model.History and Model.KeepHistory. The ends of the weeks are
 // moments, and the zone goes nowhere but to their count.
 func (p *ProgressService) GetMapHistory(ctx context.Context, req *v1.GetMapHistoryRequest) (*v1.GetMapHistoryResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	zone, err := timeZone(req.GetTimeZone())
 	if err != nil {
 		return nil, err
@@ -126,7 +129,7 @@ func (s *Service) weeksOf(ctx context.Context, tx pgx.Tx, profileID string, cate
 	if out.history, err = s.model.History(ctx, tx, profileID, out.begins[1:], at...); err != nil {
 		return mapWeeks{}, err
 	}
-	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
+	closed, err := s.model.ClosedAttempts(ctx, tx, profileID, "")
 	if err != nil {
 		return mapWeeks{}, err
 	}

@@ -17,19 +17,62 @@ type ReportToReview struct {
 
 // ReportsToReview is every report not reviewed yet, by when it came.
 func ReportsToReview(ctx context.Context, db Lister, within time.Duration) ([]ReportToReview, error) {
-	rows, err := db.Query(ctx, `SELECT id, reply, rung, words, kind, text, created_at FROM problem_reports
+	rows, err := db.Query(ctx, `SELECT id, reply, rung, coalesce(module_id, ''), coalesce(module_version, ''),
+			coalesce(task_id, ''), words, kind, text, created_at FROM problem_reports
 		WHERE reviewed_at IS NULL ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the reports: %w", err)
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ReportToReview, error) {
 		var r ReportToReview
-		err := row.Scan(&r.ID, &r.Reply, &r.Rung, &r.Words, &r.Kind, &r.Text, &r.CreatedAt)
+		err := row.Scan(&r.ID, &r.Reply, &r.Rung, &r.Task.ModuleID, &r.Task.ModuleVersion, &r.Task.TaskID, &r.Words, &r.Kind,
+			&r.Text, &r.CreatedAt)
 		r.ReviewBy = r.CreatedAt.Add(within)
 		return r, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("store: read the reports: %w", err)
+	}
+	return list, nil
+}
+
+// TaskReports is how many reports of one kind a task of a module has at a
+// version: those kept, reviewed or not, and those of them not reviewed yet; when
+// the first and the last of them came; and the day the earliest not reviewed is
+// to be reviewed by, zero when every one is. It holds neither what a person
+// wrote nor an ID.
+type TaskReports struct {
+	TaskRef
+	Kind     string
+	Count    int
+	Waiting  int
+	First    time.Time
+	Last     time.Time
+	ReviewBy time.Time
+}
+
+// ReportsOfTasks is every report kept of a task itself, counted by the task and
+// the kind, by the task's module, its ID, its version and the kind.
+func ReportsOfTasks(ctx context.Context, db Lister, within time.Duration) ([]TaskReports, error) {
+	rows, err := db.Query(ctx, `SELECT module_id, module_version, task_id, kind, count(*),
+			count(*) FILTER (WHERE reviewed_at IS NULL), min(created_at), max(created_at),
+			min(created_at) FILTER (WHERE reviewed_at IS NULL)
+		FROM problem_reports WHERE reply = 'task' GROUP BY module_id, module_version, task_id, kind
+		ORDER BY module_id, task_id, module_version, kind`)
+	if err != nil {
+		return nil, fmt.Errorf("store: count the reports of the tasks: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (TaskReports, error) {
+		var r TaskReports
+		var waits *time.Time
+		err := row.Scan(&r.ModuleID, &r.ModuleVersion, &r.TaskID, &r.Kind, &r.Count, &r.Waiting, &r.First, &r.Last, &waits)
+		if waits != nil {
+			r.ReviewBy = waits.Add(within)
+		}
+		return r, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: count the reports of the tasks: %w", err)
 	}
 	return list, nil
 }

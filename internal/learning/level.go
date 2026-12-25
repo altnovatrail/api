@@ -30,7 +30,10 @@ import (
 // band in one step. It repeats by the state of the profile, with no idempotency
 // key.
 func (p *ProgressService) SetModuleLevel(ctx context.Context, req *v1.SetModuleLevelRequest) (*v1.SetModuleLevelResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if req.GetBand() == "" {
 		return nil, rpc.Malformed("band")
 	}

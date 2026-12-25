@@ -153,6 +153,8 @@ func limited(timeout, paper, grownUp time.Duration) connect.ServerInterceptor {
 
 // note is what a request's line of the log is told by the code that refused it.
 type note struct {
+	// log is the log itself, for a line that does not wait for the request's end.
+	log     *slog.Logger
 	cause   string
 	class   authn.Class
 	failure error
@@ -200,7 +202,7 @@ func left(ctx context.Context, err error) bool {
 func logged(log *slog.Logger) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-			n := &note{}
+			n := &note{log: log}
 			start := time.Now()
 			// A handler's panic is answered by the server's recovery; its line says
 			// which method it was, and it goes on up.

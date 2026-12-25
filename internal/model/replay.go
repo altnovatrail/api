@@ -26,8 +26,8 @@ type Log struct {
 // Log reads, in tx, the profile's journal whole and the evidence its closed
 // attempts owe, and writes nothing: the owed attempts stay owed and the cache
 // stays as it was. It leaves out what the fold leaves out — a piece that does
-// not decode, a goal set, the evidence of a package withdrawn for a wrong key,
-// and an owed attempt whose evidence cannot be built —, so that replayed with
+// not decode, a goal set, the evidence of a package withdrawn for a wrong key
+// or of a task stopped for one, and an owed attempt whose evidence cannot be built —, so that replayed with
 // no bound it gives the state Look gives.
 func (m *Model) Log(ctx context.Context, tx pgx.Tx, profileID string) (Log, error) {
 	in, err := m.inputs(ctx, tx, profileID)
@@ -51,7 +51,7 @@ func (m *Model) logOf(ctx context.Context, in inputs, journal []store.Entry) Log
 	}
 	for _, o := range in.owed {
 		e, err := evidence(ctx, m.set.Packages[formatv0.Digest(o.PackageDigest)], o, in.grade)
-		if err == nil && !m.wrongKey[o.PackageDigest] {
+		if err == nil && !m.cut(o.PackageDigest, o.ModuleID, o.ModuleVersion, o.TaskID) {
 			out.evidence = append(out.evidence, e)
 		}
 	}
@@ -75,11 +75,11 @@ func replay(log Log, moment time.Time) Settled {
 
 // folded is the evidence of a piece of the journal as the fold takes it, and
 // whether it takes it at all: a goal set moves no skill, the evidence of a
-// package withdrawn for a wrong key is left out of the state, and a piece that
-// does not decode is left out too. An adult's correction of a level is taken
+// package withdrawn for a wrong key, or of a task stopped for one, is left out
+// of the state, and a piece that does not decode is left out too. An adult's correction of a level is taken
 // whatever its package.
 func (m *Model) folded(entry store.Entry) (learnermodel.Evidence, bool) {
-	if entry.GoalSet || (entry.AttemptID != "" && m.wrongKey[entry.PackageDigest]) {
+	if entry.GoalSet || (entry.AttemptID != "" && m.cut(entry.PackageDigest, entry.ModuleID, entry.ModuleVersion, entry.TaskID)) {
 		return learnermodel.Evidence{}, false
 	}
 	e, err := learnermodel.DecodeEvidence(entry.Evidence)

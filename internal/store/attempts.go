@@ -226,30 +226,32 @@ type SheetTask struct {
 	Module, Task string
 }
 
+// PaperTask is the task of a module on the sheet that the profile's attempt from
+// paper is of, its zero value on a task of a page of the learner's own: what an
+// attempt is of never changes. An ID that is no attempt of the profile from
+// paper is ErrNotFound.
+func PaperTask(ctx context.Context, db Querier, profileID, attemptID string) (SheetTask, error) {
+	var t SheetTask
+	err := db.QueryRow(ctx, `SELECT coalesce(sheet_module, ''), coalesce(sheet_task, '') FROM attempts
+		WHERE profile_id = $1 AND id::text = $2 AND kind = 'paper'`, profileID, attemptID).Scan(&t.Module, &t.Task)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return SheetTask{}, ErrNotFound
+	case err != nil:
+		return SheetTask{}, fmt.Errorf("store: read the task of the attempt from paper: %w", err)
+	}
+	return t, nil
+}
+
 // BeginPaperAttempts begins the attempts of a page, one for each of tasks, its
 // task of a module on the sheet or none, and gives their IDs in that order. It
 // first closes "left" the profile's open attempts of tasks from paper on
 // another page than pageID, and those that replaces names; an ID of replaces
-// that is no such attempt closes nothing. With renews, the attempt of the profile from paper
-// that the one attempt of tasks begins anew, the new attempt is of the task
-// the renewed one was of; an ID that is no such attempt is ErrNotFound. An
-// attempt of paper gives no evidence, so the close settles none. Its caller
-// holds the account's row FOR NO KEY UPDATE (HoldAccount), so that two
-// beginnings of one profile go one after the other and the second sees the
-// first's attempts.
-func BeginPaperAttempts(ctx context.Context, tx pgx.Tx, profileID, pageID string, tasks []SheetTask, renews string, replaces []string, at time.Time) ([]string, error) {
-	if renews != "" {
-		var was SheetTask
-		err := tx.QueryRow(ctx, `SELECT coalesce(sheet_module, ''), coalesce(sheet_task, '') FROM attempts
-			WHERE profile_id = $1 AND id::text = $2 AND kind = 'paper'`, profileID, renews).Scan(&was.Module, &was.Task)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			return nil, ErrNotFound
-		case err != nil:
-			return nil, fmt.Errorf("store: read the attempt begun anew: %w", err)
-		}
-		tasks = []SheetTask{was}
-	}
+// that is no such attempt closes nothing. An attempt of paper gives no
+// evidence, so the close settles none. Its caller holds the account's row FOR
+// NO KEY UPDATE (HoldAccount), so that two beginnings of one profile go one
+// after the other and the second sees the first's attempts.
+func BeginPaperAttempts(ctx context.Context, tx pgx.Tx, profileID, pageID string, tasks []SheetTask, replaces []string, at time.Time) ([]string, error) {
 	if _, err := tx.Exec(ctx, `UPDATE attempts SET close_reason = 'left', closed_at = $2
 		WHERE profile_id = $1 AND closed_at IS NULL AND kind = 'paper'
 			AND (paper_page IS DISTINCT FROM $3 OR id::text = ANY($4))`,

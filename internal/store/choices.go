@@ -14,8 +14,8 @@ import (
 // code, the skills it handed out and the package it was made on, and the input
 // a replay needs — the skill chosen on the skill map, the age category and the
 // grade of the profile, whether the pool was limited to the tasks a tap checks,
-// the versions, the release and the window, the number of the last evidence
-// read, and the digests of the graphs —, with the close or the end of a run
+// the versions, the release and the window, the number of the last stop of a
+// task and that of the last evidence read, and the digests of the graphs —, with the close or the end of a run
 // whose next it is, when it is one.
 type NewChoice struct {
 	Kind        string
@@ -63,14 +63,14 @@ func WriteChoice(ctx context.Context, tx pgx.Tx, profileID string, c NewChoice, 
 			reason_code, issued_skills, package_digest, map_skill, age_category, grade, pool_limited, engine_version,
 			learner_model_version, modules_release, format_window, last_seq, digests, engine_digests,
 			after_attempt_id, after_lesson_run_id, not_admitted, nothing_cause, next_family_day, scope_module,
-			goal_area, goal_skill, across_choices)
+			goal_area, goal_skill, across_choices, stops)
 		VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), nullif($6, ''), $7, $8, nullif($9, ''), nullif($10, ''), $11, $12,
 			$13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, nullif($24, ''), $25, nullif($26, ''),
-			nullif($27, ''), nullif($28, ''), $29) RETURNING id`,
+			nullif($27, ''), nullif($28, ''), $29, $30) RETURNING id`,
 		profileID, c.Kind, at, c.ModuleID, c.TaskID, c.LessonID, c.ReasonCode, c.IssuedSkills, c.PackageDigest,
 		c.MapSkill, c.AgeCategory, c.Grade, c.PoolLimited, c.EngineVersion, c.Mark.LearnerModel, c.Mark.Release,
 		c.Mark.Window, c.LastSeq, c.Digests, c.EngineDigests, c.AfterAttemptID, c.AfterLessonRunID, c.NotAdmitted, c.Closed, c.NextDay,
-		c.ScopeModule, c.GoalItem.area(), c.GoalItem.skill(), c.AcrossChoices).Scan(&id)
+		c.ScopeModule, c.GoalItem.area(), c.GoalItem.skill(), c.AcrossChoices, c.Mark.Stops).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("store: write the choice: %w", err)
 	}
@@ -242,23 +242,27 @@ func SolutionsSent(ctx context.Context, db Lister, profileID string) ([]Solution
 // it: what it was of, how and when it closed, the full ID of the lesson of its
 // run, the reason code of the choice that began it — of its run's, for a
 // segment; none for an attempt begun again or by a choice with no reason code
-// —, and its evidence, when the journal has it.
+// —, and its evidence, when the journal has it. Cut, which the database does not
+// say, is whether its verdicts are by a wrong key, so that it counts for nothing:
+// the learner model marks it (model.ClosedAttempts).
 type ClosedAttempt struct {
 	ID            string
 	PackageDigest string
 	ModuleID      string
+	ModuleVersion string
 	TaskID        string
 	CloseReason   string
 	ClosedAt      time.Time
 	LessonID      *string
 	ReasonCode    *int
 	Evidence      []byte
+	Cut           bool `db:"-"`
 }
 
 // ClosedAttempts is the profile's closed attempts of modules, the last closed first: of the
 // module of the ID module alone, when it names one.
 func ClosedAttempts(ctx context.Context, db Lister, profileID, module string) ([]ClosedAttempt, error) {
-	rows, err := db.Query(ctx, `SELECT a.id, a.package_digest, a.module_id, a.task_id, a.close_reason, a.closed_at,
+	rows, err := db.Query(ctx, `SELECT a.id, a.package_digest, a.module_id, a.module_version, a.task_id, a.close_reason, a.closed_at,
 			r.lesson_id, c.reason_code, e.evidence
 		FROM attempts a
 		LEFT JOIN lesson_runs r ON r.profile_id = a.profile_id AND r.id = a.lesson_run_id
