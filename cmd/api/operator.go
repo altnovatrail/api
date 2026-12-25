@@ -19,9 +19,10 @@ import (
 // reportsUsage is what api reports says of itself.
 const reportsUsage = `Usage: api reports list | review <id>
 
-The problem reports of adults on the replies of the tutor, which the operator
-reviews within 3 days: list those not reviewed, with what each says, or mark one
-reviewed, which keeps it a year more.
+The problem reports of adults on the replies of the tutor, the portrait's letter
+and the tasks of modules, which the operator reviews within 3 days: list those
+not reviewed, with what each says, or mark one reviewed, which keeps it a year
+more.
 
 ` + escalationPath
 
@@ -68,9 +69,13 @@ func reviewReports(ctx context.Context, args, environ []string, stdout, stderr i
 			if r.Rung != nil {
 				rung = fmt.Sprintf(" %d", *r.Rung)
 			}
-			fmt.Fprintf(stdout, "%s\tcame %s, review by %s\t%s%s\t%s\n\twords: %q\n\ttext: %q\n", r.ID,
+			about := fmt.Sprintf("words: %q", r.Words)
+			if r.Reply == store.ReplyTask {
+				about = fmt.Sprintf("task: %s of %s %s", r.Task.TaskID, r.Task.ModuleID, r.Task.ModuleVersion)
+			}
+			fmt.Fprintf(stdout, "%s\tcame %s, review by %s\t%s%s\t%s\n\t%s\n\ttext: %q\n", r.ID,
 				r.CreatedAt.UTC().Format(time.RFC3339), r.ReviewBy.UTC().Format(time.RFC3339), r.Reply, rung, r.Kind,
-				r.Words, r.Text)
+				about, r.Text)
 		}
 		if len(reports) > 0 {
 			fmt.Fprint(stderr, escalationPath)

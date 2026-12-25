@@ -143,11 +143,17 @@ func TestAValueOutsideItsRuleIsDropped(t *testing.T) {
 		slog.String(logging.FieldErrorKind, "*fs.PathError"),
 		slog.Any(logging.FieldErrorKind, logging.Kind{}),
 		slog.Any(logging.FieldPanicKind, work),
+		slog.String(logging.FieldModule, "novatrail"),
+		slog.String(logging.FieldModule, email),
+		slog.String(logging.FieldModuleVersion, "v1.2.3"),
+		slog.String(logging.FieldTask, work),
+		slog.String(logging.FieldReason, "What I saw."),
 	} {
 		raw, lines := written(t, func(log *slog.Logger) {
 			log.Info(logging.EventStartup, field)
 			log.Info(logging.EventFailure, field)
 			log.Info(logging.EventPanic, field)
+			log.Info(logging.EventTaskReported, field)
 		})
 		for _, line := range lines {
 			if _, kept := line[field.Key]; kept {

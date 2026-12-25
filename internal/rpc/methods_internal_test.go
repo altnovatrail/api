@@ -49,10 +49,10 @@ func TestTheTableIsTheContracts(t *testing.T) {
 		if names != (r.right != "") {
 			t.Errorf("%s: request names a profile = %v, rule's right = %q", spec.Procedure, names, r.right)
 		}
-		if r.letterByAction && spec.Procedure != apiv1connect.AttemptServiceReportProblemProcedure {
-			t.Errorf("%s goes by the action beside the portrait's letter, which only the report of a problem names", spec.Procedure)
+		if r.reportByAction && spec.Procedure != apiv1connect.AttemptServiceReportProblemProcedure {
+			t.Errorf("%s goes by the action beside the portrait's letter or a task, which only the report of a problem names", spec.Procedure)
 		}
-		if (r.byAction || r.letterByAction) && (method.Input().Fields().ByName("action") == nil || r.right != authz.CanLearn) {
+		if (r.byAction || r.reportByAction) && (method.Input().Fields().ByName("action") == nil || r.right != authz.CanLearn) {
 			t.Errorf("%s goes by the action, but its request names none or its right is %q", spec.Procedure, r.right)
 		}
 		if r.open != (spec.IdempotencyLevel == connect.IdempotencyNoSideEffects) {

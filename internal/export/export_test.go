@@ -82,7 +82,7 @@ var choices *modulepackage.Package
 
 // The export of a profile with an attempt, its submissions, its evidence and
 // its state, a lesson run, a choice, the storage of works, two stored works, a
-// problem report, an adult's correction of a level — named by its correction_id
+// problem report of each kind, an adult's correction of a level — named by its correction_id
 // —, a goal for the tutor and its goal set — by its goal_set_id, of no module
 // and no package —, the open attempts of a page from paper, with its verdicts
 // but none of its Check, and a closed one, which api keeps nothing of, and of
@@ -307,6 +307,10 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	exec(`INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, words, kind, text, created_at)
 		VALUES ($1, $2, $3, 'answer', 'Look at the tens.', 'unclear', '', now()),
 			($1, $2, $3, 'check', 'The tens are right.', 'wrong', '', now())`, account, profile, page[0])
+	// Of a task itself, one of an attempt, and one whose attempt has gone.
+	exec(`INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, words, kind, text, created_at, module_id, module_version, task_id)
+		VALUES ($1, $2, $3, 'task', '', 'wrong_verdict', 'Two are right.', now(), $4, '1.2.0', 'pick'),
+			($1, $2, NULL, 'task', '', 'wrong', '', now(), $4, '1.2.0', 'gone')`, account, profile, attempt, module)
 	exec(`UPDATE accounts SET deactivated_at = '2026-11-12T11:00:00Z' WHERE id = $1`, account)
 
 	exec(`INSERT INTO stopped_tasks (module_id, module_version, task_id, reason, stopped_at) VALUES
@@ -369,9 +373,13 @@ func TestTheExportPassesItsSchemas(t *testing.T) {
 	for _, r := range got["problem_reports"].([]any) {
 		reports[r.(map[string]any)["reply"].(string)] = r.(map[string]any)
 	}
-	if len(reports) != 4 || reports["rung"] == nil || reports["answer"]["attempt_id"] != page[0] || reports["check"]["attempt_id"] != page[0] ||
+	if r := reports["task"]; r["task"] != module+"/task/pick" || r["module_version"] != "1.2.0" || r["attempt_id"] != attempt ||
+		r["kind"] != "wrong_verdict" || r["text"] != "Two are right." || r["words"] != nil || r["rung"] != nil {
+		t.Errorf("the report of a task = %v, want its task and version with no words", r)
+	}
+	if len(got["problem_reports"].([]any)) != 5 || reports["rung"] == nil || reports["answer"]["attempt_id"] != page[0] || reports["check"]["attempt_id"] != page[0] ||
 		reports["portrait_letter"] == nil || reports["portrait_letter"]["attempt_id"] != nil {
-		t.Errorf("the reports = %v, want of the rung, of the answer and the Check on the page and of the letter with no attempt", reports)
+		t.Errorf("the reports = %v, want of the rung, of the task, of the answer and the Check on the page and of the letter with no attempt", reports)
 	}
 	if c := got["choices"].([]any)[0].(map[string]any); c["module_id"] != string(choices.View.Manifest.ID) || c["goal_item"] != nil {
 		t.Errorf("the choice = %v, want the module it was among and no item of a goal", c)

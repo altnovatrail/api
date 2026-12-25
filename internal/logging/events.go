@@ -82,6 +82,11 @@ const (
 	// EventPlatformAIOpened is the line of api reopen, which opened platform AI
 	// again: whether it was closed.
 	EventPlatformAIOpened = "platform_ai_opened"
+	// EventTaskReported is the line of an adult's report of a task itself, beside
+	// the line of the request that brought it: the module, its version, the task
+	// and the reason — never what the person wrote or an ID of theirs. It is the
+	// operator's signal, and the deployment mails them by it.
+	EventTaskReported = "task_reported"
 )
 
 // unregisteredEvent replaces the message of a line whose event the table does
@@ -184,6 +189,13 @@ const (
 	FieldQuotaCap = "quota_cap"
 	// FieldWasClosed says platform AI was closed when the operator opened it.
 	FieldWasClosed = "was_closed"
+	// FieldModule is a module by its ID, FieldModuleVersion its version, and
+	// FieldTask a task of it by its local ID.
+	FieldModule        = "module"
+	FieldModuleVersion = "module_version"
+	FieldTask          = "task"
+	// FieldReason is what a report says is wrong, in a word of ReportReasons.
+	FieldReason = "reason"
 
 	// fieldDropped is how many fields guard dropped from the line. guard
 	// writes it itself, on every event; a caller cannot.
@@ -271,6 +283,7 @@ var events = map[string][]string{
 	EventQuotaExhausted:   {FieldMethod, FieldQuotaCap},
 	EventPlatformLimit:    {FieldMethod},
 	EventPlatformAIOpened: {FieldWasClosed},
+	EventTaskReported:     {FieldModule, FieldModuleVersion, FieldTask, FieldReason},
 }
 
 // rule is what a field's value must be: of a kind, and a string also of a
@@ -341,6 +354,10 @@ var fields = map[string]rule{
 	FieldFirstTokenMS:     {kind: slog.KindInt64},
 	FieldQuotaCap:         {kind: slog.KindString, values: QuotaCaps},
 	FieldWasClosed:        {kind: slog.KindBool},
+	FieldModule:           {kind: slog.KindString, shape: matches(moduleShape)},
+	FieldModuleVersion:    {kind: slog.KindString, shape: matches(moduleVersionShape)},
+	FieldTask:             {kind: slog.KindString, shape: matches(taskShape)},
+	FieldReason:           {kind: slog.KindString, values: ReportReasons},
 }
 
 // The shapes of the build's identity, as the justfile's build stamps it: a
@@ -438,6 +455,18 @@ var KeyChecks = []string{KeyCheckAccepted, KeyCheckInvalid, KeyCheckNoPermission
 // account, or a tariff with no caps, in the words of quota.Spent. quota's tests
 // hold the set to its words.
 var QuotaCaps = []string{"profile", "account", "tariff"}
+
+// ReportReasons is the value set of FieldReason: the kinds of a problem report,
+// as the database keeps them. learning's tests hold the set to the contract's.
+var ReportReasons = []string{"wrong", "unclear", "not_for_age", "harmful", "personal", "other", "wrong_verdict"}
+
+// The shapes of a task of a module, by the module format: a module's ID,
+// <publisher>/<name>, its version, X.Y.Z, and the local ID of a task.
+var (
+	moduleShape        = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*/[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+	moduleVersionShape = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	taskShape          = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+)
 
 // modelShape is a model's ID as a provider answers with it: lowercase letters,
 // digits, dots, dashes and underscores, as "claude-opus-5-5" — no free text.

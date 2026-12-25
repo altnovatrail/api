@@ -186,7 +186,8 @@ func TestThePolicyOfTheTagByTheDay(t *testing.T) {
 		{"2026-11-27T23:30:00Z", 3, 5, "2026-11-28", 30 * time.Minute, "public, max-age=1800", false, true},
 		{"2026-11-28T00:00:00Z", 5, 6, "2026-12-17", time.Hour, "public, max-age=3600", false, false},
 		{"2026-12-17T00:00:00Z", 6, 7, "2026-12-23", time.Hour, "public, max-age=3600", false, false},
-		{"2026-12-23T00:00:00Z", 7, 0, "", time.Hour, "public, max-age=3600", false, false},
+		{"2026-12-23T00:00:00Z", 7, 8, "2026-12-25", time.Hour, "public, max-age=3600", false, false},
+		{"2026-12-25T00:00:00Z", 8, 0, "", time.Hour, "public, max-age=3600", false, false},
 		{"2026-11-27T01:00:00+02:00", 2, 3, "2026-11-27", time.Hour, "public, max-age=3600", true, false},
 	} {
 		now := at(t, tc.moment)

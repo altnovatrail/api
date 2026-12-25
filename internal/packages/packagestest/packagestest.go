@@ -119,7 +119,7 @@ func Translated(t testing.TB, name string, version ...string) *modulepackage.Pac
 	}
 	files := edited(t, module, func(path string, data []byte) []byte {
 		if path == "manifest.yaml" {
-			data = formatLine.ReplaceAllLiteral(data, []byte(`module_format_version: "0.11"`))
+			data = formatLine.ReplaceAllLiteral(data, []byte(`module_format_version: "0.12"`))
 			data = explanationLine.ReplaceAll(data, []byte("$0\n  translations: ["+strings.Join(tags, ", ")+"]"))
 		}
 		return data

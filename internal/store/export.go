@@ -463,10 +463,12 @@ func exportWorks(ctx context.Context, tx pgx.Tx, profileID string, out *exportv1
 const ReviewWithin = 3 * 24 * time.Hour
 
 // exportReports is the profile's problem reports, by when they came: those of
-// its attempts, and those of its portrait's letter, which name no attempt. A
-// report of an attempt gone since has none to name, and is not exported.
+// its attempts, on the tutor's words or on the task itself, and those of its
+// portrait's letter, which name no attempt. A report of an attempt gone since
+// has none to name, and is not exported.
 func exportReports(ctx context.Context, tx pgx.Tx, profileID string, out *exportv15.Profile) error {
-	rows, err := tx.Query(ctx, `SELECT id, attempt_id, reply, rung, words, kind, text, created_at, reviewed_at
+	rows, err := tx.Query(ctx, `SELECT id, attempt_id, reply, rung, module_version, module_id || '/task/' || task_id,
+			nullif(words, ''), kind, text, created_at, reviewed_at
 		FROM problem_reports WHERE profile_id = $1 AND (attempt_id IS NOT NULL OR reply = 'portrait_letter')
 		ORDER BY created_at, id`, profileID)
 	if err != nil {
@@ -477,7 +479,8 @@ func exportReports(ctx context.Context, tx pgx.Tx, profileID string, out *export
 		var rung *int16
 		var at time.Time
 		var reviewed *time.Time
-		err := r.Scan(&p.ReportID, &p.AttemptID, &p.Reply, &rung, &p.Words, &p.Kind, &p.Text, &at, &reviewed)
+		err := r.Scan(&p.ReportID, &p.AttemptID, &p.Reply, &rung, &p.ModuleVersion, &p.Task, &p.Words, &p.Kind, &p.Text, &at,
+			&reviewed)
 		p.ReportedAt, p.ReviewBy, p.ReviewedAt = timeOf(at), timeOf(at.Add(ReviewWithin)), timeOrNil(reviewed)
 		if rung != nil {
 			v := int64(*rung)

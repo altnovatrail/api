@@ -320,18 +320,50 @@ func AcceptTexts(ctx context.Context, tx pgx.Tx, accountID string, texts []TextR
 	return nil
 }
 
+// ReplyTask is the reply of a report of a task of a module itself.
+const ReplyTask = "task"
+
 // Report is a problem report of an adult on a reply of the tutor: on an
 // attempt, or, with the reply portrait_letter and no AttemptID, on the
-// portrait's letter.
+// portrait's letter; or, with ReplyTask, of the Task of the attempt itself,
+// with no words.
 type Report struct {
 	ID        string
 	AttemptID string
 	Reply     string
 	Rung      *int16
+	Task      TaskRef
 	Words     string
 	Kind      string
 	Text      string
 	CreatedAt time.Time
+}
+
+// TaskRef is a task of a module at a version, by its local ID, a template by
+// its own. The zero TaskRef is none.
+type TaskRef struct {
+	ModuleID      string
+	ModuleVersion string
+	TaskID        string
+}
+
+// TaskOfAttempt is the task of the profile's attempt, open or closed, as its
+// row names it, so that a package the image no longer holds hides none. One of
+// a task from paper, or of a module's on the sheet, is ErrPaper.
+func TaskOfAttempt(ctx context.Context, db Querier, profileID, attemptID string) (TaskRef, error) {
+	var kind string
+	var t TaskRef
+	err := db.QueryRow(ctx, `SELECT kind, coalesce(module_id, ''), coalesce(module_version, ''), coalesce(task_id, '')
+		FROM attempts WHERE profile_id = $1 AND id = $2`, profileID, attemptID).Scan(&kind, &t.ModuleID, &t.ModuleVersion, &t.TaskID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return TaskRef{}, ErrNotFound
+	case err != nil:
+		return TaskRef{}, fmt.Errorf("store: read the task of the attempt: %w", err)
+	case kind != "module":
+		return TaskRef{}, ErrPaper
+	}
+	return t, nil
 }
 
 // WriteReport records the report of the account's profile, at its CreatedAt, and
@@ -343,9 +375,10 @@ func WriteReport(ctx context.Context, tx pgx.Tx, accountID, profileID string, r 
 		attemptID = nil
 	}
 	if err := tx.QueryRow(ctx, `INSERT INTO problem_reports (account_id, profile_id, attempt_id, reply, rung, words,
-			kind, text, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		accountID, profileID, attemptID, r.Reply, r.Rung, r.Words, r.Kind, r.Text, r.CreatedAt).Scan(&id); err != nil {
+			kind, text, created_at, module_id, module_version, task_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, nullif($10, ''), nullif($11, ''), nullif($12, '')) RETURNING id`,
+		accountID, profileID, attemptID, r.Reply, r.Rung, r.Words, r.Kind, r.Text, r.CreatedAt,
+		r.Task.ModuleID, r.Task.ModuleVersion, r.Task.TaskID).Scan(&id); err != nil {
 		return "", fmt.Errorf("store: record the report: %w", err)
 	}
 	return id, nil
