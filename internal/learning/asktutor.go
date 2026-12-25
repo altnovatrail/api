@@ -95,14 +95,7 @@ func (a *AttemptService) AskTutor(ctx context.Context, req *v1.AskTutorRequest) 
 		Method:   apiv1connect.AttemptServiceAskTutorProcedure,
 		Slow:     true,
 		GoingFor: s.goingFor,
-		Repeat: func(_ context.Context, _ pgx.Tx, record store.KeyRecord) (proto.Message, error) {
-			answer := &v1.AskTutorResponse{}
-			if err := proto.Unmarshal(record.Response, answer); err != nil {
-				return nil, err
-			}
-			answer.Repeated = true
-			return answer, nil
-		},
+		Repeat:   questionRepeated,
 	}
 	route := routeOf(act, category, req.GetOwnKey())
 	provider := req.GetOwnKey().GetProvider()
@@ -138,6 +131,17 @@ func (a *AttemptService) AskTutor(ctx context.Context, req *v1.AskTutorRequest) 
 	if c := answer.GetOutcome().GetCause(); c != v1.Cause_CAUSE_UNSPECIFIED {
 		rpc.NoteOutcome(ctx, c)
 	}
+	return answer, nil
+}
+
+// questionRepeated is the answer to a repeat of AskTutor under its key: the
+// outcome that the record keeps, with no words.
+func questionRepeated(_ context.Context, _ pgx.Tx, record store.KeyRecord) (proto.Message, error) {
+	answer := &v1.AskTutorResponse{}
+	if err := proto.Unmarshal(record.Response, answer); err != nil {
+		return nil, err
+	}
+	answer.Repeated = true
 	return answer, nil
 }
 

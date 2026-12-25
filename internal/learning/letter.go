@@ -267,19 +267,7 @@ func (p *ProgressService) WritePortraitLetter(ctx context.Context, req *v1.Write
 		Method:   apiv1connect.ProgressServiceWritePortraitLetterProcedure,
 		GoingFor: s.goingFor,
 		Repeat: func(ctx context.Context, tx pgx.Tx, record store.KeyRecord) (proto.Message, error) {
-			answer := &v1.WritePortraitLetterResponse{}
-			if err := proto.Unmarshal(record.Response, answer); err != nil {
-				return nil, err
-			}
-			l, has, err := store.LetterOf(ctx, tx, profileID)
-			if err != nil {
-				return nil, err
-			}
-			if has {
-				answer.Letter = letterProto(l)
-			}
-			answer.Repeated = true
-			return answer, nil
+			return letterRepeated(ctx, tx, profileID, record)
 		},
 	}
 	act := s.debugged(ctx, v1.DebugActionKind_DEBUG_ACTION_KIND_LETTER, "")
@@ -304,6 +292,24 @@ func (p *ProgressService) WritePortraitLetter(ctx context.Context, req *v1.Write
 	if c := answer.GetOutcome().GetCause(); c != v1.Cause_CAUSE_UNSPECIFIED {
 		rpc.NoteOutcome(ctx, c)
 	}
+	return answer, nil
+}
+
+// letterRepeated is the answer to a repeat of WritePortraitLetter under its key:
+// the profile's letter as it stands and the outcome that the record keeps.
+func letterRepeated(ctx context.Context, tx pgx.Tx, profileID string, record store.KeyRecord) (proto.Message, error) {
+	answer := &v1.WritePortraitLetterResponse{}
+	if err := proto.Unmarshal(record.Response, answer); err != nil {
+		return nil, err
+	}
+	l, has, err := store.LetterOf(ctx, tx, profileID)
+	if err != nil {
+		return nil, err
+	}
+	if has {
+		answer.Letter = letterProto(l)
+	}
+	answer.Repeated = true
 	return answer, nil
 }
 

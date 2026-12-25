@@ -64,11 +64,7 @@ func planStop(ctx context.Context, tx pgx.Tx, set *packages.Set, args stopArgs) 
 	if err := plan.settleVersions(set, held, known, onSheet); err != nil {
 		return stopPlan{}, err
 	}
-	for _, s := range withdrawnAlone(set, nil) {
-		if s.ModuleID == args.module && s.TaskID == args.task {
-			plan.notes = append(plan.notes, fmt.Sprintf("the index of modules %s withdraws the task already, at %s, for %s", set.Release, s.ModuleVersion, s.Reason))
-		}
-	}
+	plan.noteWithdrawn(set)
 	left := slices.DeleteFunc(known, func(version string) bool { return slices.Contains(plan.versions, version) })
 	for _, version := range plan.cutOf(set, left) {
 		plan.notes = append(plan.notes, fmt.Sprintf("version %s has the task too and is not named: the work on it there still counts", version))
@@ -86,6 +82,16 @@ func planStop(ctx context.Context, tx pgx.Tx, set *packages.Set, args stopArgs) 
 		plan.emptied = emptiedBy(pkg, task, set.Withdrawn.With(rows))
 	}
 	return plan, nil
+}
+
+// noteWithdrawn notes the versions at which the index of set withdraws the task
+// already.
+func (p *stopPlan) noteWithdrawn(set *packages.Set) {
+	for _, s := range withdrawnAlone(set, nil) {
+		if s.ModuleID == p.module && s.TaskID == p.task {
+			p.notes = append(p.notes, fmt.Sprintf("the index of modules %s withdraws the task already, at %s, for %s", set.Release, s.ModuleVersion, s.Reason))
+		}
+	}
 }
 
 // heldOf is the packages of the module that the image holds, by the version.
