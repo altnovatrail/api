@@ -104,7 +104,7 @@ func (s *Service) letterStateOf(ctx context.Context, tx pgx.Tx, profileID string
 	if err != nil {
 		return letterState{}, err
 	}
-	st.newer = slices.ContainsFunc(after, func(p store.Practice) bool { return s.model.Reads(p.PackageDigest, p.Journaled) })
+	st.newer = slices.ContainsFunc(after, s.model.Reads)
 	return st, nil
 }
 
@@ -133,7 +133,10 @@ func refreshClosed(st letterState) v1.Cause {
 // written today. It reads in one read-only snapshot and writes nothing, and the
 // time zone goes nowhere but to the count of the month and the day.
 func (p *ProgressService) GetPortraitLetter(ctx context.Context, req *v1.GetPortraitLetterRequest) (*v1.GetPortraitLetterResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	zone, err := timeZone(req.GetTimeZone())
 	if err != nil {
 		return nil, err
@@ -237,7 +240,10 @@ func readyWith(st letterState, outcome *v1.Outcome) *v1.WritePortraitLetterRespo
 // the answer. A repeat under the key gets the profile's letter as it stands and
 // the outcome the record keeps, with no AI: the record keeps no letter.
 func (p *ProgressService) WritePortraitLetter(ctx context.Context, req *v1.WritePortraitLetterRequest) (*v1.WritePortraitLetterResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	zone, err := timeZone(req.GetTimeZone())
 	if err != nil {
 		return nil, err

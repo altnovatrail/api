@@ -501,9 +501,12 @@ func TestAWrongKeyIsLeftOutAndAModuleGoneWaits(t *testing.T) {
 		t.Errorf("the journal holds %d and the state %+v, want the evidence kept and left out", len(journal), settled.State)
 	}
 	gone := "sha256:" + strings.Repeat("0", 64)
-	if m.Reads(string(earlier.Digest), true) || !m.Reads(string(current.Digest), false) || m.Reads(gone, false) || !m.Reads(gone, true) {
+	reads := func(digest string, journaled bool) bool {
+		return m.Reads(store.Practice{PackageDigest: digest, ModuleID: "example/choices", ModuleVersion: "1.0.0", TaskID: "pick", Journaled: journaled})
+	}
+	if reads(string(earlier.Digest), true) || !reads(string(current.Digest), false) || reads(gone, false) || !reads(gone, true) {
 		t.Errorf("the state reads the evidence of a wrong key %v, of the current version %v, owed of a package gone %v, kept of it %v",
-			m.Reads(string(earlier.Digest), true), m.Reads(string(current.Digest), false), m.Reads(gone, false), m.Reads(gone, true))
+			reads(string(earlier.Digest), true), reads(string(current.Digest), false), reads(gone, false), reads(gone, true))
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE skill_states SET learner_model_version = 'v0.1.3' WHERE profile_id = $1`, l.profile); err != nil {
 		t.Fatal(err)

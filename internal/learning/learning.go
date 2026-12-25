@@ -34,6 +34,7 @@ import (
 	"github.com/altnovatrail/api/internal/model"
 	"github.com/altnovatrail/api/internal/packages"
 	"github.com/altnovatrail/api/internal/rpc"
+	"github.com/altnovatrail/api/internal/stops"
 	"github.com/altnovatrail/api/internal/store"
 	"github.com/altnovatrail/api/internal/version"
 )
@@ -258,11 +259,11 @@ func New(set *packages.Set, gate *admission.Gate, opts ...Option) (*Service, err
 // attempt and the open attempt.
 type LearningService struct {
 	apiv1connect.UnimplementedLearningServiceHandler
-	s *Service
+	s handled
 }
 
 // Learning is the LearningService of s, on db.
-func (s *Service) Learning(db rpc.DB) *LearningService { return &LearningService{s: s.on(db)} }
+func (s *Service) Learning(db rpc.DB) *LearningService { return &LearningService{s: handled{s.on(db)}} }
 
 // AttemptService is the requests on an attempt: the submission of the work,
 // the hint ladder and grown-up mode. SubmitEssay and Done, which the contract
@@ -271,17 +272,39 @@ func (s *Service) Learning(db rpc.DB) *LearningService { return &LearningService
 // them.
 type AttemptService struct {
 	apiv1connect.UnimplementedAttemptServiceHandler
-	s *Service
+	s handled
 }
 
 // Attempts is the AttemptService of s, on db.
-func (s *Service) Attempts(db rpc.DB) *AttemptService { return &AttemptService{s: s.on(db)} }
+func (s *Service) Attempts(db rpc.DB) *AttemptService { return &AttemptService{s: handled{s.on(db)}} }
 
 func (s *Service) on(db rpc.DB) *Service {
 	c := *s
 	c.db = db
 	return &c
 }
+
+// handled is the Service as the handlers of a service hold it, which a request
+// takes by load alone, so that none that gives a task, acts on an attempt or
+// reads the learner model goes on without the tasks stopped.
+type handled struct{ service *Service }
+
+// load is the Service for one request: its learner model is on the tasks
+// stopped now, which the request reads here once, so that the state it settles,
+// the choice it makes and what the choice records are of one list.
+func (h handled) load(ctx context.Context) (*Service, error) {
+	set, err := stops.Load(ctx, h.service.db)
+	if err != nil {
+		return nil, refused(ctx, err)
+	}
+	s := *h.service
+	s.model = s.model.With(set)
+	return &s, nil
+}
+
+// bare is the Service for a request that neither acts on an attempt nor reads
+// the learner model, which no stop of a task changes.
+func (h handled) bare() *Service { return h.service }
 
 // clock is the time of an action, to the microsecond, as the database keeps
 // it: an answer recorded and a refusal read later name one instant.
@@ -442,6 +465,7 @@ const (
 	closeUnchecked = "unchecked"
 	closeAbandoned = "abandoned"
 	closeUsedUp    = "answers_used_up"
+	closeStopped   = "task_stopped"
 )
 
 // closeReasons is each close reason of the schema in the contract's words.
@@ -452,6 +476,7 @@ var closeReasons = map[string]v1.CloseReason{
 	closeAbandoned: v1.CloseReason_CLOSE_REASON_ABANDONED,
 	closeUnchecked: v1.CloseReason_CLOSE_REASON_UNCHECKED,
 	"not_suitable": v1.CloseReason_CLOSE_REASON_NOT_SUITABLE,
+	closeStopped:   v1.CloseReason_CLOSE_REASON_TASK_STOPPED,
 	closeUsedUp:    v1.CloseReason_CLOSE_REASON_ANSWERS_USED_UP,
 }
 

@@ -36,11 +36,14 @@ const closeShown = "solution_shown"
 // attempt keeps, or its fallback text, with no question. A task from paper has
 // its own (paperHint). It repeats by the attempt's state.
 func (a *AttemptService) GetHint(ctx context.Context, req *v1.GetHintRequest) (*v1.GetHintResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := s.learner(ctx, req.GetProfileId()); err != nil {
 		return nil, err
 	}
-	ctx, err := askedLanguage(ctx, req.GetWordsLanguage())
+	ctx, err = askedLanguage(ctx, req.GetWordsLanguage())
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +433,10 @@ func ownKeySent(ctx context.Context, category formatv0.AgeCategory, own *v1.OwnK
 // call runs between two transactions, as the reading does (rpc.Across). A task
 // from paper gives the rung of its ladder, with no AI (paperRungWords).
 func (a *AttemptService) GetRungWords(ctx context.Context, req *v1.GetRungWordsRequest) (*v1.GetRungWordsResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -727,7 +733,10 @@ func (s *Service) rungTold(ctx context.Context, tx pgx.Tx, profileID string, t t
 // the last. A repeat under the key gets the words the attempt keeps, with the
 // outcome it got, and no AI.
 func (a *AttemptService) ExplainDifferently(ctx context.Context, req *v1.ExplainDifferentlyRequest) (*v1.ExplainDifferentlyResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -956,7 +965,10 @@ func (s *Service) policyCovers(at time.Time) bool {
 // outcome "not admitted", and nothing is spent. A repeat under the key gets the
 // answer without words: the server keeps none.
 func (a *AttemptService) GetCorrectAnswerWords(ctx context.Context, req *v1.GetCorrectAnswerWordsRequest) (*v1.GetCorrectAnswerWordsResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

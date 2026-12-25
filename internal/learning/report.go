@@ -89,7 +89,10 @@ func (a *AttemptService) ReportProblem(ctx context.Context, req *v1.ReportProble
 	if utf8.RuneCountInString(req.GetText()) > maxReportText || !utf8.ValidString(req.GetText()) {
 		return nil, rpc.Malformed("text")
 	}
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	profileID := req.GetProfileId()
 	switch {
 	case letter && req.GetAttemptId() != "":

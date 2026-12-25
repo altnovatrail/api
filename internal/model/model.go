@@ -2,8 +2,8 @@
 // attempt, appends it to the profile's journal, keeps the cache of the skill
 // state that learner-model folds of the journal, and reads the state for the
 // skill map. The journal is the truth, and the cache is learner-model's state
-// under a mark: the version of learner-model, the release of modules and the
-// window of the format's versions it was computed on.
+// under a mark: the version of learner-model, the release of modules, the
+// window of the format's versions and the last stop of a task it was computed on.
 //
 // Evidence is owed, rather than written by each close: Settle, under the lock
 // of the profile's row of the cache, writes the evidence of every closed
@@ -27,10 +27,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/altnovatrail/api/internal/packages"
+	"github.com/altnovatrail/api/internal/stops"
 	"github.com/altnovatrail/api/internal/store"
 )
 
-// Model is the learner model on the packages the image holds.
+// Model is the learner model on the packages the image holds, and on the tasks
+// stopped since: none until With gives them.
 type Model struct {
 	set  *packages.Set
 	mark store.Mark
@@ -39,6 +41,9 @@ type Model struct {
 	// wrongKey is the packages the index withdrew for a wrong key, whose
 	// evidence the state leaves out; in the window or not.
 	wrongKey map[string]bool
+	// stopped is the tasks stopped, of which one stopped for a wrong key gives the
+	// state no evidence of the versions the stop names.
+	stopped stops.Set
 	// graphs is the graph of the current version of each module that has one:
 	// the index's, for every learner.
 	graphs map[formatv0.ModuleID]learnermodel.Graph
@@ -79,6 +84,43 @@ func New(set *packages.Set, learnerModel string) (*Model, error) {
 		m.graphs[id] = g
 	}
 	return m, nil
+}
+
+// With is the model on the tasks stopped of set, whose last number its mark
+// names: what a request, or a job at a profile, reads the model by, so that a
+// stop recomputes each cache at its next reading. A model with none writes over
+// no cache that a stop moved on.
+func (m *Model) With(set stops.Set) *Model {
+	c := *m
+	c.stopped, c.mark.Stops = set, set.Number()
+	return &c
+}
+
+// cut says whether the verdicts of an attempt on the package of digest, of the
+// task of the module at the version, are by a wrong key, so that nothing it
+// gave counts: the index withdrew the version for one, or the task was stopped
+// at the version for one.
+func (m *Model) cut(digest, module, version, task string) bool {
+	return m.wrongKey[digest] || m.stopped.WrongKey(module, version, task)
+}
+
+// StoppedForKey says whether the task of the module was stopped at the version
+// for a wrong key, so that no attempt of it there counts.
+func (m *Model) StoppedForKey(module, version, task string) bool {
+	return m.stopped.WrongKey(module, version, task)
+}
+
+// ClosedAttempts is the profile's closed attempts, as store.ClosedAttempts gives
+// them, each marked Cut when its verdicts are by a wrong key.
+func (m *Model) ClosedAttempts(ctx context.Context, db store.Lister, profileID, module string) ([]store.ClosedAttempt, error) {
+	closed, err := store.ClosedAttempts(ctx, db, profileID, module)
+	if err != nil {
+		return nil, err
+	}
+	for i, a := range closed {
+		closed[i].Cut = m.cut(a.PackageDigest, a.ModuleID, a.ModuleVersion, a.TaskID)
+	}
+	return closed, nil
 }
 
 // Settled is a profile's state once its owed evidence is in its journal: the
@@ -125,8 +167,9 @@ func (s Settled) Closed(closed []store.ClosedAttempt) []store.ClosedAttempt {
 //
 // Then each owed attempt's evidence is appended to the state and to the
 // journal, with the start band the fold took. The evidence of a package
-// withdrawn for a wrong key goes to the journal and not to the state, as the
-// recomputing leaves it out, so that appending gives what recomputing does. An
+// withdrawn for a wrong key, or of a task stopped for one, goes to the journal
+// and not to the state, as the recomputing leaves it out, so that appending
+// gives what recomputing does. An
 // adult's correction of a module's level is folded whatever its package: a
 // wrong key makes no level the adult set wrong. A goal for the tutor set is no
 // evidence of a skill and is left out, as learner-model moves nothing by it.
@@ -277,7 +320,7 @@ func (m *Model) fold(ctx context.Context, in inputs, state learnermodel.State, a
 		if err != nil {
 			continue
 		}
-		if !m.wrongKey[o.PackageDigest] {
+		if !m.cut(o.PackageDigest, o.ModuleID, o.ModuleVersion, o.TaskID) {
 			next, taken, err := learnermodel.Append(out.State, e, out.Graphs)
 			if err != nil {
 				continue
@@ -333,16 +376,16 @@ func (m *Model) Owing(ctx context.Context, db store.Lister, after string, n int)
 	return store.ProfilesOwingEvidence(ctx, db, m.digests, after, n)
 }
 
-// Reads says whether the state reads the evidence of an attempt on the package
-// of digest that gives evidence, journaled when the journal holds it: none of a
-// package the index withdrew for a wrong key, and none owed on a package the
-// image no longer holds, of which it would be built.
-func (m *Model) Reads(digest string, journaled bool) bool {
-	if m.wrongKey[digest] {
+// Reads says whether the state reads the evidence of the attempt p, which gives
+// evidence: none of a package the index withdrew for a wrong key or of a task
+// stopped for one, and none owed on a package the image no longer holds, of
+// which it would be built.
+func (m *Model) Reads(p store.Practice) bool {
+	if m.cut(p.PackageDigest, p.ModuleID, p.ModuleVersion, p.TaskID) {
 		return false
 	}
-	_, held := m.set.Packages[formatv0.Digest(digest)]
-	return journaled || held
+	_, held := m.set.Packages[formatv0.Digest(p.PackageDigest)]
+	return p.Journaled || held
 }
 
 // Graphs gives each of the modules the graph of its current version, or no
@@ -381,12 +424,13 @@ func gradeOf(ctx context.Context, tx pgx.Tx, profileID string) (learnermodel.Gra
 	return learnermodel.Grade{Value: int32(*grade), Known: true}, nil
 }
 
-// newer says whether the cache's mark is newer than the image's in a part — a
-// later version of learner-model, a later release of modules or a later window
-// —, as the image after this one writes it during a deployment.
+// newer says whether the cache's mark is newer than the image's in a part: a
+// later version of learner-model, a later release of modules or a later window,
+// as the image after this one writes it during a deployment, or a later stop of
+// a task, as a request that came after it does.
 func newer(cache, image store.Mark) bool {
 	return later(cache.LearnerModel, image.LearnerModel) || later(cache.Release, image.Release) ||
-		later(cache.Window, image.Window)
+		later(cache.Window, image.Window) || cache.Stops > image.Stops
 }
 
 // later says whether the version a is later than b, both X.Y.Z, with a v or
@@ -415,6 +459,7 @@ func numbers(v string) ([]int, bool) {
 	return out, len(out) > 0
 }
 
-// Mark is the mark this image computes the cache on: the version of
-// learner-model, the release of modules and the window of the format.
+// Mark is the mark the model computes the cache on: the version of
+// learner-model, the release of modules, the window of the format and the
+// number of the last stop.
 func (m *Model) Mark() store.Mark { return m.mark }

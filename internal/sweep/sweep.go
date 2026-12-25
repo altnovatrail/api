@@ -458,7 +458,7 @@ func (s *Sweeper) evidence(ctx context.Context, now time.Time, step *Step) {
 		func(id string) (bool, error) {
 			written := 0
 			err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-				settled, err := s.model.Settle(ctx, tx, id, now)
+				settled, err := s.settleModel(ctx, tx, id, now)
 				written = settled.Written
 				return err
 			})

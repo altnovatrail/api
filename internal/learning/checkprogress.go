@@ -18,7 +18,7 @@ import (
 // submission may run, is going false. It reads one row and writes nothing, so
 // that app may ask it every few seconds.
 func (a *AttemptService) GetCheckProgress(ctx context.Context, req *v1.GetCheckProgressRequest) (*v1.GetCheckProgressResponse, error) {
-	s := a.s
+	s := a.s.bare()
 	if !store.CanonicalID(req.GetAttemptId()) {
 		return nil, rpc.Malformed("attempt_id")
 	}

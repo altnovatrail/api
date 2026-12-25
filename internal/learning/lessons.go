@@ -31,7 +31,10 @@ var snapshot = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadO
 // module not connected is "not found", one with no current version for the
 // learner is refused so, and one solved on the sheet is malformed.
 func (l *LearningService) ListLessons(ctx context.Context, req *v1.ListLessonsRequest) (*v1.ListLessonsResponse, error) {
-	s := l.s
+	s, err := l.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

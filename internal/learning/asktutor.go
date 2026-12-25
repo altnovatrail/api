@@ -65,7 +65,10 @@ type asking struct {
 // a repeat gets no words, and the key's fingerprint is argon2id's, as of a
 // request that carries a PIN.
 func (a *AttemptService) AskTutor(ctx context.Context, req *v1.AskTutorRequest) (*v1.AskTutorResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

@@ -12,6 +12,7 @@ import (
 	"github.com/altnovatrail/api/internal/logging"
 	"github.com/altnovatrail/api/internal/model"
 	"github.com/altnovatrail/api/internal/packages"
+	"github.com/altnovatrail/api/internal/stops"
 	"github.com/altnovatrail/api/internal/store"
 )
 
@@ -73,7 +74,7 @@ func (j *job) goneModules(ctx context.Context, now time.Time, step *Step) {
 				if err != nil || !named {
 					return false, err
 				}
-				_, err = j.model.Settle(ctx, tx, g.ProfileID, now)
+				_, err = j.settleModel(ctx, tx, g.ProfileID, now)
 				return err == nil, err
 			})
 		})
@@ -150,8 +151,19 @@ func (j *job) closeAttempt(ctx context.Context, tx pgx.Tx, profileID, attemptID 
 	if err := store.CloseAttempt(ctx, tx, profileID, attemptID, unchecked, now); err != nil {
 		return false, err
 	}
-	_, err = j.model.Settle(ctx, tx, profileID, now)
+	_, err = j.settleModel(ctx, tx, profileID, now)
 	return err == nil, err
+}
+
+// settleModel writes the evidence the profile owes and its learner model, on the
+// tasks stopped now, read in tx: a stop that came during the pass holds from
+// the next profile.
+func (j *job) settleModel(ctx context.Context, tx pgx.Tx, profileID string, now time.Time) (model.Settled, error) {
+	set, err := stops.Load(ctx, tx)
+	if err != nil {
+		return model.Settled{}, err
+	}
+	return j.model.With(set).Settle(ctx, tx, profileID, now)
 }
 
 // closeGone runs fn under the account of o and says whether it closed what it

@@ -40,7 +40,10 @@ const strongTasks = hardAnswers
 // Model.Look, and the start of the window, once the profile is older than the
 // window, by Model.Before of the log, as the map does.
 func (p *ProgressService) GetAbilityProfile(ctx context.Context, req *v1.GetAbilityProfileRequest) (*v1.GetAbilityProfileResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	zone, err := timeZone(req.GetTimeZone())
 	if err != nil {
 		return nil, err
@@ -91,7 +94,7 @@ func (s *Service) abilitiesOf(ctx context.Context, tx pgx.Tx, profileID string, 
 	if err != nil {
 		return nil, err
 	}
-	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
+	closed, err := s.model.ClosedAttempts(ctx, tx, profileID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +141,7 @@ func (s *Service) areaLevel(ctx context.Context, tx pgx.Tx, profileID string, pk
 	for i, pkg := range pkgs {
 		ids[i] = string(pkg.View.Manifest.ID)
 	}
-	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
+	closed, err := s.model.ClosedAttempts(ctx, tx, profileID, "")
 	if err != nil {
 		return 0, 0, err
 	}

@@ -10,12 +10,14 @@ import (
 )
 
 // Mark is what the cache of a profile's skill state was computed on: the
-// version of learner-model, the release of modules and the window of the
-// format's versions. An empty field is a cache never written.
+// version of learner-model, the release of modules, the window of the format's
+// versions, and the number of the last stop of a task, 0 before any. An empty
+// field but the last is a cache never written.
 type Mark struct {
 	LearnerModel string
 	Release      string
 	Window       string
+	Stops        int64
 }
 
 // SkillState is a profile's row of the cache of the skill state: the state as
@@ -47,7 +49,7 @@ func HoldSkillState(ctx context.Context, tx pgx.Tx, profileID string) (SkillStat
 	if _, err := tx.Exec(ctx, `INSERT INTO skill_states (profile_id) VALUES ($1) ON CONFLICT DO NOTHING`, profileID); err != nil {
 		return SkillState{}, fmt.Errorf("store: start the skill state: %w", err)
 	}
-	s, err := scanSkillState(tx.QueryRow(ctx, `SELECT state, learner_model_version, modules_release, format_window, last_seq
+	s, err := scanSkillState(tx.QueryRow(ctx, `SELECT state, learner_model_version, modules_release, format_window, stops, last_seq
 		FROM skill_states WHERE profile_id = $1 FOR UPDATE`, profileID))
 	if err != nil {
 		return SkillState{}, fmt.Errorf("store: hold the skill state: %w", err)
@@ -59,7 +61,7 @@ func HoldSkillState(ctx context.Context, tx pgx.Tx, profileID string) (SkillStat
 // no row made: a profile with none has the cache never written. A look that
 // writes nothing reads it so, in a snapshot.
 func SkillStateOf(ctx context.Context, db Querier, profileID string) (SkillState, error) {
-	s, err := scanSkillState(db.QueryRow(ctx, `SELECT state, learner_model_version, modules_release, format_window, last_seq
+	s, err := scanSkillState(db.QueryRow(ctx, `SELECT state, learner_model_version, modules_release, format_window, stops, last_seq
 		FROM skill_states WHERE profile_id = $1`, profileID))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -73,10 +75,10 @@ func SkillStateOf(ctx context.Context, db Querier, profileID string) (SkillState
 func scanSkillState(row pgx.Row) (SkillState, error) {
 	var s SkillState
 	var learnerModel, release, window *string
-	if err := row.Scan(&s.State, &learnerModel, &release, &window, &s.LastSeq); err != nil {
+	if err := row.Scan(&s.State, &learnerModel, &release, &window, &s.Mark.Stops, &s.LastSeq); err != nil {
 		return SkillState{}, err
 	}
-	s.Mark = Mark{LearnerModel: deref(learnerModel), Release: deref(release), Window: deref(window)}
+	s.Mark.LearnerModel, s.Mark.Release, s.Mark.Window = deref(learnerModel), deref(release), deref(window)
 	return s, nil
 }
 
@@ -84,8 +86,8 @@ func scanSkillState(row pgx.Row) (SkillState, error) {
 // computed on and the number of the last evidence it holds.
 func WriteSkillState(ctx context.Context, tx pgx.Tx, profileID string, s SkillState) error {
 	if _, err := tx.Exec(ctx, `UPDATE skill_states SET state = $2, learner_model_version = $3, modules_release = $4,
-		format_window = $5, last_seq = $6 WHERE profile_id = $1`,
-		profileID, s.State, s.Mark.LearnerModel, s.Mark.Release, s.Mark.Window, s.LastSeq); err != nil {
+		format_window = $5, stops = $6, last_seq = $7 WHERE profile_id = $1`,
+		profileID, s.State, s.Mark.LearnerModel, s.Mark.Release, s.Mark.Window, s.Mark.Stops, s.LastSeq); err != nil {
 		return fmt.Errorf("store: write the skill state: %w", err)
 	}
 	return nil
@@ -102,6 +104,7 @@ type Owed struct {
 	ID                  string
 	PackageDigest       string
 	ModuleID            string
+	ModuleVersion       string
 	TaskID              string
 	Instance            *int
 	CloseReason         string
@@ -138,7 +141,7 @@ func owedWhere(digests string) string {
 // image gives none, as its evidence is built from the package —, in the order
 // they closed.
 func OwedAttempts(ctx context.Context, tx pgx.Tx, profileID string, digests []string) ([]Owed, error) {
-	rows, err := tx.Query(ctx, `SELECT a.id, a.package_digest, a.module_id, a.task_id, a.instance, a.close_reason,
+	rows, err := tx.Query(ctx, `SELECT a.id, a.package_digest, a.module_id, a.module_version, a.task_id, a.instance, a.close_reason,
 			a.wrong_answers, a.last_action_at, a.requested_techniques_at IS NOT NULL,
 			a.leading_question_at IS NOT NULL,
 			(SELECT count(*) FROM attempt_rungs r WHERE r.profile_id = a.profile_id AND r.attempt_id = a.id
@@ -157,7 +160,7 @@ func OwedAttempts(ctx context.Context, tx pgx.Tx, profileID string, digests []st
 	}
 	owed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Owed, error) {
 		var o Owed
-		err := row.Scan(&o.ID, &o.PackageDigest, &o.ModuleID, &o.TaskID, &o.Instance, &o.CloseReason, &o.WrongAnswers,
+		err := row.Scan(&o.ID, &o.PackageDigest, &o.ModuleID, &o.ModuleVersion, &o.TaskID, &o.Instance, &o.CloseReason, &o.WrongAnswers,
 			&o.LastActionAt, &o.RequestedTechniques, &o.LeadingQuestion, &o.ExplainedAgain, &o.RungsRaised, &o.SolutionSeenBefore,
 			&o.Answers, &o.Observed)
 		return o, err
@@ -187,17 +190,20 @@ func ProfilesOwingEvidence(ctx context.Context, db Lister, digests []string, aft
 }
 
 // Entry is a row of a profile's journal of evidence: its number, its attempt,
-// the package and the module of the attempt, when the attempt closed, whether it
-// is a goal set, and the evidence as learner-model's codec gives it. A row of an
-// adult's correction of a module's level has no attempt, AttemptID empty and
+// the package and the module of the attempt, the module's version and the task
+// by its local ID, when the attempt closed, whether it is a goal set, and the
+// evidence as learner-model's codec gives it. A row of an adult's correction of
+// a module's level has no attempt, AttemptID, ModuleVersion and TaskID empty and
 // ClosedAt zero, and its package is that of the module's current version when
 // the level was set. A goal set has no attempt, no package and no module, all
-// three empty, and GoalSet true.
+// empty, and GoalSet true.
 type Entry struct {
 	Seq           int64
 	AttemptID     string
 	PackageDigest string
 	ModuleID      string
+	ModuleVersion string
+	TaskID        string
 	ClosedAt      time.Time
 	GoalSet       bool
 	Evidence      []byte
@@ -206,7 +212,7 @@ type Entry struct {
 // Journal is the profile's journal of evidence after the number after, in order.
 func Journal(ctx context.Context, db Lister, profileID string, after int64) ([]Entry, error) {
 	rows, err := db.Query(ctx, `SELECT e.seq, coalesce(e.attempt_id::text, ''), coalesce(e.package_digest, ''),
-			coalesce(e.module_id, ''), a.closed_at, e.goal_set_id IS NOT NULL, e.evidence
+			coalesce(e.module_id, ''), coalesce(a.module_version, ''), coalesce(a.task_id, ''), a.closed_at, e.goal_set_id IS NOT NULL, e.evidence
 		FROM evidence e LEFT JOIN attempts a ON a.profile_id = e.profile_id AND a.id = e.attempt_id
 		WHERE e.profile_id = $1 AND e.seq > $2 ORDER BY e.seq`, profileID, after)
 	if err != nil {
@@ -215,7 +221,7 @@ func Journal(ctx context.Context, db Lister, profileID string, after int64) ([]E
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
 		var closed *time.Time
-		err := row.Scan(&e.Seq, &e.AttemptID, &e.PackageDigest, &e.ModuleID, &closed, &e.GoalSet, &e.Evidence)
+		err := row.Scan(&e.Seq, &e.AttemptID, &e.PackageDigest, &e.ModuleID, &e.ModuleVersion, &e.TaskID, &closed, &e.GoalSet, &e.Evidence)
 		if closed != nil {
 			e.ClosedAt = *closed
 		}

@@ -439,7 +439,9 @@ var runEndsOf = map[string]engine.RunEnd{
 // current versions name them, and a run whose package left the image takes its
 // lesson's skills from the current version, which holds the lesson by its ID.
 // An attempt closed whose evidence settled, a look, wrote nowhere has the
-// evidence it folded.
+// evidence it folded. One whose verdicts are by a wrong key (ClosedAttempt.Cut)
+// is no try and gives a skill no last result; as the profile's last attempt it
+// stays, with no result, so that nothing is worked on after it.
 //
 // An open run whose next task segment this code does not begin now, for a
 // learner of category on the route of ownKey with the AI open or not (begins),
@@ -486,7 +488,7 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 		in.Runs = append(in.Runs, run)
 	}
 
-	closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
+	closed, err := s.model.ClosedAttempts(ctx, tx, profileID, "")
 	if err != nil {
 		return false, nil, err
 	}
@@ -494,9 +496,12 @@ func (s *Service) history(ctx context.Context, tx pgx.Tx, profileID string, cate
 	firsts := firstTries{}
 	for i, a := range settled.Closed(closed) {
 		task := model.TaskID(formatv0.ModuleID(a.ModuleID), formatv0.TaskID(a.TaskID))
-		t := tallyOf(a, graphs)
-		firsts.add(task, t, a.CloseReason == closeCorrect)
-		results := t.results()
+		var results []engine.SkillResult
+		if !a.Cut {
+			t := tallyOf(a, graphs)
+			firsts.add(task, t, a.CloseReason == closeCorrect)
+			results = t.results()
+		}
 		if i == 0 {
 			in.Last, in.HasLast = engine.Last{Task: task, Left: a.CloseReason == closeLeft, UsedUp: a.CloseReason == closeUsedUp, Results: results}, true
 			if a.LessonID != nil {
@@ -719,7 +724,10 @@ func madeChoice(c store.MadeChoice, found bool) *v1.EngineChoice {
 // who is not an adult are refused. The answer, the choice, is what the key's
 // record holds: a repeat gets the same choice.
 func (l *LearningService) ChooseNext(ctx context.Context, req *v1.ChooseNextRequest) (*v1.ChooseNextResponse, error) {
-	s := l.s
+	s, err := l.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

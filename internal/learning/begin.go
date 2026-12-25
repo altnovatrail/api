@@ -56,7 +56,10 @@ type begun struct {
 // language that the request's screen finds, is what the key's record holds: it
 // names nothing the learner sent.
 func (l *LearningService) BeginAttempt(ctx context.Context, req *v1.BeginAttemptRequest) (*v1.BeginAttemptResponse, error) {
-	s := l.s
+	s, err := l.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -274,7 +277,10 @@ func (s *Service) leave(ctx context.Context, tx pgx.Tx, profileID string, now ti
 // its last action stays. Its texts are in the text language that the request's
 // screen finds; the words the attempt keeps stay as they were written.
 func (l *LearningService) GetOpenAttempt(ctx context.Context, req *v1.GetOpenAttemptRequest) (*v1.GetOpenAttemptResponse, error) {
-	s := l.s
+	s, err := l.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

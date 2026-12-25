@@ -46,11 +46,11 @@ const (
 // tasks picked, which AttemptService then checks.
 type PaperService struct {
 	apiv1connect.UnimplementedPaperServiceHandler
-	s *Service
+	s handled
 }
 
 // Paper is the PaperService of s, on db.
-func (s *Service) Paper(db rpc.DB) *PaperService { return &PaperService{s: s.on(db)} }
+func (s *Service) Paper(db rpc.DB) *PaperService { return &PaperService{s: handled{s.on(db)}} }
 
 // taskFinder finds the tasks on the photo of a page, as tutor does; own is as
 // sheetReader has it.
@@ -79,7 +79,10 @@ type finding struct {
 // learner's request the call gets it and the frames on the page, which go no
 // further either.
 func (p *PaperService) FindTasks(ctx context.Context, req *v1.FindTasksRequest) (*v1.FindTasksResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -251,7 +254,10 @@ var pageID = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$`)
 // the package of its current version, which the answer gives open, in the text
 // language that the request's screen finds among its languages.
 func (p *PaperService) BeginPaperAttempts(ctx context.Context, req *v1.BeginPaperAttemptsRequest) (*v1.BeginPaperAttemptsResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

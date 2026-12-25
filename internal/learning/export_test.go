@@ -13,6 +13,7 @@ import (
 
 	"github.com/altnovatrail/api/internal/admission"
 	"github.com/altnovatrail/api/internal/rpc"
+	"github.com/altnovatrail/api/internal/stops"
 )
 
 // WithChosen sees each input the engine chooses on and what it chose, for a
@@ -239,4 +240,26 @@ func (s *Service) GoalLevel(ctx context.Context, db rpc.DB, profileID string, ca
 		return err
 	})
 	return level, tasks, err
+}
+
+// InputOn is what the engine reads of the profile of a learner of category in a
+// choice at the moment across the modules, with no goal and no own key, once the
+// tasks of set are stopped: a replay of a choice from its records, on db.
+func (s *Service) InputOn(ctx context.Context, db rpc.DB, set stops.Set, profileID string, category formatv0.AgeCategory, at time.Time) (engine.Input, error) {
+	s = s.on(db)
+	s.model = s.model.With(set)
+	var in engine.Input
+	err := pgx.BeginTxFunc(ctx, s.db, snapshot, func(tx pgx.Tx) error {
+		looked, err := s.model.Look(ctx, tx, profileID)
+		if err != nil {
+			return err
+		}
+		pkgs, err := s.engineModules(ctx, tx, profileID, category)
+		if err != nil {
+			return err
+		}
+		in, _, _, err = s.engineInput(ctx, tx, profileID, category, "", true, pkgs, looked, at)
+		return err
+	})
+	return in, err
 }

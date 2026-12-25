@@ -315,7 +315,10 @@ func paperRequest(t telling, route tutor.Route, asked []string) tutor.PaperWords
 // the Check, the call runs between two transactions, as SubmitWork does
 // (rpc.Across).
 func (a *AttemptService) GetOpeningWords(ctx context.Context, req *v1.GetOpeningWordsRequest) (*v1.GetOpeningWordsResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

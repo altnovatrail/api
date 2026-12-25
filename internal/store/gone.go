@@ -115,7 +115,7 @@ func ForgetModule(ctx context.Context, tx pgx.Tx, profileID, moduleID string) (b
 		named = named || tag.RowsAffected() > 0
 	}
 	if _, err := tx.Exec(ctx, `UPDATE skill_states SET state = NULL, learner_model_version = NULL,
-		modules_release = NULL, format_window = NULL, last_seq = 0 WHERE profile_id = $1`, profileID); err != nil {
+		modules_release = NULL, format_window = NULL, stops = 0, last_seq = 0 WHERE profile_id = $1`, profileID); err != nil {
 		return false, fmt.Errorf("store: reset the cache of the skill state: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM map_history WHERE profile_id = $1`, profileID); err != nil {

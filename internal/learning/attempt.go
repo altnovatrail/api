@@ -68,7 +68,10 @@ const finishReserve = 3 * time.Second
 // own_key_provider when the submission sends neither work nor own key — beside
 // either it is malformed —, or else platform AI.
 func (a *AttemptService) SubmitWork(ctx context.Context, req *v1.SubmitWorkRequest) (*v1.SubmitWorkResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err
@@ -148,7 +151,7 @@ func (a *AttemptService) SubmitWork(ctx context.Context, req *v1.SubmitWorkReque
 	}
 	var answer *v1.SubmitWorkResponse
 	if paper {
-		answer, err = a.submitPaper(ctx, req, category, key)
+		answer, err = s.submitPaper(ctx, req, category, key)
 	} else if known && !byTap(task) && req.GetWork() != nil {
 		// AI reads only work sent: an option of the answer options tapped, or a
 		// submission refused for the work it lacks, is the transaction's alone.

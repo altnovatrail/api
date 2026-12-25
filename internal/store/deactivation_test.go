@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altnovatrail/spec/types/exportv14"
+	"github.com/altnovatrail/spec/types/exportv15"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -48,7 +48,7 @@ func TestTheExportSaysADeactivationAndWhenItDeletes(t *testing.T) {
 		accountID); err != nil {
 		t.Fatal(err)
 	}
-	exported := func() (account, owner, child *exportv14.Deactivation) {
+	exported := func() (account, owner, child *exportv15.Deactivation) {
 		t.Helper()
 		if err := inTx(t, pool, func(tx pgx.Tx) error {
 			a, err := store.ExportAccount(t.Context(), tx, accountID)
@@ -80,10 +80,10 @@ func TestTheExportSaysADeactivationAndWhenItDeletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	account, owner, child := exported()
-	if want := (exportv14.Deactivation{DeactivatedAt: "2026-03-11T09:30:00Z", DeletionDue: "2027-03-11T09:30:00Z"}); account == nil || *account != want {
+	if want := (exportv15.Deactivation{DeactivatedAt: "2026-03-11T09:30:00Z", DeletionDue: "2027-03-11T09:30:00Z"}); account == nil || *account != want {
 		t.Errorf("the account's deactivation = %v, want %v", account, want)
 	}
-	if want := (exportv14.Deactivation{DeactivatedAt: "2026-03-10T09:30:00Z", DeletionDue: "2027-03-10T09:30:00Z"}); child == nil || *child != want {
+	if want := (exportv15.Deactivation{DeactivatedAt: "2026-03-10T09:30:00Z", DeletionDue: "2027-03-10T09:30:00Z"}); child == nil || *child != want {
 		t.Errorf("the child's deactivation = %v, want %v", child, want)
 	}
 	if owner != nil {

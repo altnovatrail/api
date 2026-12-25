@@ -39,7 +39,10 @@ type recognising struct {
 // nothing is kept: the next press asks again. The crop goes no further than the
 // call, and the record of the key holds the outcome alone.
 func (a *AttemptService) ReadStatement(ctx context.Context, req *v1.ReadStatementRequest) (*v1.ReadStatementResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

@@ -74,7 +74,10 @@ type drawing struct {
 // it did, and owes no evidence then: its work may be the grown-up's, so its
 // verdicts are shown and move no progress.
 func (a *AttemptService) AskGrownUp(ctx context.Context, req *v1.AskGrownUpRequest) (*v1.AskGrownUpResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

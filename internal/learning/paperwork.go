@@ -132,8 +132,7 @@ func (s *Service) paperOpen(ctx context.Context, tx pgx.Tx, profileID string, ro
 // Every task correct closes the attempt "correct" with an empty solved, no
 // next and no evidence; any task not yet counts one wrong answer. Taps are
 // none: the task has no slot bound choice.
-func (a *AttemptService) submitPaper(ctx context.Context, req *v1.SubmitWorkRequest, category formatv0.AgeCategory, key rpc.Key) (*v1.SubmitWorkResponse, error) {
-	s := a.s
+func (s *Service) submitPaper(ctx context.Context, req *v1.SubmitWorkRequest, category formatv0.AgeCategory, key rpc.Key) (*v1.SubmitWorkResponse, error) {
 	act := s.debugged(ctx, v1.DebugActionKind_DEBUG_ACTION_KIND_CHECK, req.GetAttemptId())
 	defer act.End()
 	profileID := req.GetProfileId()

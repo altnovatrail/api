@@ -38,7 +38,10 @@ import (
 // and with the learner's grade now; the look and the log are then of one
 // reading of the journal, Model.LookAndLog.
 func (p *ProgressService) GetCognitiveMap(ctx context.Context, req *v1.GetCognitiveMapRequest) (*v1.GetCognitiveMapResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	zone, err := timeZone(req.GetTimeZone())
 	if err != nil {
 		return nil, err
@@ -78,7 +81,7 @@ func (p *ProgressService) GetCognitiveMap(ctx context.Context, req *v1.GetCognit
 		if err != nil {
 			return err
 		}
-		closed, err := store.ClosedAttempts(ctx, tx, profileID, "")
+		closed, err := s.model.ClosedAttempts(ctx, tx, profileID, "")
 		if err != nil {
 			return err
 		}

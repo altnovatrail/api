@@ -33,7 +33,10 @@ import (
 // stays out of the call. A repeat under the key gets the
 // words the attempt keeps, with no AI and no marks.
 func (a *AttemptService) RaiseRung(ctx context.Context, req *v1.RaiseRungRequest) (*v1.RaiseRungResponse, error) {
-	s := a.s
+	s, err := a.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	category, err := s.learner(ctx, req.GetProfileId())
 	if err != nil {
 		return nil, err

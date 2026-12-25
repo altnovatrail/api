@@ -36,14 +36,14 @@ const progressPage = 50
 // whole; the cognitive map reads it in memory and writes nothing.
 type ProgressService struct {
 	apiv1connect.UnimplementedProgressServiceHandler
-	s      *Service
+	s      handled
 	rights canner
 }
 
 // Progress is the ProgressService of s, on db, which asks rights of an adult's
 // view of the skill map.
 func (s *Service) Progress(db rpc.DB, rights canner) *ProgressService {
-	return &ProgressService{s: s.on(db), rights: rights}
+	return &ProgressService{s: handled{s.on(db)}, rights: rights}
 }
 
 // GetSkillMap is the state of the skills of a connected module's current
@@ -56,7 +56,10 @@ func (s *Service) Progress(db rpc.DB, rights canner) *ProgressService {
 // does. Each anchor skill has the modules of the index that teach it, suit the
 // learner, are on the list and are not connected.
 func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRequest) (*v1.GetSkillMapResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	profileID := req.GetProfileId()
 	switch req.GetAction() {
 	case v1.Action_ACTION_LEARNING:
@@ -122,7 +125,7 @@ func (p *ProgressService) GetSkillMap(ctx context.Context, req *v1.GetSkillMapRe
 func (s *Service) readModule(ctx context.Context, tx pgx.Tx, profileID string, pkg *modulepackage.Package, category formatv0.AgeCategory,
 	connected []store.ConnectedModule, settled model.Settled, now time.Time) (learnermodel.Readout, passing, together, error) {
 	module := string(pkg.View.Manifest.ID)
-	closed, err := store.ClosedAttempts(ctx, tx, profileID, module)
+	closed, err := s.model.ClosedAttempts(ctx, tx, profileID, module)
 	if err != nil {
 		return learnermodel.Readout{}, nil, together{}, err
 	}
@@ -283,11 +286,15 @@ func anchorState(a learnermodel.AnchorReadout, offered []string) *v1.AnchorSkill
 // time, and, on the first page, the traps that repeat in its closed attempts
 // and the adult's last correction of the level of each module that has one.
 // Each attempt has when the engine chose its task, or its run's lesson, and why
-// — but one begun again —, and whether grown-up mode acted on it. The titles and the traps are in the text language
+// — but one begun again —, whether grown-up mode acted on it, and whether it
+// does not count since its task was stopped. The titles and the traps are in the text language
 // that the request's screen finds among the languages of the package each
 // comes from.
 func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRequest) (*v1.GetProgressResponse, error) {
-	s := p.s
+	s, err := p.s.load(ctx)
+	if err != nil {
+		return nil, err
+	}
 	profileID := req.GetProfileId()
 	after, err := cursorOf(req.GetPageToken())
 	if err != nil {
@@ -315,6 +322,7 @@ func (p *ProgressService) GetProgress(ctx context.Context, req *v1.GetProgressRe
 			if err != nil {
 				return err
 			}
+			record.TaskStopped = r.CloseReason != nil && *r.CloseReason == closeStopped || s.model.StoppedForKey(r.ModuleID, r.ModuleVersion, r.TaskID)
 			answer.Attempts = append(answer.Attempts, record)
 		}
 		if after != nil {

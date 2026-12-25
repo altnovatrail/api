@@ -144,10 +144,15 @@ func (f firstTries) solved(task, skill string) bool {
 }
 
 // firstTriesOf is the first tries of the closed attempts closed, the last
-// closed first, against graphs.
+// closed first, against graphs. An attempt whose verdicts are by a wrong key
+// (ClosedAttempt.Cut) is no try, solved or not: with its evidence alone left
+// out it would be a try that got nothing right.
 func firstTriesOf(closed []store.ClosedAttempt, graphs learnermodel.Graphs) firstTries {
 	f := firstTries{}
 	for _, a := range closed {
+		if a.Cut {
+			continue
+		}
 		f.add(model.TaskID(formatv0.ModuleID(a.ModuleID), formatv0.TaskID(a.TaskID)), tallyOf(a, graphs), a.CloseReason == closeCorrect)
 	}
 	return f

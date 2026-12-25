@@ -33,10 +33,10 @@ const (
 
 // Goals sets the goal for the tutor of a profile, and checks its end, for
 // AccountService, whose answers give the profile.
-type Goals struct{ s *Service }
+type Goals struct{ s handled }
 
 // Goals is the Goals of s, on db.
-func (s *Service) Goals(db rpc.DB) *Goals { return &Goals{s: s.on(db)} }
+func (s *Service) Goals(db rpc.DB) *Goals { return &Goals{s: handled{s.on(db)}} }
 
 // SetGoal makes the area of goal the goal for the tutor of the profile, or with
 // no item removes it, an adult's action with the right can_manage, which the
@@ -54,7 +54,10 @@ func (s *Service) Goals(db rpc.DB) *Goals { return &Goals{s: s.on(db)} }
 // profile, with no idempotency key. Its month begins at the request's time in
 // whole seconds; all of it is one transaction.
 func (g *Goals) SetGoal(ctx context.Context, profileID string, goal *v1.Goal) (store.Profile, error) {
-	s := g.s
+	s, err := g.s.load(ctx)
+	if err != nil {
+		return store.Profile{}, err
+	}
 	area, err := goalArea(goal.GetItems())
 	if err != nil {
 		return store.Profile{}, err
@@ -103,7 +106,11 @@ func (g *Goals) SetGoal(ctx context.Context, profileID string, goal *v1.Goal) (s
 // EndGoal checks the end of the goal for the tutor of the profile, as
 // GetAccount reads it, and says whether it ended.
 func (g *Goals) EndGoal(ctx context.Context, profileID string) (bool, error) {
-	ended, err := g.s.checkGoal(ctx, profileID)
+	s, err := g.s.load(ctx)
+	if err != nil {
+		return false, err
+	}
+	ended, err := s.checkGoal(ctx, profileID)
 	if err != nil {
 		return false, refused(ctx, err)
 	}

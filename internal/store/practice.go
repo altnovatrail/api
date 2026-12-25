@@ -10,7 +10,7 @@ import (
 
 // Practice is an attempt of a task of a module as the indicators of the
 // portrait count it: when it began and when its last action was, its package,
-// whether it gives evidence and is no attempt closed "unchecked" — an answer
+// its module, the module's version and its task by the local ID, whether it gives evidence and is no attempt closed "unchecked" — an answer
 // of the learner's to count —, whether the journal holds its evidence, whether
 // it was closed correct with no wrong
 // answer, and whether it had help: a wrong answer, by which the program gave a
@@ -20,6 +20,9 @@ type Practice struct {
 	StartedAt     time.Time
 	LastActionAt  time.Time
 	PackageDigest string
+	ModuleID      string
+	ModuleVersion string
+	TaskID        string
 	Answered      bool
 	Journaled     bool
 	FirstTry      bool
@@ -29,6 +32,7 @@ type Practice struct {
 
 // practiceColumns are the columns of a Practice of the attempts a.
 const practiceColumns = `a.started_at, a.last_action_at, a.package_digest,
+			a.module_id, a.module_version, a.task_id,
 			coalesce(` + givesEvidence + ` AND a.close_reason <> 'unchecked', false),
 			EXISTS (SELECT 1 FROM evidence e WHERE e.profile_id = a.profile_id AND e.attempt_id = a.id),
 			coalesce(a.close_reason = 'correct', false) AND a.wrong_answers = 0,
