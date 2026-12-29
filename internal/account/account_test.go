@@ -179,7 +179,7 @@ func newWorldWith(t *testing.T, options []account.Option, wrap ...func(*pgxpool.
 	srv := rpc.NewServer(rpc.Deps{Signin: w.signin, DB: w.pool, Rights: rights, Log: log, RequestTimeout: 10 * time.Second},
 		rpc.Handlers{Account: account.New(db, w.owners(rights), w.signin,
 			options...)})
-	httpServer := httptest.NewServer(server.Routes(log, "", func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
+	httpServer := httptest.NewServer(server.Routes(log, nil, func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
 	t.Cleanup(httpServer.Close)
 	transport := connect.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL))
 	w.client = apiv1connect.NewAccountServiceClient(transport)

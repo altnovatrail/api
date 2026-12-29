@@ -151,7 +151,7 @@ func serve(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 	defer closeWithin(cfg.CloseTimeout(), closeDeps)
 	deps.Log, deps.RequestTimeout, deps.PaperRequestTimeout, deps.GrownUpRequestTimeout = log, cfg.RequestTimeout, cfg.PaperRequestTimeout,
 		cfg.GrownUpRequestTimeout
-	routes := server.Routes(log, opens.AppOrigin, func(mux *http.ServeMux) {
+	routes := server.Routes(log, opens.Origins(), func(mux *http.ServeMux) {
 		rpc.Mount(mux, rpc.NewServer(deps, handlers))
 		mux.Handle(catalog.FilesPattern, cat.Files(log))
 	})

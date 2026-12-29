@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,14 +40,14 @@ func loaded(t *testing.T, environ []string) *config.Config {
 func TestServeReadsWhatItOpens(t *testing.T) {
 	t.Parallel()
 
-	environ := append(serveEnviron, "API_APP_ORIGIN=https://app.example")
+	environ := append(serveEnviron, "API_APP_ORIGIN=https://app.example", "API_SHELL_ORIGINS=capacitor://localhost")
 	serve, err := config.ServeFrom(environ, loaded(t, nil))
 	if err != nil {
 		t.Fatalf("ServeFrom error = %v, want nil", err)
 	}
 	if serve.DatabaseURL.Reveal() != remote || serve.OpenFGADatabaseURL.Reveal() != local ||
 		serve.FirebaseProjectID != "novatrail-test" || serve.FirebaseCredentials.Reveal() != `{"type":"service_account"}` ||
-		serve.AppOrigin != "https://app.example" {
+		serve.AppOrigin != "https://app.example" || !slices.Equal(serve.ShellOrigins, []string{"capacitor://localhost"}) {
 		t.Errorf("ServeFrom = %+v, want the environment's values", serve)
 	}
 }
@@ -58,7 +59,7 @@ func TestTheKeyIsForThisMachineOnly(t *testing.T) {
 
 	deployed := loaded(t, []string{"K_SERVICE=api"})
 	serve, err := config.ServeFrom(without(serveEnviron, "API_FIREBASE_CREDENTIALS"), deployed)
-	if err != nil || serve.FirebaseCredentials.Reveal() != "" || serve.AppOrigin != "" {
+	if err != nil || serve.FirebaseCredentials.Reveal() != "" || serve.Origins() != nil {
 		t.Errorf("ServeFrom deployed with no key = %+v, %v; want no key and no error", serve, err)
 	}
 	for name, environ := range map[string][]string{
@@ -98,6 +99,19 @@ func TestServeRefusals(t *testing.T) {
 		{"an origin with its default port", append(serveEnviron, "API_APP_ORIGIN=https://app.example:443"), []string{"API_APP_ORIGIN"}},
 		{"an origin in uppercase", append(serveEnviron, "API_APP_ORIGIN=https://App.Example"), []string{"API_APP_ORIGIN"}},
 		{"an origin with an empty query", append(serveEnviron, "API_APP_ORIGIN=https://app.example?"), []string{"API_APP_ORIGIN"}},
+		{"an origin with an empty port", append(serveEnviron, "API_APP_ORIGIN=https://app.example:"), []string{"API_APP_ORIGIN"}},
+		{"a list of origins of the site", append(serveEnviron, "API_APP_ORIGIN=https://app.example,https://b.example"), []string{"API_APP_ORIGIN"}},
+		{"a shell as the site", append(serveEnviron, "API_APP_ORIGIN=capacitor://localhost"), []string{"API_APP_ORIGIN"}},
+		{"a wildcard shell", append(serveEnviron, "API_SHELL_ORIGINS=*"), []string{"API_SHELL_ORIGINS"}},
+		{"a pattern of sites", append(serveEnviron, "API_APP_ORIGIN=https://*.example"), []string{"API_APP_ORIGIN"}},
+		{"a pattern of shells", append(serveEnviron, "API_SHELL_ORIGINS=capacitor://*"), []string{"API_SHELL_ORIGINS"}},
+		{"a shell with no host", append(serveEnviron, "API_SHELL_ORIGINS=capacitor://"), []string{"API_SHELL_ORIGINS"}},
+		{"a site among the shells", append(serveEnviron, "API_SHELL_ORIGINS=capacitor://localhost,https://app.example"), []string{"API_SHELL_ORIGINS"}},
+		{"a shell with a path", append(serveEnviron, "API_SHELL_ORIGINS=capacitor://localhost/"), []string{"API_SHELL_ORIGINS"}},
+		{"a shell with a port", append(serveEnviron, "API_SHELL_ORIGINS=capacitor://localhost:80"), []string{"API_SHELL_ORIGINS"}},
+		{"a shell in uppercase", append(serveEnviron, "API_SHELL_ORIGINS=capacitor://Localhost"), []string{"API_SHELL_ORIGINS"}},
+		{"a shell named twice", append(serveEnviron, "API_SHELL_ORIGINS=capacitor://localhost,capacitor://localhost"), []string{"API_SHELL_ORIGINS"}},
+		{"an empty shell", append(serveEnviron, "API_SHELL_ORIGINS=capacitor://localhost,"), []string{"API_SHELL_ORIGINS"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -115,6 +129,30 @@ func TestServeRefusals(t *testing.T) {
 				t.Errorf("error %q holds a password", err)
 			}
 		})
+	}
+}
+
+// CORS answers the site's origin and the shells', and the shells' alone where api
+// stands on the site's own origin.
+func TestTheOriginsOfAppAreTheSitesAndTheShells(t *testing.T) {
+	t.Parallel()
+
+	const site, shell = "API_APP_ORIGIN=https://app.example", "API_SHELL_ORIGINS=capacitor://localhost"
+	deployed := loaded(t, []string{"K_SERVICE=api"})
+	for name, tc := range map[string]struct {
+		environ []string
+		want    []string
+	}{
+		"neither":                  {nil, nil},
+		"the site":                 {[]string{site}, []string{"https://app.example"}},
+		"the shell":                {[]string{shell}, []string{"capacitor://localhost"}},
+		"the site and the shell":   {[]string{site, shell}, []string{"https://app.example", "capacitor://localhost"}},
+		"two shells, with a space": {[]string{"API_SHELL_ORIGINS=capacitor://localhost, capacitor://b.example"}, []string{"capacitor://localhost", "capacitor://b.example"}},
+	} {
+		serve, err := config.ServeFrom(append(without(serveEnviron, "API_FIREBASE_CREDENTIALS"), tc.environ...), deployed)
+		if err != nil || !slices.Equal(serve.Origins(), tc.want) {
+			t.Errorf("%s: ServeFrom = %+v, %v; want the origins %v", name, serve, err, tc.want)
+		}
 	}
 }
 
