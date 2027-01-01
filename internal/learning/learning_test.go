@@ -290,7 +290,7 @@ func (w *world) serve(t *testing.T, set *packages.Set, g *admission.Gate, opts [
 		rpc.Handlers{Account: account.New(w.pool, rights, w.signin, account.WithGoals(s.Goals(db))), Module: cat.Modules(w.pool), Learning: s.Learning(db),
 			Attempt: s.Attempts(db), Progress: s.Progress(db, adultRights{w}), Work: s.Works(db, adultRights{w}),
 			Paper: s.Paper(db)})
-	httpServer := httptest.NewServer(server.Routes(log, "", func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
+	httpServer := httptest.NewServer(server.Routes(log, nil, func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
 	t.Cleanup(httpServer.Close)
 	// The client reads a message as large as the server does: a stored work of
 	// 4 MiB is over the 4 MiB that Connect's client reads by default.

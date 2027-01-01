@@ -12,7 +12,7 @@ const VarJob = "CLOUD_RUN_JOB"
 
 func init() { declared[VarJob] = struct{}{} }
 
-// Sweep is what the daily job sweep opens: what serve opens but the origin of
+// Sweep is what the daily job sweep opens: what serve opens but the origins of
 // app. The level of its log and the longest a request may run — a mark or a
 // tuple younger than that may be a request's still going — are the process's
 // Config, read as serve reads them, so that a deployment that gives both the

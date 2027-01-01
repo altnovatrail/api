@@ -64,10 +64,10 @@ func CatalogFrom(environ []string) (Catalog, error) {
 // module of the second that the first leaves out is refused: the catalog would
 // not give it, so no profile would ever get it.
 func moduleLists(env environment) (catalog, newProfile []string, err error) {
-	if catalog, err = moduleList(env, VarCatalogModules); err != nil {
+	if catalog, err = list(env, VarCatalogModules, "module IDs"); err != nil {
 		return nil, nil, err
 	}
-	if newProfile, err = moduleList(env, VarNewProfileModules); err != nil {
+	if newProfile, err = list(env, VarNewProfileModules, "module IDs"); err != nil {
 		return nil, nil, err
 	}
 	for _, id := range newProfile {
@@ -78,24 +78,24 @@ func moduleLists(env environment) (catalog, newProfile []string, err error) {
 	return catalog, newProfile, nil
 }
 
-// moduleList is the list the variable name holds in env, nil when it holds
-// none. The list is refused when it has an empty ID or names one twice: each
-// would be a typo, and a typo leaves a module out without a word.
-func moduleList(env environment, name string) ([]string, error) {
-	list, set := env[name]
+// list is the list of what — "module IDs" — the variable name holds in env, nil
+// when it holds none. The list is refused when it has an empty entry or names
+// one twice: each would be a typo, and a typo leaves an entry out without a word.
+func list(env environment, name, what string) ([]string, error) {
+	value, set := env[name]
 	if !set {
 		return nil, nil
 	}
-	ids := []string{}
-	for id := range strings.SplitSeq(list, ",") {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			return nil, fmt.Errorf("%w: %s must list module IDs separated by commas, got %q", ErrInvalid, name, list)
+	entries := []string{}
+	for entry := range strings.SplitSeq(value, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			return nil, fmt.Errorf("%w: %s must list %s separated by commas, got %q", ErrInvalid, name, what, value)
 		}
-		if slices.Contains(ids, id) {
-			return nil, fmt.Errorf("%w: %s names %q twice", ErrInvalid, name, id)
+		if slices.Contains(entries, entry) {
+			return nil, fmt.Errorf("%w: %s names %q twice", ErrInvalid, name, entry)
 		}
-		ids = append(ids, id)
+		entries = append(entries, entry)
 	}
-	return ids, nil
+	return entries, nil
 }

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,10 +18,11 @@ import (
 )
 
 // Since is the day the drafts come into force: that of the tag's versions which
-// name what a learner may send.
+// name what a learner may send. A draft after a version in force from a later day
+// comes into force on that day: the days of a text's versions never go back.
 const Since = "2026-12-23"
 
-// InForce is the texts of the tag, each draft of a version in force since Since:
+// InForce is the texts of the tag, each draft of a version in force by Since:
 // version 3 of a learner's consents then names all that a learner may send.
 func InForce(t testing.TB) *legal.Texts {
 	t.Helper()
@@ -36,9 +38,7 @@ func InForce(t testing.TB) *legal.Texts {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const draft = "        status: draft\n"
-	passport = bytes.ReplaceAll(passport, []byte(draft),
-		[]byte("        status: in_force\n        in_force_since: \""+Since+"\"\n"))
+	passport = inForce(passport)
 	dir := t.TempDir()
 	err = errors.Join(os.CopyFS(filepath.Join(dir, "texts"), texts),
 		os.WriteFile(filepath.Join(dir, "legal.yaml"), passport, 0o600), os.WriteFile(filepath.Join(dir, "VERSION"), version, 0o600))
@@ -50,4 +50,22 @@ func InForce(t testing.TB) *legal.Texts {
 		t.Fatal(err)
 	}
 	return in
+}
+
+// inForce is the passport with its drafts in force.
+func inForce(passport []byte) []byte {
+	const since = "        in_force_since: "
+	lines := bytes.Split(passport, []byte("\n"))
+	day := Since
+	for i, line := range lines {
+		switch text := string(line); {
+		case len(text) > 2 && text[:2] == "  " && text[2] != ' ':
+			day = Since // another text begins
+		case strings.HasPrefix(text, since):
+			day = max(day, strings.Trim(text[len(since):], "\""))
+		case text == "        status: draft":
+			lines[i] = []byte("        status: in_force\n" + since + "\"" + day + "\"")
+		}
+	}
+	return bytes.Join(lines, []byte("\n"))
 }

@@ -38,7 +38,8 @@ The binary reads its configuration from the environment, and only these variable
 | `API_OPENFGA_DATABASE_URL` | — | the pooler's connection string of `openfga`, the store of the rights; required by `serve` and `sweep` |
 | `API_FIREBASE_PROJECT_ID` | — | the Firebase project whose ID tokens are accepted and whose users `sweep` lists; required by `serve` and `sweep` |
 | `API_FIREBASE_CREDENTIALS` | — | a service account's key, required off a deployment and refused on one, where the service's own account is taken, with no key |
-| `API_APP_ORIGIN` | — | the exact origin of app, which CORS answers when api has an origin of its own; on the platform's deployment, `https://<project>.web.app`, and not the project's `firebaseapp.com` |
+| `API_APP_ORIGIN` | — | the exact origin of app's site, which CORS answers when api has an origin of its own; on the platform's deployment, `https://<project>.web.app`, and not the project's `firebaseapp.com` |
+| `API_SHELL_ORIGINS` | — | the exact origins of the native shells app runs in, separated by commas, which CORS answers wherever api stands, on the site's origin too; for the app for iOS, `capacitor://localhost`. Only the scheme `capacitor`, with no port; another stops `serve` at its start. Unset, no shell reaches api |
 | `API_PACKAGES_DIR` | `/packages` | the folder `api packages` laid, which `serve`, `sweep` and `after` read at their start: the image's, or the first app's outside git |
 | `API_PACKAGES_LOCAL` | — | `1` has `serve`, `sweep`, `after` and `api check` read that folder by the pin it holds, its own `modules.json`, which `api packages --from` wrote, and not by the binary's: for the stand of a task across repositories alone, refused when `K_SERVICE` or `CLOUD_RUN_JOB` is set |
 | `API_ADMISSION_FACTS_FILE` | — | the absolute path of the deployment's file of facts for admission to AI, outside any git working tree; tutor reads it by the admission table of this release. Unset, no fact holds: the table closes platform AI and leaves an adult's own key open, where a model is admitted at the stage below |
@@ -91,7 +92,7 @@ A rollout runs these as Cloud Run jobs of the image it deploys, by the part each
 | `check` | `api check` | before the migrations | `API_ADMISSION_FACTS_FILE`, `API_ADMISSION_RUNG`, `API_READING_MODE`, `API_CATALOG_MODULES`, `API_NEW_PROFILE_MODULES`, `API_PACKAGES_DIR` |
 | `migrate` | `api migrate` | before the revision takes requests | `API_MIGRATE_DATABASE_URL`, `API_MIGRATE_OPENFGA_DATABASE_URL` |
 | `after` | `api after` | once the revision takes all traffic | `API_DATABASE_URL`, `API_PACKAGES_DIR` |
-| by the clock | `api sweep` | daily | what `serve` opens but `API_APP_ORIGIN`, and the time limits of the requests |
+| by the clock | `api sweep` | daily | what `serve` opens but `API_APP_ORIGIN` and `API_SHELL_ORIGINS`, and the time limits of the requests |
 | by hand | `api tasks list`, `api tasks stop` | on a report of a wrong task | `API_DATABASE_URL`, `API_PACKAGES_DIR` |
 
 Each reads `API_LOG_LEVEL` too, and a secret by its `_FILE` twin as `serve` does.

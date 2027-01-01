@@ -2,9 +2,10 @@ package server
 
 import (
 	"net/http"
+	"slices"
 )
 
-// The answers of CORS to app's origin: the methods Connect and the files of a
+// The answers of CORS to app's origins: the methods Connect and the files of a
 // package take, the headers a request of app carries — Authorization by its
 // name, which * does not cover — and how long a browser may keep a preflight.
 const (
@@ -14,18 +15,20 @@ const (
 	corsMaxAge  = "7200"
 )
 
-// cors answers CORS to origin, the exact origin of app, on every path and every
-// answer — an error, a 404, a panic's 500 among them. The headers are put on the
-// answer as it begins, so that what clears the handler's own headers, as the
-// answer of a panic does, leaves them. An empty origin is api on app's own
-// origin, which needs no CORS.
-func cors(origin string, next http.Handler) http.Handler {
-	if origin == "" {
+// cors answers CORS to each of origins, the exact origins app is opened at, on
+// every path and every answer — an error, a 404, a panic's 500 among them. The
+// answer names the one origin the request came from, since a browser takes no
+// list. The headers are put on the answer as it begins, so that what clears the
+// handler's own headers, as the answer of a panic does, leaves them. With no
+// origins api serves app on its own origin alone, which needs no CORS.
+func cors(origins []string, next http.Handler) http.Handler {
+	if len(origins) == 0 {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Origin")
-		if r.Header.Get("Origin") != origin {
+		origin := r.Header.Get("Origin")
+		if !slices.Contains(origins, origin) {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -161,7 +161,7 @@ func newWorldWith(t *testing.T, extra []packagestest.Entry, wrap ...func(*pgxpoo
 	log := logging.New(w.log, slog.LevelInfo)
 	srv := rpc.NewServer(rpc.Deps{Signin: w.signin, DB: w.pool, Rights: rights, Log: log, RequestTimeout: 10 * time.Second},
 		rpc.Handlers{Account: account.New(w.pool, rights, w.signin), Module: cat.Modules(db), Package: cat.Packages(db)})
-	httpServer := httptest.NewServer(server.Routes(log, appOrigin, func(mux *http.ServeMux) {
+	httpServer := httptest.NewServer(server.Routes(log, []string{appOrigin}, func(mux *http.ServeMux) {
 		rpc.Mount(mux, srv)
 		mux.Handle(catalog.FilesPattern, cat.Files(log))
 	}))
@@ -1175,7 +1175,7 @@ func newWorldOn(t *testing.T, w *world, db catalog.DB) apiv1connect.ModuleServic
 	log := logging.New(w.log, slog.LevelInfo)
 	srv := rpc.NewServer(rpc.Deps{Signin: w.signin, DB: w.pool, Rights: w.rights, Log: log, RequestTimeout: 10 * time.Second},
 		rpc.Handlers{Module: cat.Modules(db)})
-	httpServer := httptest.NewServer(server.Routes(log, "", func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
+	httpServer := httptest.NewServer(server.Routes(log, nil, func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
 	t.Cleanup(httpServer.Close)
 	return apiv1connect.NewModuleServiceClient(connect.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
 }

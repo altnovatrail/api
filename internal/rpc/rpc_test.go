@@ -160,7 +160,7 @@ func newWorld(t *testing.T, timeout time.Duration, adjust ...func(*rpc.Deps)) *w
 		change(&deps)
 	}
 	srv := rpc.NewServer(deps, rpc.Handlers{Account: w.accounts})
-	httpServer := httptest.NewServer(server.Routes(log, "", func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
+	httpServer := httptest.NewServer(server.Routes(log, nil, func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
 	t.Cleanup(httpServer.Close)
 	w.url = httpServer.URL
 	transport := connecthttp.NewTransport(httpServer.Client(), httpServer.URL)
@@ -679,7 +679,7 @@ func TestAPanicOfAHandlerHasItsLine(t *testing.T) {
 	var buf syncBuffer
 	log := logging.New(&buf, slog.LevelInfo)
 	srv := rpc.NewServer(rpc.Deps{Signin: signin, DB: pool, Rights: rights, Log: log}, rpc.Handlers{Account: panicking{}})
-	httpServer := httptest.NewServer(server.Routes(log, "", func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
+	httpServer := httptest.NewServer(server.Routes(log, nil, func(mux *http.ServeMux) { rpc.Mount(mux, srv) }))
 	t.Cleanup(httpServer.Close)
 	if _, err := pool.Exec(t.Context(), `INSERT INTO accounts (auth_uid) VALUES ('uid-panics')`); err != nil {
 		t.Fatal(err)

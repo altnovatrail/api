@@ -22,9 +22,15 @@ const (
 	// secret, off a deployment only. Deployed, api takes the token of its
 	// service's own account from the metadata server, with no key.
 	VarFirebaseCredentials = "API_FIREBASE_CREDENTIALS"
-	// VarAppOrigin is the exact origin of app, which CORS answers when api has an
-	// origin of its own; unset, api stands on app's origin and answers no CORS.
+	// VarAppOrigin is the exact origin of app's site, which CORS answers when api
+	// has an origin of its own; unset, api stands on the site's origin, which
+	// needs no CORS.
 	VarAppOrigin = "API_APP_ORIGIN"
+	// VarShellOrigins is the exact origins of the native shells app runs in,
+	// separated by commas, which CORS answers wherever api stands: a shell's
+	// origin is never api's. Apart from VarAppOrigin, so that a release of api
+	// that does not know it starts all the same.
+	VarShellOrigins = "API_SHELL_ORIGINS"
 	// VarPackagesDir is the folder of the packages of modules that api packages
 	// laid: in the image, DefaultPackagesDir; for the first app, a folder outside
 	// git.
@@ -69,7 +75,7 @@ func packagesLocal(env environment) (bool, error) {
 }
 
 func init() {
-	for _, name := range []string{VarFirebaseProjectID, VarAppOrigin, VarPackagesDir, VarPackagesLocal} {
+	for _, name := range []string{VarFirebaseProjectID, VarAppOrigin, VarShellOrigins, VarPackagesDir, VarPackagesLocal} {
 		declared[name] = struct{}{}
 	}
 	for _, name := range []string{VarDatabaseURL, VarOpenFGADatabaseURL, VarFirebaseCredentials} {
@@ -79,7 +85,7 @@ func init() {
 }
 
 // Serve is what serve opens beyond the server: the databases api and openfga
-// through the pooler, the sign-in service and the origin of app.
+// through the pooler, the sign-in service and the origins of app.
 type Serve struct {
 	// DatabaseURL is the pooler's connection string of the database api.
 	DatabaseURL Secret
@@ -91,8 +97,10 @@ type Serve struct {
 	// FirebaseCredentials is a service account's key off a deployment; deployed,
 	// none.
 	FirebaseCredentials Secret
-	// AppOrigin is the exact origin of app, or empty for none.
+	// AppOrigin is the exact origin of app's site, or empty for none.
 	AppOrigin string
+	// ShellOrigins is the exact origins of the native shells, nil for none.
+	ShellOrigins []string
 	// PackagesDir is the absolute path of the folder of the packages.
 	PackagesDir string
 	// PackagesLocal reads the folder by the pin it holds: VarPackagesLocal.
@@ -105,6 +113,14 @@ type Serve struct {
 	Catalog []string
 	// NewProfile is the modules a new profile starts with, nil for none.
 	NewProfile []string
+}
+
+// Origins is the exact origins CORS answers, the site's first, nil for none.
+func (s *Serve) Origins() []string {
+	if s.AppOrigin == "" {
+		return s.ShellOrigins
+	}
+	return append([]string{s.AppOrigin}, s.ShellOrigins...)
 }
 
 // ServeFrom reads what serve opens from a set of KEY=VALUE strings, as
@@ -127,10 +143,13 @@ func ServeFrom(environ []string, cfg *Config) (*Serve, error) {
 	if err := firebaseCredentials(env, cfg.Deployed(), VarService, &serve.FirebaseCredentials); err != nil {
 		problems = append(problems, err)
 	}
-	if err := checkOrigin(serve.AppOrigin, cfg.Deployed()); err != nil {
+	if err := checkAppOrigin(serve.AppOrigin, cfg.Deployed()); err != nil {
 		problems = append(problems, err)
 	}
 	var err error
+	if serve.ShellOrigins, err = shellOrigins(env); err != nil {
+		problems = append(problems, err)
+	}
 	if serve.PackagesDir, err = packagesDir(env); err != nil {
 		problems = append(problems, err)
 	}
@@ -154,32 +173,57 @@ func ServeFrom(environ []string, cfg *Config) (*Serve, error) {
 	return serve, nil
 }
 
-// checkOrigin refuses what is not one exact origin as a browser writes it in
-// Origin — a scheme of the web, a host in lowercase and a port only when it is not
-// the scheme's own, and nothing after — since CORS compares the two as they are,
-// and an origin written otherwise would never match. A wildcard would answer every
-// site; and deployed, app is served over https alone.
-func checkOrigin(origin string, deployed bool) error {
-	if origin == "" {
-		return nil
-	}
-	refused := fmt.Errorf("%w: %s must be one origin as a browser writes it, such as https://app.example, got %q",
-		ErrInvalid, VarAppOrigin, origin)
-	parsed, err := url.Parse(origin)
-	if err != nil {
-		return refused
-	}
+// checkAppOrigin refuses an origin of app's site that is not one exact origin of
+// the web; deployed, the site is served over https alone.
+func checkAppOrigin(origin string, deployed bool) error {
 	schemes := map[string]string{"https": "443", "http": "80"}
 	if deployed {
 		delete(schemes, "http")
 	}
-	defaultPort, known := schemes[parsed.Scheme]
-	if !known || parsed.Hostname() == "" || parsed.Host != strings.ToLower(parsed.Host) ||
-		parsed.Port() == defaultPort || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" ||
-		parsed.ForceQuery || parsed.Fragment != "" || parsed.String() != origin {
-		return refused
+	if origin == "" || exactOrigin(origin, schemes) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("%w: %s must be one origin as a browser writes it, such as https://app.example, got %q",
+		ErrInvalid, VarAppOrigin, origin)
+}
+
+// shellOrigins is the origins VarShellOrigins lists, each of the scheme of
+// Capacitor's shell on iOS and with no port. An origin of the web is refused:
+// the one app has there is VarAppOrigin's.
+func shellOrigins(env environment) ([]string, error) {
+	origins, err := list(env, VarShellOrigins, "origins")
+	if err != nil {
+		return nil, err
+	}
+	for _, origin := range origins {
+		if !exactOrigin(origin, map[string]string{"capacitor": ""}) {
+			return nil, fmt.Errorf("%w: %s must list origins of native shells as a browser writes them, such as capacitor://localhost, got %q",
+				ErrInvalid, VarShellOrigins, origin)
+		}
+	}
+	return origins, nil
+}
+
+// exactOrigin says whether origin is one exact origin as a browser writes it in
+// Origin — one of schemes, a host in lowercase and a port only when it is not the
+// scheme's own, and nothing after — since CORS compares the two as they are, and
+// an origin written otherwise would never match; nor would a pattern, * in the
+// host, which whoever wrote it took to answer more. schemes gives each scheme's own port, empty for one that takes none.
+func exactOrigin(origin string, schemes map[string]string) bool {
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	ownPort, known := schemes[parsed.Scheme]
+	if !known || parsed.Hostname() == "" || parsed.Host != strings.ToLower(parsed.Host) ||
+		strings.HasSuffix(parsed.Host, ":") || strings.Contains(parsed.Host, "*") {
+		return false
+	}
+	if port := parsed.Port(); port != "" && (ownPort == "" || port == ownPort) {
+		return false
+	}
+	return parsed.User == nil && parsed.Path == "" && parsed.RawQuery == "" && !parsed.ForceQuery &&
+		parsed.Fragment == "" && parsed.String() == origin
 }
 
 // firebaseCredentials reads the key of the service account into into by this
