@@ -7,7 +7,9 @@ import (
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
 	observationv1 "github.com/altnovatrail/spec/contracts/novatrail/observation/v1"
 	"github.com/altnovatrail/spec/types/formatv0"
+	"github.com/altnovatrail/tutor/words"
 
+	"github.com/altnovatrail/api/internal/logging"
 	"github.com/altnovatrail/api/internal/packages/packagestest"
 	"github.com/altnovatrail/api/internal/store"
 )
@@ -54,7 +56,7 @@ func TestAValueReadFindsItsTrapInTheLanguageOfItsUnits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		at, err := spotAt(ctx, h.in, slot(tc.value))
+		at, err := spotAt(ctx, h.spoken.Language, h.in, slot(tc.value))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +93,7 @@ func TestATrapElsewhereFailsWithItsRequestAndItsTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at, err := spotAt(context.Background(), h.in, s)
+	at, err := spotAt(context.Background(), h.spoken.Language, h.in, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +135,102 @@ func TestAValueIsSaidAtThePlaceOfItsOption(t *testing.T) {
 	} {
 		if got := h.said(tc.item, tc.slot, tc.value); got != tc.want {
 			t.Errorf("%q at item %d, slot %d = %q, want %q", tc.value, tc.item, tc.slot, got, tc.want)
+		}
+	}
+}
+
+// numbersIn is an attempt of the task of the module numbers, read on a screen in
+// the language screen.
+func numbersIn(t *testing.T, task, screen string) held {
+	t.Helper()
+	pkg := packagestest.Translated(t, "numbers")
+	base, err := instanceAgain(pkg.View, formatv0.TaskID(task), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := textAsked(context.Background(), screen, "text_language")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := held{pkg: pkg, task: base, row: store.Attempt{TaskID: task}}.speaking(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// The words of a hint are searched for the key in the language they are in:
+// tutor writes the key 1.5 into Russian words as 1,5, which the point alone
+// would read as 1 and 5. A list stays two numbers, and another decimal is no
+// key.
+func TestAKeyWithADecimalCommaIsALeak(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ task, screen, text, want string }{
+		{"ribbon", "ru", "Не 1,5 ли это?", logging.WordsCheckLeak},
+		{"ribbon", "ru", words.DecimalComma("Не 1.5 ли это?", "ru"), logging.WordsCheckLeak},
+		{"ribbon", "ru", "Не 1.5 ли это?", logging.WordsCheckLeak},
+		{"ribbon", "ru", "Не 3/2 ли это?", logging.WordsCheckLeak},
+		{"ribbon", "ru", "Почему 2,5, а не меньше?", ""},
+		{"ribbon", "ru", "Какие числа ты делишь, 1, 5?", ""},
+		{"ribbon", "en", "Is it 1.5?", logging.WordsCheckLeak},
+		{"ribbon", "en", "Is it 1,5?", ""},
+		{"frost", "ru", "Не −4 ли это?", logging.WordsCheckLeak},
+		{"frost", "ru", "Не 4,5 ли это?", ""},
+	} {
+		h := numbersIn(t, tc.task, tc.screen)
+		if got := turnedDown(h.spoken.Language, h.in, tc.text, words.Hint); got != tc.want {
+			t.Errorf("%q on %s in %s = %q, want %q", tc.text, tc.task, tc.screen, got, tc.want)
+		}
+	}
+}
+
+// A number the task names is kept as its data write it and said as the language
+// of the request writes it; any other value read stays as it is, and so does
+// one at a place the task does not have.
+func TestANumberIsSaidAsItsLanguageWritesIt(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ task, screen, kept, said string }{
+		{"ribbon", "ru", "1.5", "1,5"}, {"ribbon", "en", "1.5", "1.5"}, {"ribbon", "ru", "15", "15"},
+		{"ribbon", "ru", "0,7 м", "0,7 м"}, {"frost", "ru", "-4", "−4"}, {"frost", "en", "-10", "−10"}, {"frost", "en", "-3", "-3"},
+	} {
+		h := numbersIn(t, tc.task, tc.screen)
+		if got := h.said(0, 0, tc.kept); got != tc.said {
+			t.Errorf("%q of %s said in %s = %q, want %q", tc.kept, tc.task, tc.screen, got, tc.said)
+		}
+		if got := h.based(0, 0, tc.said); got != tc.kept {
+			t.Errorf("%q of %s in %s is kept as %q, want %q", tc.said, tc.task, tc.screen, got, tc.kept)
+		}
+	}
+	h := numbersIn(t, "ribbon", "ru")
+	for _, at := range [][2]int{{1, 0}, {-1, 0}, {0, 1}, {0, -1}} {
+		if got := h.said(at[0], at[1], "1.5"); got != "1.5" {
+			t.Errorf("a value at item %d, slot %d = %q, want it as it is", at[0], at[1], got)
+		}
+	}
+}
+
+// A decimal read on a Russian page, kept with its unit as it was read, finds its
+// trap on a request in either language.
+func TestADecimalReadFindsItsTrapInTheLanguageThatWritesIt(t *testing.T) {
+	t.Parallel()
+
+	value := "0,5 м"
+	s := &v1.AnswerSlotVerdict{AnswerSlot: &observationv1.AnswerSlotPlace{Item: 1, Slot: 1}, Value: &value}
+	for _, screen := range []string{"ru", "en"} {
+		h := numbersIn(t, "ribbon", screen)
+		at, err := spotAt(context.Background(), h.spoken.Language, h.in, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at.trap == nil {
+			if at, err = h.trapElsewhere(context.Background(), at, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if at.trap == nil || at.trap.Trap != "half-only" {
+			t.Errorf("%q on a request in %s matches %v, want half-only", value, screen, at.trap)
 		}
 	}
 }

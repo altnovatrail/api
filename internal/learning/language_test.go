@@ -10,8 +10,10 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/altnovatrail/module-kit/modulepackage"
 	v1 "github.com/altnovatrail/spec/contracts/novatrail/api/v1"
+	observationv1 "github.com/altnovatrail/spec/contracts/novatrail/observation/v1"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/altnovatrail/api/internal/admission"
 	"github.com/altnovatrail/api/internal/config"
@@ -35,6 +37,31 @@ func translatedWorldOf(t *testing.T, g *admission.Gate, opts []learning.Option) 
 	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: translated, Release: "v0.2.0"}), g, opts)
 	w.current, w.connected = translated, []string{module}
 	return w
+}
+
+// The module whose answers are a decimal fraction and a number below zero.
+const numbers = "example/numbers"
+
+// numbersWorld is the world of the module numbers with its translation into
+// Russian, for which a comma writes a decimal fraction, with opts.
+func numbersWorld(t *testing.T, opts ...learning.Option) *world {
+	t.Helper()
+	pkg := packagestest.Translated(t, "numbers")
+	w := worldOn(t, packagestest.Set(t, packagestest.Entry{Pkg: pkg, Release: "v0.2.0"}), gate(t, adultFacts, config.RungAuthor), opts)
+	w.current, w.connected = pkg, []string{numbers}
+	return w
+}
+
+// beginNumber begins an attempt of the task of numbers on the profile, on a
+// screen in the language screen.
+func (w *world) beginNumber(t *testing.T, l learner, profile, task, screen string) *v1.AttemptStart {
+	t.Helper()
+	res, err := w.learning.BeginAttempt(l.ctx, &v1.BeginAttemptRequest{ProfileId: profile, IdempotencyKey: uuid.NewString(),
+		Start: &v1.BeginAttemptRequest_ChoiceId{ChoiceId: w.choiceOf(t, profile, numbers, task)}, ScreenLanguage: screen})
+	if err != nil {
+		t.Fatalf("BeginAttempt %s in %q: %v", task, screen, err)
+	}
+	return res.GetAttempt()
 }
 
 // beginOn begins an attempt of the task on the profile by a new choice, on a
@@ -425,5 +452,112 @@ func TestARepeatOfASubmissionReadsItsAttemptAgain(t *testing.T) {
 	w.exec(t, `UPDATE attempts SET task_id = 'gone' WHERE id = $1`, a)
 	if _, err := w.attempts.SubmitWork(l.ctx, wrong); err == nil {
 		t.Error("a repeat on a task its package does not hold: nil error")
+	}
+}
+
+// A numeric option stands as its language writes the number, a comma for the
+// point in Russian and a minus sign below zero in every language, and a tap on
+// it is judged by the number; the answer, the last one removed and the keys of
+// the task solved are written so too, while api keeps the number as the
+// module has it.
+func TestANumberIsTappedAsItsLanguageWritesIt(t *testing.T) {
+	t.Parallel()
+
+	w := numbersWorld(t)
+	l := w.learner(t)
+	for _, tc := range []struct {
+		task, screen  string
+		options       []string
+		wrong, right  string
+		keptWrong, of string
+	}{
+		{"ribbon", "ru", []string{"0,5", "1,5", "15"}, "0,5", "1,5", "0.5", "1.5"},
+		{"ribbon", "en", []string{"0.5", "1.5", "15"}, "0.5", "1.5", "0.5", "1.5"},
+		{"frost", "ru", []string{"−4", "4", "−10"}, "−10", "−4", "-10", "-4"},
+		{"frost", "en", []string{"−4", "4", "−10"}, "−10", "−4", "-10", "-4"},
+	} {
+		start := w.beginNumber(t, l, l.child, tc.task, tc.screen)
+		if !sameSet(start.GetAnswerOptions(), tc.options...) {
+			t.Errorf("%s in %s: the options = %q, want %q", tc.task, tc.screen, start.GetAnswerOptions(), tc.options)
+		}
+		submit := func(value string) *v1.SubmitWorkResponse {
+			t.Helper()
+			res, err := w.attempts.SubmitWork(l.ctx, &v1.SubmitWorkRequest{ProfileId: l.child, AttemptId: start.GetAttemptId(),
+				IdempotencyKey: uuid.NewString(), TappedChoices: []*v1.TappedChoice{tap(1, 1, value)}, TextLanguage: tc.screen})
+			if err != nil {
+				t.Fatalf("%s in %s: a tap on %q: %v", tc.task, tc.screen, value, err)
+			}
+			return res
+		}
+		wrong := submit(tc.wrong)
+		if verdicts(wrong) != "not_yet[not_yet "+tc.wrong+"]" || wrong.GetLastAnswer().GetRemovedOption() != tc.wrong {
+			t.Errorf("%s in %s: a wrong option = %s, removed %q", tc.task, tc.screen, verdicts(wrong), wrong.GetLastAnswer().GetRemovedOption())
+		}
+		if got := w.keptValue(t, start.GetAttemptId()); got != tc.keptWrong {
+			t.Errorf("%s in %s: api keeps %q, want the module's %q", tc.task, tc.screen, got, tc.keptWrong)
+		}
+		solved := submit(tc.right)
+		if verdicts(solved) != "correct[correct "+tc.right+"]" || len(solved.GetSolved().GetKeys()) != 1 ||
+			solved.GetSolved().GetKeys()[0].GetKey() != tc.right {
+			t.Errorf("%s in %s: the key = %s, solved %v, want %q", tc.task, tc.screen, verdicts(solved), solved.GetSolved().GetKeys(), tc.right)
+		}
+		if got := w.keptValue(t, start.GetAttemptId()); got != tc.of {
+			t.Errorf("%s in %s: api keeps %q, want the module's %q", tc.task, tc.screen, got, tc.of)
+		}
+	}
+}
+
+// keptValue is the value of the first slot of the last submission of the
+// attempt, as the database keeps it.
+func (w *world) keptValue(t *testing.T, attempt string) string {
+	t.Helper()
+	var answer []byte
+	if err := w.pool.QueryRow(t.Context(), `SELECT answer FROM submissions WHERE attempt_id = $1 ORDER BY number DESC LIMIT 1`, attempt).
+		Scan(&answer); err != nil {
+		t.Fatal(err)
+	}
+	res := &v1.SubmitWorkResponse{}
+	if err := proto.Unmarshal(answer, res); err != nil || len(res.GetItems()) == 0 || len(res.GetItems()[0].GetAnswerSlots()) == 0 {
+		t.Fatalf("the answer api keeps = %v, %v; want one slot", res, err)
+	}
+	return res.GetItems()[0].GetAnswerSlots()[0].GetValue()
+}
+
+// Two readers agree on a decimal fraction that one writes with a comma and the
+// other with a point, and the answer is judged so; the tutor's words in Russian
+// that hold the key with a comma leak it, and the fallback text stands for them.
+func TestADecimalCommaIsReadAndKeptFromTheLearner(t *testing.T) {
+	t.Parallel()
+
+	ts, rs := &tellers{}, &readers{}
+	w := numbersWorld(t, learning.WithWords(ts.tell), learning.WithReader(rs.read))
+	l := w.learner(t)
+	a := w.beginNumber(t, l, l.adult, "ribbon", "ru").GetAttemptId()
+	submit := func(first, second string) *v1.SubmitWorkResponse {
+		t.Helper()
+		rs.give(answered(read(first), read(second)))
+		res, err := w.attempts.SubmitWork(l.ctx, &v1.SubmitWorkRequest{ProfileId: l.adult, AttemptId: a,
+			IdempotencyKey: uuid.NewString(), Work: sheet(crop(t)), TextLanguage: "ru"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := submit("0,5 м", "0.5 м"); !strings.HasPrefix(verdicts(res), "not_yet[not_yet ") {
+		t.Fatalf("half a metre = %s, want not yet", verdicts(res))
+	}
+	ts.say("Не 1,5 ли это?", &observationv1.CropBox{Ymin: 1, Xmin: 2, Ymax: 3, Xmax: 4})
+	wrong := int32(1)
+	before := len(w.log.String())
+	words, err := w.attempts.GetRungWords(l.ctx, &v1.GetRungWordsRequest{ProfileId: l.adult, AttemptId: a,
+		IdempotencyKey: uuid.NewString(), WrongAnswers: &wrong, Work: sheet(crop(t)), TextLanguage: "ru"})
+	if err != nil || !cyrillic(words.GetWords()) || strings.Contains(words.GetWords(), "1,5") || len(words.GetMarks()) != 0 {
+		t.Errorf("the words that leak = %v, %v; want the fallback text in Russian and no mark", words, err)
+	}
+	if line := w.log.String()[before:]; !strings.Contains(line, `"words_check":"leak"`) {
+		t.Errorf("the request's line = %s, want the check leak", line)
+	}
+	if res := submit("1,5 м", "1.5 м"); !strings.HasPrefix(verdicts(res), "correct[correct ") || res.GetSolved().GetKeys()[0].GetKey() != "1,5" {
+		t.Errorf("a metre and a half = %s, solved %v", verdicts(res), res.GetSolved())
 	}
 }

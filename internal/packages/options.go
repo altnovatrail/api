@@ -2,6 +2,7 @@ package packages
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/altnovatrail/module-kit/template"
 	"github.com/altnovatrail/module-kit/verdict"
@@ -14,6 +15,9 @@ const (
 	fewestOptions = 2
 	mostOptions   = 5
 )
+
+// minus is the sign of a number below zero in a text, where data hold a hyphen.
+const minus = "\u2212"
 
 // OneSlot is the one answer slot of task and its place, of its item and in it,
 // each from 0, when the task has exactly one.
@@ -34,7 +38,7 @@ func OneSlot(task formatv0.Task) (slot verdict.AnswerSlot, item, at int, ok bool
 // any other check its key and its trap values not equal to it, the first four
 // distinct ones in the module's order, the key first: the module writes every
 // wrong value shown, and the program adds none. Each value is as the module
-// writes it; fewer than two are none.
+// writes it, which the learner sees as Shown gives it; fewer than two are none.
 func AnswerOptions(task formatv0.Task) []string {
 	slot, _, _, ok := OneSlot(task)
 	if !ok {
@@ -68,6 +72,22 @@ func keyAndWrong(slot verdict.AnswerSlot) []string {
 		}
 	}
 	return out
+}
+
+// Shown is value, the key or a trap value of slot's check as the module writes
+// it, as the learner sees it in the language of the slot: a decimal with the
+// comma where that language writes one, and a number below zero with the minus
+// sign for the hyphen of the data. The check reads it as the same value. A value
+// of a check of no number is as it is.
+func Shown(slot verdict.AnswerSlot, value string) string {
+	if slot.Check.Kind != formatv0.CheckKindNumber && slot.Check.Kind != formatv0.CheckKindFraction {
+		return value
+	}
+	shown := verdict.Written(slot, value)
+	if size, below := strings.CutPrefix(shown, "-"); below {
+		return minus + size
+	}
+	return shown
 }
 
 // HasAnswerOptions says whether every attempt of the task id of view shows

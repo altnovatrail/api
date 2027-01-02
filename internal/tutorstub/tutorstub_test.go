@@ -326,14 +326,14 @@ func TestTheStubPraisesACorrectAnswer(t *testing.T) {
 
 	tk := task(formatv0.Check{Kind: formatv0.CheckKindNumber, Key: ptr("12"),
 		TrapValues: []formatv0.TrapValue{{Value: "7", Trap: "adds"}}})
-	search, err := leak.For(tk)
-	if err != nil {
-		t.Fatal(err)
-	}
 	view := &open.Task{}
 	s := tutorstub.New(priced)
 	seen := map[string]bool{}
 	for _, language := range []string{"en", "ru", "ru-RU", "en_US"} {
+		search, err := leak.ForIn(tk, formatv0.LanguageTag(language))
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, techniques := range [][]string{nil, {"count-on"}} {
 			for _, work := range [][]byte{nil, crop(t, 40, 20)} {
 				c := tutor.CorrectRequest{Route: adult, Task: view, Crop: work, Key: "12", Solution: []string{"7 + 5 = 12"},

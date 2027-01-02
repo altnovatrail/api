@@ -1,0 +1,13 @@
+traps:
+  point-lost:
+    description: Lost the decimal mark.
+    skills: [numbers]
+    trap_advice: Is a piece longer than the whole ribbon?
+  half-only:
+    description: Took the half of one metre alone.
+    skills: [numbers]
+    trap_advice: What did you divide, the whole ribbon or a part of it?
+  sign-lost:
+    description: Lost the sign of a number below zero.
+    skills: [numbers]
+    trap_advice: Which side of zero is the number on?

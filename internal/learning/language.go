@@ -2,6 +2,7 @@ package learning
 
 import (
 	"context"
+	"slices"
 
 	"github.com/altnovatrail/module-kit/modulepackage"
 	"github.com/altnovatrail/module-kit/openview"
@@ -61,6 +62,32 @@ func (h held) speaking(ctx context.Context) (held, error) {
 	return h, err
 }
 
+// numberAt is the answer slot of a number or a fraction at item and slot, each
+// from 0, of the attempt's task in its text language, and the values its data
+// name, the key and the trap values: none for another slot, and for a place the
+// task does not have. They are the same in every language of the module.
+func (h held) numberAt(item, slot int) (verdict.AnswerSlot, []string) {
+	if item < 0 || item >= len(h.in.Items) {
+		return verdict.AnswerSlot{}, nil
+	}
+	slots := verdict.AnswerSlotsIn(h.in.Items[item], h.spoken.Language)
+	if slot < 0 || slot >= len(slots) {
+		return verdict.AnswerSlot{}, nil
+	}
+	at := slots[slot]
+	if at.Check.Kind != formatv0.CheckKindNumber && at.Check.Kind != formatv0.CheckKindFraction {
+		return at, nil
+	}
+	var values []string
+	if at.Check.Key != nil {
+		values = append(values, *at.Check.Key)
+	}
+	for _, t := range at.Check.TrapValues {
+		values = append(values, t.Value)
+	}
+	return at, values
+}
+
 // choicesAt is the options of the answer slot at item and slot, each from 0, of
 // task, as verdict.AnswerSlots orders an item's answer slots: none for a place
 // the task does not have, or a slot with no options.
@@ -77,24 +104,35 @@ func choicesAt(task formatv0.Task, item, slot int) []formatv0.Text {
 
 // based is value, written in the slot at item and slot of the attempt's task in
 // its text language, as the base of the module writes it: an option is the
-// base's option at its place, as a choice is judged by its place; any other
-// value is the same in every language.
+// base's option at its place, as a choice is judged by its place; a number the
+// task names, its key or a trap value, is as the data write it; any other value
+// stays as it is.
 func (h held) based(item, slot int, value string) string {
 	if base, ok := openview.BaseOption(h.task, h.in, item, slot, formatv0.Text(value)); ok {
 		return string(base)
+	}
+	at, values := h.numberAt(item, slot)
+	for _, v := range values {
+		if packages.Shown(at, v) == value {
+			return v
+		}
 	}
 	return value
 }
 
 // said is value, as the base of the module writes it in the slot at item and
 // slot, in the attempt's text language: the option at the place of the base's
-// option, or the value itself.
+// option, a number the task names as the learner sees it (packages.Shown), or the
+// value itself.
 func (h held) said(item, slot int, value string) string {
 	base, in := choicesAt(h.task, item, slot), choicesAt(h.in, item, slot)
 	for i, o := range base {
 		if string(o) == value && i < len(in) {
 			return string(in[i])
 		}
+	}
+	if at, values := h.numberAt(item, slot); slices.Contains(values, value) {
+		return packages.Shown(at, value)
 	}
 	return value
 }
@@ -165,6 +203,20 @@ func (h held) itemsIn(items []*v1.ItemVerdict, in func(item, slot int, value str
 	return out
 }
 
+// solvedSaid is what reaches the device of the attempt's task once it is solved,
+// in its text language, each key as the learner sees it.
+func (h held) solvedSaid() (*v1.SolvedTask, error) {
+	out, err := solved(h.pkg, h.in)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range out.GetKeys() {
+		at, _ := h.numberAt(int(k.GetAnswerSlot().GetItem())-1, int(k.GetAnswerSlot().GetSlot())-1)
+		k.Key = packages.Shown(at, k.GetKey())
+	}
+	return out, nil
+}
+
 // answerSaid is the answer of a submission as api keeps it, in the base, in
 // the attempt's text language: the values read, the last answer, and the keys
 // and solution of the task solved. answer is left as it is.
@@ -172,7 +224,7 @@ func (h held) answerSaid(answer *v1.SubmitWorkResponse) (*v1.SubmitWorkResponse,
 	out := proto.Clone(answer).(*v1.SubmitWorkResponse)
 	out.Items, out.LastAnswer = h.itemsSaid(answer.GetItems()), h.lastSaid(answer.GetLastAnswer())
 	if answer.GetSolved() != nil {
-		solvedIn, err := solved(h.pkg, h.in)
+		solvedIn, err := h.solvedSaid()
 		if err != nil {
 			return nil, err
 		}

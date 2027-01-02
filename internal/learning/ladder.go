@@ -112,7 +112,7 @@ func spotOfWrong(ctx context.Context, tx pgx.Tx, profileID string, h held, wrong
 					value := h.said(int(s.GetAnswerSlot().GetItem())-1, int(s.GetAnswerSlot().GetSlot())-1, s.GetValue())
 					s.Value = &value
 				}
-				at, err := spotAt(ctx, h.in, s)
+				at, err := spotAt(ctx, h.spoken.Language, h.in, s)
 				if err != nil || at.trap != nil || s.Value == nil {
 					return at, err
 				}
@@ -126,8 +126,8 @@ func spotOfWrong(ctx context.Context, tx pgx.Tx, profileID string, h held, wrong
 // trapElsewhere is at, the slot of s matching no trap value in the attempt's
 // text language, with the trap value its value matches in another language of
 // the package, taken at its place in the text language: a value AI read keeps
-// the units of the language the learner read the task in, which api does not
-// keep.
+// the units and the decimal mark of the language the learner read the task in,
+// which api does not keep with it.
 func (h held) trapElsewhere(ctx context.Context, at spot, s *v1.AnswerSlotVerdict) (spot, error) {
 	if at.item < 0 {
 		return at, nil
@@ -144,7 +144,7 @@ func (h held) trapElsewhere(ctx context.Context, at spot, s *v1.AnswerSlotVerdic
 		if err != nil {
 			return at, err
 		}
-		other, err := spotAt(ctx, task, s)
+		other, err := spotAt(ctx, language, task, s)
 		if err != nil {
 			return at, err
 		}
@@ -166,14 +166,14 @@ func (h held) trapElsewhere(ctx context.Context, at spot, s *v1.AnswerSlotVerdic
 // noSpot is no answer slot found.
 var noSpot = spot{item: -1}
 
-// spotAt is the answer slot of the task where s stands, with the trap value of
-// the value read in it.
-func spotAt(ctx context.Context, task formatv0.Task, s *v1.AnswerSlotVerdict) (spot, error) {
+// spotAt is the answer slot of the task, in language, where s stands, with the
+// trap value of the value read in it.
+func spotAt(ctx context.Context, language formatv0.LanguageTag, task formatv0.Task, s *v1.AnswerSlotVerdict) (spot, error) {
 	i, j := int(s.GetAnswerSlot().GetItem())-1, int(s.GetAnswerSlot().GetSlot())-1
 	if i < 0 || i >= len(task.Items) || j < 0 || j >= len(verdict.AnswerSlots(task.Items[i])) {
 		return noSpot, nil
 	}
-	slot := verdict.AnswerSlots(task.Items[i])[j]
+	slot := verdict.AnswerSlotsIn(task.Items[i], language)[j]
 	v, err := verdict.OfSlot(ctx, slot, s.Value)
 	return spot{item: i, slot: slot, trap: v.Trap}, err
 }
@@ -242,7 +242,9 @@ type form func(text, language, statement string) []words.Breach
 // turnedDown is the check that turns the tutor's words down, in a word of
 // logging.WordsChecks, or none when they may reach the learner: empty words;
 // the leak check of module-kit, which finds a key or a leak phrase of the task
-// in them, on the instance the attempt got — or cannot be made for the task,
+// in them, on the instance the attempt got and in language, where 1,5 may be
+// one number: tutor writes the comma into its words, and read with the point
+// alone they would give the key 1.5 away — or cannot be made for the task,
 // and then no words pass; or their form, by tutor's words, in language, the
 // text language task is in, by its leak phrases and keys and by the letters and
 // the limit of words of that language. A hint turned down gives way to the
@@ -251,7 +253,7 @@ func turnedDown(language formatv0.LanguageTag, task formatv0.Task, text string, 
 	if strings.TrimSpace(text) == "" {
 		return logging.WordsCheckEmpty
 	}
-	search, err := leak.For(task)
+	search, err := leak.ForIn(task, language)
 	if err != nil || len(search.In(text)) > 0 {
 		return logging.WordsCheckLeak
 	}

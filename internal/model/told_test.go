@@ -63,3 +63,19 @@ func TestAnAttemptsRowsTellTheTrapsOfEachLanguage(t *testing.T) {
 		}
 	}
 }
+
+// A decimal fraction read with the comma of Russian finds its trap there, and
+// the same number with a point finds it in both languages.
+func TestADecimalCommaTellsItsTrap(t *testing.T) {
+	t.Parallel()
+
+	translated := packagestest.Translated(t, "numbers")
+	m, _ := modelOf(t, packagestest.Entry{Pkg: translated, Release: "v0.2.0"})
+	for value, want := range map[string]string{"0,5 м": "half-only", "0.5 м": "half-only", "0.5 m": "half-only", "1,5 м": ""} {
+		told, err := m.Tell(t.Context(), store.Owed{PackageDigest: string(translated.Digest), TaskID: "ribbon",
+			Answers: [][]byte{answer(1, []slot{{"not_yet", "", value}})}})
+		if err != nil || !told.Read || (want == "") != (len(told.Traps) == 0) {
+			t.Errorf("%q: Tell = %+v, %v; want the trap %q", value, told, err, want)
+		}
+	}
+}

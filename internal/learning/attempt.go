@@ -395,7 +395,7 @@ func (s *Service) sent(ctx context.Context, h held, req *v1.SubmitWorkRequest, c
 		return out, nil
 	}
 	// The taps are checked before AI is called for the rest.
-	switch _, err := observation.Verdicts(ctx, h.in.Items, nil, out.tapped); {
+	switch _, err := observation.VerdictsIn(ctx, h.in.Items, h.spoken.Language, nil, out.tapped); {
 	case err != nil && ctx.Err() != nil:
 		return sending{}, err
 	case err != nil:
@@ -445,8 +445,8 @@ var aiOutcomes = map[tutor.Kind]string{
 
 // verdict is the verdict of the submission out on the attempt h, in the
 // contract's words, on the task in the text language of the request — the
-// units of a number its own, a choice judged by its place —, and the
-// observation the submission keeps: the readings of
+// units of a number and its decimal mark its own, a choice judged by its
+// place —, and the observation the submission keeps: the readings of
 // the two readers joined, or the one reader's, valid as module-kit takes it,
 // from which the same release gives the verdict again with the options tapped —
 // which the answer holds as the values of their slots, in the base — on the task
@@ -459,9 +459,9 @@ func (s *Service) verdict(ctx context.Context, h held, out sending) (*v1.SubmitW
 	var joined *observationv1.Observation
 	var outcome *v1.Outcome
 	if out.ai {
-		joined, outcome = s.joined(h.in, out)
+		joined, outcome = s.joined(h.spoken.Language, h.in, out)
 	}
-	verdicts, err := verdictsOf(ctx, h.in, joined, out)
+	verdicts, err := verdictsOf(ctx, h.spoken.Language, h.in, joined, out)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return nil, nil, err
@@ -478,32 +478,33 @@ func (s *Service) verdict(ctx context.Context, h held, out sending) (*v1.SubmitW
 	}
 	answer.Outcome = outcome
 	if correct {
-		if answer.Solved, err = solved(h.pkg, h.in); err != nil {
+		if answer.Solved, err = h.solvedSaid(); err != nil {
 			return nil, nil, err
 		}
 	}
 	return answer, joined, nil
 }
 
-// joined is the observation of the reading of out, in the mode of reading of s:
-// by the pair, the observations of the two readers joined by module-kit; by one
+// joined is the observation of the reading of out on task in language, in the
+// mode of reading of s: by the pair, the observations of the two readers joined by module-kit; by one
 // reader, its one observation as it is, valid as module-kit takes it, which
 // module-kit gives the verdict on and api keeps as it keeps a joined one. Or
 // none, with the outcome that left the slots AI reads unchecked: the quota that
 // did not hold the reading, what the call came to, or a failure of AI for a
 // reading of another number of observations, or of one that module-kit does not
 // take.
-func (s *Service) joined(task formatv0.Task, out sending) (*observationv1.Observation, *v1.Outcome) {
+func (s *Service) joined(language formatv0.LanguageTag, task formatv0.Task, out sending) (*observationv1.Observation, *v1.Outcome) {
 	if out.reserve.refused != nil {
 		return nil, out.reserve.refused
 	}
-	return s.joinOf(task.Items, out.read, out.route.AI, s.reading == tutor.ReadingSingle)
+	return s.joinOf(language, task.Items, out.read, out.route.AI, s.reading == tutor.ReadingSingle)
 }
 
-// joinOf is the observation of the reading r of items, by one reader when single
-// and else by the pair, as joined has it, or none with the outcome of why, on
-// the route.
-func (s *Service) joinOf(items []formatv0.Item, r tutor.SheetRead, route admissionv0.AiRoute, single bool) (*observationv1.Observation, *v1.Outcome) {
+// joinOf is the observation of the reading r of items, which the learner reads
+// in language, where 1,5 and 1.5 may be one value, by one reader when single and
+// else by the pair, as joined has it, or none with the outcome of why, on the
+// route.
+func (s *Service) joinOf(language formatv0.LanguageTag, items []formatv0.Item, r tutor.SheetRead, route admissionv0.AiRoute, single bool) (*observationv1.Observation, *v1.Outcome) {
 	if r.Outcome.Kind != tutor.Answered {
 		return nil, outcomeOf(r.Outcome, route)
 	}
@@ -517,7 +518,7 @@ func (s *Service) joinOf(items []formatv0.Item, r tutor.SheetRead, route admissi
 	if len(r.Observations) != 2 {
 		return nil, failure
 	}
-	joined, err := observation.Join(items, r.Observations[0], r.Observations[1])
+	joined, err := observation.JoinIn(items, language, r.Observations[0], r.Observations[1])
 	if err != nil {
 		// An observation that is not valid is as a failure of AI.
 		return nil, failure

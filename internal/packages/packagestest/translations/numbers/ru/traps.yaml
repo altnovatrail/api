@@ -1,0 +1,10 @@
+traps:
+  point-lost:
+    description: Потеряна десятичная запятая.
+    trap_advice: Может ли кусок быть длиннее всей ленты?
+  half-only:
+    description: Взята половина одного метра.
+    trap_advice: Что делили — всю ленту или её часть?
+  sign-lost:
+    description: Потерян знак числа ниже нуля.
+    trap_advice: По какую сторону от нуля стоит число?

@@ -1,0 +1,23 @@
+id: ribbon
+statement:
+  - text: A ribbon of 3 m is cut into 2 equal pieces. How long is a piece?
+canvas:
+  kind: handwriting_sheet
+items:
+  - answer_slots:
+      - binding: anywhere
+        check:
+          kind: number
+          key: "1.5"
+          units: [m]
+          trap_values:
+            - value: "0.5"
+              trap: half-only
+            - value: "15"
+              trap: point-lost
+solution:
+  - text: "3 : 2 = 1.5 m."
+skills:
+  primary: [numbers]
+band: grade-6
+difficulty: 1

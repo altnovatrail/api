@@ -219,12 +219,12 @@ func inLanguages(pkg *modulepackage.Package, id formatv0.TaskID, picked *int) ([
 // the trap value each value "not yet" matches, found again by module-kit's
 // verdict of the instance's answer slot — with their skills in the trap catalog
 // of the attempt's version and the places of the items they were found in, by
-// ID. A trap that AI suggested is not among them. in is the instance in the
-// base, then in each language of its translations: api keeps no language, and
-// a value AI read may end in the units of any of them, while an option tapped
-// is kept as the base writes it.
+// ID. A trap that AI suggested is not among them. in is the instance in each
+// language of pkg, in the order of packages.Languages, the base first: a value
+// AI read may have the units and the decimal mark of any of them, while an
+// option tapped is kept as the base writes it.
 func trapsOf(ctx context.Context, pkg *modulepackage.Package, in []formatv0.Task, answers []*v1.SubmitWorkResponse) ([]learnermodel.FoundTrap, error) {
-	task := in[0]
+	task, languages := in[0], packages.Languages(pkg)
 	found := map[formatv0.TrapID]map[int32]bool{}
 	for _, answer := range answers {
 		for _, item := range answer.GetItems() {
@@ -236,16 +236,16 @@ func trapsOf(ctx context.Context, pkg *modulepackage.Package, in []formatv0.Task
 				if i < 0 || i >= len(task.Items) || j < 0 || j >= len(verdict.AnswerSlots(task.Items[i])) {
 					continue
 				}
-				slot := verdict.AnswerSlots(task.Items[i])[j]
+				slot := verdict.AnswerSlotsIn(task.Items[i], languages[0])[j]
 				v, err := verdict.OfSlot(ctx, slot, s.Value)
 				if err != nil {
 					return nil, fmt.Errorf("model: the verdict of a slot again: %w", err)
 				}
-				for _, other := range in[1:] {
+				for k, other := range in[1:] {
 					if v.Trap != nil || len(slot.ChoiceOptions()) > 0 {
 						break
 					}
-					if v, err = verdict.OfSlot(ctx, verdict.AnswerSlots(other.Items[i])[j], s.Value); err != nil {
+					if v, err = verdict.OfSlot(ctx, verdict.AnswerSlotsIn(other.Items[i], languages[k+1])[j], s.Value); err != nil {
 						return nil, fmt.Errorf("model: the verdict of a slot again: %w", err)
 					}
 				}

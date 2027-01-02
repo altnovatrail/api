@@ -1,0 +1,8 @@
+statement:
+  - text: Ленту в 3 м разрезали на 2 равных куска. Какой длины кусок?
+items:
+  - answer_slots:
+      - check:
+          units: [м]
+solution:
+  - text: "3 : 2 = 1,5 м."

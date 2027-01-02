@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/altnovatrail/module-kit/verdict"
 	"github.com/altnovatrail/spec/types/formatv0"
 
 	"github.com/altnovatrail/api/internal/packages"
@@ -78,5 +79,36 @@ func TestATemplateHasAnswerOptionsInEachInstance(t *testing.T) {
 	view.Instances = nil
 	if packages.HasAnswerOptions(view, "greater") {
 		t.Error("a template with no instance has answer options")
+	}
+}
+
+// A number of the data is shown as the language writes it, with the minus sign
+// below zero, and the check reads it as the same value; the words of a choice,
+// and a time, stay as they are.
+func TestANumberIsShownAsItsLanguageWritesIt(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		kind        formatv0.CheckKind
+		language    formatv0.LanguageTag
+		value, want string
+	}{
+		{formatv0.CheckKindNumber, "ru", "1.5", "1,5"},
+		{formatv0.CheckKindNumber, "ru-RU", "-0.25", "−0,25"},
+		{formatv0.CheckKindNumber, "en", "-0.25", "−0.25"},
+		{formatv0.CheckKindNumber, "", "-4", "−4"},
+		{formatv0.CheckKindNumber, "ru", "1500", "1500"},
+		{formatv0.CheckKindFraction, "ru", "-1/2", "−1/2"},
+		{formatv0.CheckKindChoice, "ru", "-1.5", "-1.5"},
+		{formatv0.CheckKindTime, "ru", "7:30", "7:30"},
+	} {
+		slot := verdict.AnswerSlot{Check: formatv0.Check{Kind: tc.kind, Key: &tc.value}, Language: tc.language}
+		got := packages.Shown(slot, tc.value)
+		if got != tc.want {
+			t.Errorf("%s of a %s in %q = %q, want %q", tc.value, tc.kind, tc.language, got, tc.want)
+		}
+		if !verdict.Same(slot, got, tc.value) {
+			t.Errorf("%q, shown for %q in %q, is another value to the check", got, tc.value, tc.language)
+		}
 	}
 }

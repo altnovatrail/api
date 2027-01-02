@@ -1,0 +1,23 @@
+module_format_version: "0.13"
+id: example/numbers
+version: "1.0.0"
+title: Numbers
+tagline: Decimals and numbers below zero
+description:
+  - Tasks whose answers are a decimal or a number below zero.
+  - Each task trains the one skill of the graph.
+subject: mathematics
+audience:
+  age_categories: [under_13, adult]
+  grades: [6]
+bands:
+  - id: grade-6
+    title: Grade 6
+    grades: [6]
+languages:
+  explanation: en
+authors:
+  - name: The NovaTrail authors
+license: Apache-2.0
+rung_templates: [Which step of your work gave you this answer?, Read the task again slowly. Is there anything it says that your work does not use yet?]
+examples: [ribbon, frost]

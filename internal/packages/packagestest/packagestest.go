@@ -8,8 +8,9 @@
 // a tap checks, with one that AI would read, a skill no verdict assesses, and a
 // picture no task shows, which a test may put in a statement; and posts,
 // a skill of seven tasks a tap checks for every learner and one for adults alone,
-// and a skill of two after it; and turns, a skill after two: one of two tasks a
-// tap checks, and one whose one task AI would read.
+// and a skill of two after it; turns, a skill after two: one of two tasks a
+// tap checks, and one whose one task AI would read; and numbers, whose answers
+// are a decimal and a number below zero, which a language writes its own way.
 package packagestest
 
 import (
@@ -119,7 +120,7 @@ func Translated(t testing.TB, name string, version ...string) *modulepackage.Pac
 	}
 	files := edited(t, module, func(path string, data []byte) []byte {
 		if path == "manifest.yaml" {
-			data = formatLine.ReplaceAllLiteral(data, []byte(`module_format_version: "0.12"`))
+			data = formatLine.ReplaceAllLiteral(data, []byte(`module_format_version: "0.13"`))
 			data = explanationLine.ReplaceAll(data, []byte("$0\n  translations: ["+strings.Join(tags, ", ")+"]"))
 		}
 		return data

@@ -1,0 +1,22 @@
+id: frost
+statement:
+  - text: It was 3 degrees, and it got 7 degrees colder. How many degrees is it now?
+canvas:
+  kind: handwriting_sheet
+items:
+  - answer_slots:
+      - binding: anywhere
+        check:
+          kind: number
+          key: "-4"
+          trap_values:
+            - value: "4"
+              trap: sign-lost
+            - value: "-10"
+              trap: sign-lost
+solution:
+  - text: "3 − 7 = −4."
+skills:
+  primary: [numbers]
+band: grade-6
+difficulty: 1

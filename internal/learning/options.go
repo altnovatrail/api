@@ -178,14 +178,15 @@ func leftOf(h held, wrong string) []string {
 	return left
 }
 
-// verdictsOf is the verdicts of the submission out on task: of an option
+// verdictsOf is the verdicts of the submission out on task, which the learner
+// reads in language, where a decimal may stand with a comma: of an option
 // tapped, by the key as the value of the one answer slot; else of the options
 // tapped of the slots bound choice and of what AI read, joined.
-func verdictsOf(ctx context.Context, task formatv0.Task, joined *observationv1.Observation, out sending) ([]verdict.ItemVerdict, error) {
+func verdictsOf(ctx context.Context, language formatv0.LanguageTag, task formatv0.Task, joined *observationv1.Observation, out sending) ([]verdict.ItemVerdict, error) {
 	if out.option == nil {
-		return observation.Verdicts(ctx, task.Items, joined, out.tapped)
+		return observation.VerdictsIn(ctx, task.Items, language, joined, out.tapped)
 	}
-	v, err := verdict.OfItem(ctx, task.Items[0], []*string{out.option})
+	v, err := verdict.OfItemIn(ctx, task.Items[0], language, []*string{out.option})
 	return []verdict.ItemVerdict{v}, err
 }
 
